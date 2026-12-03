@@ -22,6 +22,7 @@ Ein Binary `aigw` mit zwei Listenern (Standard: getrennte Ports; per Konfigurati
 
 - **Datenebene** (`:4000`): OpenAI-kompatible API, Anthropic-Messages-API, MCP-Gateway
 - **Steuerebene** (`:4001`): Admin-API `/admin/api/v1`, Admin-UI `/admin/`, `/metrics`, `/healthz`, `/readyz`
+- optional **Egress-Proxy** (`:4003`, `egress.enabled`, AIGW-138): HTTP-`CONNECT`/Forward-Proxy für Agenten und Sandboxes, siehe [19-lauf-kontrolle.md](19-lauf-kontrolle.md#egress-proxy-aigw-138)
 
 ```
 crates/
@@ -32,6 +33,7 @@ crates/
   aigw-counters   Zähler-Trait + Backends local / postgres-sync / redis
   aigw-plugins    Plugin-Kette + eingebaute Plugins (Guardrails, PII, Cache …)
   aigw-admin      Admin-API (axum + utoipa → OpenAPI), OIDC, RBAC
+  aigw-egress     Egress-Proxy (CONNECT/HTTP, Domain-Regeln, SNI-Abgleich)
   aigw            Binary: CLI, Start, eingebettete UI
 ui/               Svelte-5-SPA (wird in das Binary eingebettet)
 ```

@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 mupf-dev
+# SPDX-License-Identifier: FSL-1.1-ALv2
+[package]
+name = "aigw-egress"
+description = "Egress-Proxy von ai-gw: HTTP CONNECT und HTTP-Forwarding mit Domain-Regeln, SNI-Abgleich, SSRF-Schutz und Laufzuordnung"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+aigw-core.workspace = true
+aigw-outbound.workspace = true
+base64.workspace = true
+bytes.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+serde-saphyr.workspace = true
+
+[lints]
+workspace = true

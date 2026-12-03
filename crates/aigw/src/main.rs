@@ -20,6 +20,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod cli_audit;
 mod cli_config;
+mod egress;
 mod healthcheck;
 mod keygen;
 mod observe;
@@ -198,6 +199,11 @@ fn serve(
     config.auth.validate()?;
     // AIGW-117: Abrechnungswährung und Kostenstellen-Schlüssel.
     config.billing.validate()?;
+    // AIGW-138: Egress-Proxy (Regeln, Limits; TLS-Inspektion ist reserviert).
+    config
+        .egress
+        .validate()
+        .map_err(|e| format!("egress: {e}"))?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -320,7 +326,7 @@ fn serve(
             routes: routes.clone(),
             auth: std::sync::Arc::new(
                 aigw_proxy::SnapshotAuthenticator::new(runtime_state.snapshot.clone())
-                    .with_jwt(workload_verifier),
+                    .with_jwt(workload_verifier.clone()),
             ),
             observer: runtime_state.observer.clone(),
             // Limits, Budgets, Kosten (AIGW-30/31) und Deployment-Kapazität über counters.
@@ -333,6 +339,24 @@ fn serve(
             cache: Some(std::sync::Arc::clone(&cache_rt.cache)),
             tools: std::sync::Arc::clone(&tools),
             config: aigw_proxy::ProxyConfig::from(&config.server.data),
+        };
+        // Egress-Proxy (AIGW-138): eigener Listener, nur mit `egress.enabled` (Andockstelle
+        // Rolle `egress` in `server.roles`, AIGW-135). Anmeldung wie die Datenebene.
+        let egress_server = egress::build(
+            &config,
+            aigw_proxy::SnapshotAuthenticator::new(runtime_state.snapshot.clone())
+                .with_jwt(workload_verifier),
+        )?;
+        let egress_listener = match &egress_server {
+            Some(e) => {
+                let l = e
+                    .bind()
+                    .await
+                    .map_err(|err| format!("egress.listen {}: {err}", config.egress.listen))?;
+                tracing::info!(listen = %config.egress.listen, "Egress-Proxy gestartet");
+                Some(l)
+            }
+            None => None,
         };
         // Semantischer Cache: Embeddings über das interne Routing (AIGW-21/40).
         cache_rt.cache.set_embedder(std::sync::Arc::new(
@@ -479,6 +503,7 @@ fn serve(
             plugins: Some(plugin_metrics),
             server: Some(listeners.metrics()),
             tools: Some(tool_metrics),
+            egress: egress_server.as_ref().map(aigw_egress::EgressServer::metrics),
             #[cfg(feature = "wasm")]
             wasm: wasm_rt.as_ref().map(|r| std::sync::Arc::clone(r.metrics())),
             ..runtime_state.metrics_sources()
@@ -494,14 +519,33 @@ fn serve(
         let reopen_task = runtime_state.spawn_reopen_on_hup();
         // Snapshot-Zustand für GET /admin/api/v1/version (F15, AIGW-75).
         let control = control.layer(axum::Extension(runtime_state.snapshot.clone()));
+        // Ein Signal für alle Listener (Daten-/Steuerebene, Egress-Proxy).
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        tokio::spawn(async move {
+            shutdown_signal().await;
+            stop_tx.send_replace(true);
+        });
+        let stopped = |mut rx: tokio::sync::watch::Receiver<bool>| async move {
+            let _ = rx.wait_for(|v| *v).await;
+        };
+        let egress_task = match (egress_server, egress_listener) {
+            (Some(e), Some(l)) => {
+                let stop = stopped(stop_rx.clone());
+                Some(tokio::spawn(async move { e.run(l, stop).await }))
+            }
+            _ => None,
+        };
         server::run(
             listeners,
             data_router,
             control,
             runtime_state.snapshot.clone(),
-            shutdown_signal(),
+            stopped(stop_rx),
         )
         .await?;
+        if let Some(t) = egress_task {
+            let _ = t.await;
+        }
         if let Some(t) = reopen_task {
             t.abort();
         }

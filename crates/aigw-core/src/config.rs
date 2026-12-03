@@ -71,6 +71,8 @@ pub struct Config {
     pub wasm: WasmConfig,
     /// Datenebene: Access-Tokens (JWT) von Workload-/Agent-Identitäten (AIGW-115).
     pub auth: crate::workload::AuthConfig,
+    /// Egress-Proxy für Agenten/Sandboxes (AIGW-138).
+    pub egress: crate::egress::EgressConfig,
 }
 
 /// WASM-Plugins (AIGW-63, `docs/konzept/17-wasm-plugins.md`): Standardgrenzen je Aufruf,

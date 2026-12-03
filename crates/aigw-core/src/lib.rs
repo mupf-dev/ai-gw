@@ -8,6 +8,7 @@
 //! Datenmodell und das Laden aus einer Datei, keinen Zugriff auf Persistenz.
 
 pub mod config;
+pub mod egress;
 pub mod error;
 pub mod ir;
 pub mod mcp;

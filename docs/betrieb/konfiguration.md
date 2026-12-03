@@ -297,6 +297,47 @@ auth:
   Verfahren, doppelte Namen/Aussteller) brechen den Start ab. ENV-Overrides wie üblich,
   z. B. `AIGW_AUTH__JWT__CLOCK_SKEW_SECS=30`.
 
+### Egress-Proxy (AIGW-138)
+
+Forward-Proxy für den übrigen ausgehenden Verkehr von Agenten/Sandboxes (HTTP `CONNECT` ohne
+TLS-Aufbruch und einfaches HTTP-Forwarding) auf eigenem Port. Konzept
+[19-lauf-kontrolle.md](../konzept/19-lauf-kontrolle.md#egress-proxy-aigw-138), Rezept
+[rezept-egress-proxy.md](rezept-egress-proxy.md).
+
+```yaml
+egress:
+  enabled: false               # Standard: aus
+  listen: 0.0.0.0:4003
+  ports: [443, 80]             # erlaubte Zielports
+  allow: []                    # Glob, global; leer = alles verboten
+  deny: []                     # Glob, global; Ausschluss gewinnt immer
+  teams: {}                    # <Team-Name>: {allow: [...], deny: [...]}
+  keys: {}                     # <Key-Name>:  {allow: [...], deny: [...]}
+  internal: []                 # interne Ziele (Laufzustand: tainted/sensitive)
+  allow_private: []            # private Ziele trotz SSRF-Schutz (Host, *.endung, IP, CIDR)
+  sni: require                 # require | match | off – SNI im ClientHello = CONNECT-Ziel
+  max_connections: 4096        # gleichzeitige Verbindungen am Listener
+  max_tunnels_per_key: 64      # gleichzeitige Tunnel/Weiterleitungen je Key (0 = unbegrenzt)
+  handshake_timeout_secs: 10   # Proxy-Anfrage und ClientHello
+  connect_timeout_secs: 10     # Namensauflösung + Verbindungsaufbau zum Ziel
+  idle_timeout_secs: 300       # ohne Daten in beide Richtungen
+  max_duration_secs: 3600      # Höchstdauer je Tunnel/Weiterleitung
+  shutdown_grace_secs: 10      # Schonfrist für offene Tunnel beim Beenden
+  inspect:                     # TLS-Inspektion: reserviert, enabled: true bricht den Start ab
+    enabled: false
+```
+
+- Anmeldung mit API-Key (oder Workload-Token) der Datenebene über `Proxy-Authorization`
+  (Basic: Passwort = Key; Bearer). Ohne/ungültig `407`.
+- Glob: `*` = beliebige Zeichen (auch Punkte), ohne Groß-/Kleinschreibung;
+  `*.github.com` passt nicht auf `github.com`. Team-/Key-Regeln erweitern die globalen,
+  ein `deny` auf irgendeiner Ebene sperrt.
+- Ablehnungen: `403` (Port, Regel, SSRF, sensibler Lauf), `429` (Tunnel je Key), `502`/`504`
+  (Ziel). Header `x-aigw-egress-decision` nennt den Grund.
+- ENV wie üblich, z. B. `AIGW_EGRESS__ENABLED=true`, `AIGW_EGRESS__LISTEN=0.0.0.0:4003`.
+- Rolle `egress` in `server.roles` folgt mit AIGW-135; bis dahin startet der Listener allein
+  über `egress.enabled`.
+
 ### Postgres mit TLS (z. B. Azure Database for PostgreSQL)
 
 `store.url` nimmt die libpq-Parameter `sslmode` und `sslrootcert` an (TLS über rustls):

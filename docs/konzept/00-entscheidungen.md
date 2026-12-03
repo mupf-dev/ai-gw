@@ -49,3 +49,18 @@ mit Fokus auf Effizienz im Hot Path und einer modernen Web-Administration.
 **Admin-UI**
 - Dashboards, Verwaltung von Keys, Teams, Modellen, Routen, Policies, Plugins und MCP-Servern.
 - Log-Explorer, Playground und YAML-Import/-Export.
+
+## Egress-Proxy (AIGW-138, Phase 16)
+
+- **Eigener Listener** im selben Binary (`egress.listen`, Standard `:4003`), standardmäßig aus;
+  eigenes Crate `aigw-egress`. HTTP `CONNECT` ohne TLS-Aufbruch plus einfaches
+  HTTP-Forwarding, kein SOCKS.
+- **Regeln zunächst in der Startkonfiguration** (`egress.allow/deny`, `teams`, `keys`):
+  Ausschluss gewinnt, Standard alles verboten. Ressource `EgressPolicy` (Admin-API, GitOps,
+  Audit, Hot Reload) ist Folgeschritt.
+- **SNI-Abgleich** im Tunnel, Standard `require` (konservativ); **SSRF-Schutz** über die
+  gemeinsame geprüfte Namensauflösung aus `aigw-outbound` (`connect_tcp`), private Ziele nur
+  über `egress.allow_private` (getrennt von `admin.allow_private_upstreams`).
+- **Laufzuordnung** über den Trait `RunControl` (Run-Token, Zustand, Taint, Ereignisse); bis
+  zur Laufkennung `NoRuns`. Laufkennung nie allein über den Benutzernamen.
+- **TLS-Inspektion** nicht in der ersten Stufe; Konfigfeld `egress.inspect` reserviert.

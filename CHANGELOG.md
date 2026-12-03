@@ -7,6 +7,17 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **Egress-Proxy** (AIGW-138, Abschnitt `egress:`, standardmäßig aus): Forward-Proxy auf
+  eigenem Port (`:4003`) für HTTP `CONNECT` (ohne TLS-Aufbruch) und HTTP-Forwarding;
+  Anmeldung per `Proxy-Authorization` (API-Key/Token, sonst `407`); Domain-Allow-/Denylist
+  (Glob) global, je Team und je Key, Port-Allowlist, SNI-Abgleich gegen Host-Spoofing,
+  SSRF-Schutz beim Verbindungsaufbau; Limits (Tunnel je Key, Leerlauf, Höchstdauer), Log je
+  Verbindung, Metriken `aigw_egress_*`, geordnetes Herunterfahren; Schnittstelle zur
+  Laufkennung (`RunControl`). Rezept für Claude Code, npm, pip, git, curl, docker:
+  `docs/betrieb/rezept-egress-proxy.md`.
+
 ## [0.1.0] – 2026-11-25
 
 Erste öffentliche Version: AI-Gateway, Admin-API und Admin-UI in einem Binary.

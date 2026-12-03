@@ -29,6 +29,7 @@
 mod client;
 mod error;
 mod resolve;
+mod tcp;
 mod tls;
 
 pub use aigw_core::config::{RootsKind, UpstreamConfig};
@@ -36,6 +37,7 @@ pub use aigw_core::upstream::UpstreamPolicy;
 pub use client::{FetchLimits, OutboundBuilder, OutboundClient, OutboundOptions, Redirects, Reply};
 pub use error::OutboundError;
 pub use resolve::{AddressGuard, Resolve, ResolveFuture, StaticResolver, SystemResolver};
+pub use tcp::connect_tcp;
 pub use tls::{TlsOptions, default_tls, install_default_tls};
 
 /// `User-Agent` ausgehender Aufrufe ohne eigenen Wert.

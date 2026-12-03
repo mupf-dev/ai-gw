@@ -46,6 +46,7 @@ Wichtige Metriken:
 | `aigw_counter_backend_degraded`, `aigw_counter_replay_*` | Zähler-Backend (Redis-Ausfall, Nachtragen) |
 | `aigw_log_written_total`, `aigw_log_dropped_total`, `aigw_log_write_failed_total`, `aigw_log_export_errors_total` | Request-Log und Export |
 | `aigw_mcp_calls_total`, `aigw_mcp_call_duration_seconds` | MCP-Gateway |
+| `aigw_egress_requests_total`, `aigw_egress_tunnel_end_total`, `aigw_egress_bytes_total`, `aigw_egress_active`, `aigw_egress_duration_seconds` | Egress-Proxy (AIGW-138, nur mit `egress.enabled`): Verbindungen je Art (`connect`/`http`) und Ergebnis (`allow`, `auth_missing`, `not_allowed`, `excluded`, `port`, `ssrf`, `limit`, `sni_mismatch` …), Tunnel-Ende (`closed`, `idle`, `max_duration`, `shutdown`, `error`), Bytes hin/zurück, offene Verbindungen, Dauer |
 | `aigw_server_connections_active`, `aigw_server_connections_rejected_total`, `aigw_server_timeouts_total` | Client-Verbindungen je Listener, wegen `max_connections` abgewiesene (`503`), Timeouts (`kind`: header, body, idle, keepalive) |
 
 Vorschläge für Alarme:

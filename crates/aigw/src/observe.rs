@@ -94,6 +94,8 @@ pub(crate) struct MetricsSources {
     pub(crate) server: Option<ServerMetricsSource>,
     /// Tool-Richtlinien und Tool-Inventar (AIGW-87).
     pub(crate) tools: Option<Arc<aigw_proxy::tools::ToolMetrics>>,
+    /// Egress-Proxy: `aigw_egress_*` (AIGW-138).
+    pub(crate) egress: Option<Arc<aigw_egress::EgressMetrics>>,
     /// WASM-Plugins: `aigw_wasm_*` (AIGW-63).
     #[cfg(feature = "wasm")]
     pub(crate) wasm: Option<Arc<aigw_wasm::WasmMetrics>>,
@@ -130,6 +132,9 @@ impl MetricsSources {
         }
         if let Some(t) = &self.tools {
             t.render_prometheus(&mut out);
+        }
+        if let Some(e) = &self.egress {
+            e.render_prometheus(&mut out);
         }
         #[cfg(feature = "wasm")]
         if let Some(w) = &self.wasm {

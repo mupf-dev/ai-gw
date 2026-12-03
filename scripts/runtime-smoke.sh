@@ -10,7 +10,7 @@
 # (Zugangsdaten ohne Geheimwert in der Antwort, Modellgruppe/Deployment/Preis, Alias-Kollision,
 # SSRF-Ablehnung, Freigabe per Key), /metrics, OTLP-Export (gegen einen lokalen Fake-Collector,
 # falls python3 vorhanden), /admin/, /readyz und den Kaltstart ohne Datenbank aus dem
-# verschlüsselten Snapshot-Cache (AIGW-75, F14/F15).
+# verschlüsselten Snapshot-Cache (AIGW-75, F14/F15), den Egress-Proxy (AIGW-138, curl als Client).
 #
 # Modellgruppen und Mock-Deployments kommen per GitOps-Apply (`POST
 # /admin/api/v1/config:apply`) in die laufende Instanz.
@@ -30,6 +30,10 @@ TMP=$(mktemp -d)
 trap 'kill "${PID:-}" "${OTLP_PID:-}" 2>/dev/null || true; wait "${PID:-}" 2>/dev/null || true; rm -rf "$TMP"' EXIT
 printf 'server:\n  data:\n    listen: "127.0.0.1:%s"\n  control:\n    listen: "127.0.0.1:%s"\nstore:\n  url: "sqlite://%s/aigw.db?mode=rwc"\nsnapshot:\n  cache_file: "%s/snapshot.cache"\n  cache_write_interval_secs: 1\n' \
   "$PORT" "$CPORT" "$TMP" "$TMP" >"$TMP/aigw.yaml"
+# Egress-Proxy (AIGW-138): nur die Datenebene als freigegebenes (privates) Ziel.
+EPORT=${AIGW_SMOKE_EGRESS_PORT:-14003}
+printf 'egress:\n  enabled: true\n  listen: "127.0.0.1:%s"\n  ports: [%s]\n  allow: ["127.0.0.1"]\n  allow_private: ["127.0.0.1"]\n  sni: match\n' \
+  "$EPORT" "$PORT" >>"$TMP/aigw.yaml"
 # Fake-OTLP-Collector (nur lokal): speichert jeden POST-Body als Datei je Pfad.
 OTLP_PORT=${AIGW_SMOKE_OTLP_PORT:-14318}
 if command -v python3 >/dev/null 2>&1; then
@@ -517,6 +521,21 @@ grep -q '"fields":\["value"\]' "$TMP/secret.json"
 adm GET /mcp-servers:status | tee "$TMP/mcpstatus.json"; echo
 expect 200
 grep -q '"gatewayEnabled"' "$TMP/mcpstatus.json"
+echo "--- Egress-Proxy (AIGW-138): 407 ohne Key, 403 verbotenes Ziel, HTTP-Forwarding und CONNECT-Tunnel (curl)"
+EPROXY="http://127.0.0.1:$EPORT"
+test "$(curl -s -o /dev/null -w '%{http_code}' -x "$EPROXY" "http://127.0.0.1:$PORT/healthz")" = 407
+test "$(curl -s -o /dev/null -w '%{http_code}' -x "$EPROXY" --proxy-user "agent:$KEY" "http://example.com/")" = 403
+test "$(curl -s -o /dev/null -w '%{http_code}' -x "$EPROXY" --proxy-user "agent:falsch" "http://127.0.0.1:$PORT/healthz")" = 407
+curl -fsS -x "$EPROXY" --proxy-user "agent:$KEY" "http://127.0.0.1:$PORT/healthz"; echo
+curl -fsS -p -x "$EPROXY" --proxy-user "agent:$KEY" "http://127.0.0.1:$PORT/healthz"; echo
+# Der Tunnel wird erst nach dem Schließen beider Seiten gezählt.
+for _ in $(seq 1 50); do
+  curl -fsS "$CBASE/metrics" | grep -q '^aigw_egress_requests_total{kind="connect",outcome="allow"} 1$' && break
+  sleep 0.1
+done
+curl -fsS "$CBASE/metrics" | grep '^aigw_egress_requests_total' | grep -v ' 0$' | tee "$TMP/egress.txt"
+grep -q '^aigw_egress_requests_total{kind="connect",outcome="allow"} 1$' "$TMP/egress.txt"
+grep -q '^aigw_egress_requests_total{kind="http",outcome="port"} 1$' "$TMP/egress.txt"
 echo "--- Audit-Log (F115/F116): Arten kebab-case, Hash-Kette unversehrt (API und CLI)"
 adm GET '/audit-log?kind=secret&limit=1' | grep -q '"kind":"secret"'
 expect 200

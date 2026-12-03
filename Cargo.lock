@@ -49,6 +49,7 @@ dependencies = [
  "aigw-cache",
  "aigw-core",
  "aigw-counters",
+ "aigw-egress",
  "aigw-observe",
  "aigw-outbound",
  "aigw-plugins",
@@ -187,6 +188,23 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "aigw-egress"
+version = "0.1.0"
+dependencies = [
+ "aigw-core",
+ "aigw-outbound",
+ "base64 0.22.1",
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde-saphyr",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

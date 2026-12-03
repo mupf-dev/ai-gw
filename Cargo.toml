@@ -12,6 +12,7 @@ members = [
     "crates/aigw-billing",
     "crates/aigw-cache",
     "crates/aigw-core",
+    "crates/aigw-egress",
     "crates/aigw-counters",
     "crates/aigw-jwt",
     "crates/aigw-mcp",
@@ -44,6 +45,7 @@ aigw-admin = { path = "crates/aigw-admin" }
 aigw-billing = { path = "crates/aigw-billing" }
 aigw-cache = { path = "crates/aigw-cache" }
 aigw-core = { path = "crates/aigw-core" }
+aigw-egress = { path = "crates/aigw-egress" }
 aigw-counters = { path = "crates/aigw-counters" }
 aigw-jwt = { path = "crates/aigw-jwt" }
 aigw-sigstore = { path = "crates/aigw-sigstore" }
