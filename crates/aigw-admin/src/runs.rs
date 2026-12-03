@@ -914,7 +914,7 @@ async fn trace_page(
                     .as_ref()
                     .and_then(|id| requests.get(id).cloned())
                     .filter(|r| readable(r))
-                    .map(&to_item);
+                    .map(to_item);
                 out.push(RunTraceEntry {
                     id: e.id.to_string(),
                     run_id: run_id.clone(),
