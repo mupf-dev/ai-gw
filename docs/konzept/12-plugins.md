@@ -274,6 +274,13 @@ spec:
 
 `enabled: false` nimmt eine Bindung ganz heraus (sie wirkt auch nicht als `disable`).
 
+**Bindung an Tool-Aufrufe (AIGW-134):** Mit `spec.mcp: {servers, tools}` (Glob-Muster) wirkt
+eine Bindung nicht auf LLM-Anfragen, sondern auf passende `/mcp tools/call`: Anfrage-Haken auf
+den Argumenten, Antwort-Haken auf dem Ergebnis (Texte als Textteile einer IR-Nachricht).
+Ebenen `global`, `organization`, `team`, `api-key`; Vererbung und `order` wie oben, getrennt
+von den LLM-Ketten zusammengesetzt (`PluginIndex::mcp_chain`). Erlaubte Arten und Wirkungen:
+[19-lauf-kontrolle.md](19-lauf-kontrolle.md) §9.
+
 ## 5. Eingebaute Plugins
 
 ### `header`

@@ -77,6 +77,7 @@ pub fn binding(
             order: 0,
             enabled: true,
             config,
+            mcp: None,
         },
     })
 }

@@ -229,6 +229,7 @@ mod support {
                 order: 0,
                 enabled: true,
                 config,
+                mcp: None,
             },
         })
     }

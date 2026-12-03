@@ -246,6 +246,11 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         "tool_approval",
         include_str!("../migrations/sqlite/0018_tool_approval.sql"),
     ),
+    (
+        19,
+        "plugin_mcp",
+        include_str!("../migrations/sqlite/0019_plugin_mcp.sql"),
+    ),
 ];
 
 /// Migrationssatz für Postgres (`migrations/postgres/`), gleiche Versionen wie SQLite.
@@ -339,6 +344,11 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         18,
         "tool_approval",
         include_str!("../migrations/postgres/0018_tool_approval.sql"),
+    ),
+    (
+        19,
+        "plugin_mcp",
+        include_str!("../migrations/postgres/0019_plugin_mcp.sql"),
     ),
 ];
 

@@ -155,6 +155,7 @@ async fn run(store: Store) {
                 order: 0,
                 enabled: true,
                 config,
+                mcp: None,
             },
         )
         .await

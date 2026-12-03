@@ -1154,6 +1154,51 @@ pub struct PluginBindingSpec {
     #[serde(default, skip_serializing_if = "JsonObject::is_empty")]
     #[schema(value_type = Object)]
     pub config: JsonObject,
+    /// Bindung an `/mcp tools/call` statt an LLM-Anfragen (AIGW-134): Server- und
+    /// Tool-Muster. Fehlt = wie bisher nur LLM-Anfragen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<PluginMcpTarget>,
+}
+
+/// Ziel einer Plugin-Bindung auf `/mcp tools/call` (AIGW-134): Die Kette prüft die
+/// Argumente (Anfrage-Haken) und das Ergebnis (Antwort-Haken) passender Tool-Aufrufe.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PluginMcpTarget {
+    /// Glob-Muster auf den MCP-Server (`!muster` = Ausschluss). Leer = alle Server.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub servers: Vec<String>,
+    /// Glob-Muster auf das Tool (`<server>__<tool>` oder `<tool>`). Leer = alle Tools.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
+}
+
+impl PluginMcpTarget {
+    /// Prüft die Muster (Admin-API, GitOps).
+    pub fn check(&self) -> Result<(), String> {
+        if self.servers.len() > crate::tools::MAX_PATTERNS
+            || self.tools.len() > crate::tools::MAX_PATTERNS
+        {
+            return Err(format!(
+                "mcp: höchstens {} Muster je Liste",
+                crate::tools::MAX_PATTERNS
+            ));
+        }
+        for s in &self.servers {
+            crate::tools::Glob::parse(s).map_err(|m| format!("mcp.servers: {m}"))?;
+        }
+        for t in &self.tools {
+            crate::tools::Glob::parse(t).map_err(|m| format!("mcp.tools: {m}"))?;
+        }
+        Ok(())
+    }
+
+    /// Passt das Ziel auf Tool `tool` des Servers `server`?
+    pub fn matches(&self, server: &str, tool: &str) -> bool {
+        let full = format!("{server}{}{tool}", crate::mcp::NAMESPACE_SEP);
+        crate::tools::Patterns::parse(&self.servers).matches(&[server])
+            && crate::tools::Patterns::parse(&self.tools).matches(&[full.as_str(), tool])
+    }
 }
 
 /// Schlüssel der Kettensteuerung, die vor F117 in `config` standen.
@@ -1187,6 +1232,8 @@ struct RawPluginBindingSpec {
     output_reject_mode: Option<OutputRejectMode>,
     #[serde(default)]
     config: JsonObject,
+    #[serde(default)]
+    mcp: Option<PluginMcpTarget>,
 }
 
 impl TryFrom<RawPluginBindingSpec> for PluginBindingSpec {
@@ -1204,6 +1251,7 @@ impl TryFrom<RawPluginBindingSpec> for PluginBindingSpec {
             timeout_ms: r.timeout_ms,
             output_reject_mode: r.output_reject_mode,
             config: r.config,
+            mcp: r.mcp,
         };
         spec.lift_legacy_control()?;
         Ok(spec)
@@ -1211,6 +1259,19 @@ impl TryFrom<RawPluginBindingSpec> for PluginBindingSpec {
 }
 
 impl PluginBindingSpec {
+    /// Prüft das MCP-Ziel (AIGW-134): gültige Muster, nicht auf Ebene `model-group`.
+    pub fn check_mcp(&self) -> Result<(), String> {
+        let Some(m) = &self.mcp else {
+            return Ok(());
+        };
+        if self.scope.level == ScopeLevel::ModelGroup {
+            return Err(
+                "mcp: nicht auf Ebene model-group (Tool-Aufrufe haben keine Modellgruppe)".into(),
+            );
+        }
+        m.check()
+    }
+
     /// Übernimmt Steuerschlüssel aus `config` (Form vor F117) in die eigenen Felder und
     /// entfernt sie aus `config`. Fehler bei ungültigem Wert oder Widerspruch zu einem
     /// gesetzten Feld; der betroffene Schlüssel bleibt dann in `config` (die Plugin-Kette
@@ -1461,6 +1522,7 @@ mod tests {
                 .as_object()
                 .cloned()
                 .unwrap_or_default(),
+            mcp: None,
         };
         assert!(b.lift_legacy_control().is_err());
         assert_eq!(b.fail_mode, Some(PluginFailMode::Closed));

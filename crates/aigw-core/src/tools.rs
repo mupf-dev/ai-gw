@@ -290,15 +290,17 @@ fn glob(p: &[u8], t: &[u8]) -> bool {
 /// Musterliste: leer = alles; sonst mindestens ein Einschluss passt (ohne Einschlüsse: alles)
 /// und kein Ausschluss.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Patterns(Vec<Glob>);
+pub struct Patterns(Vec<Glob>);
 
 impl Patterns {
-    fn parse(list: &[String]) -> Self {
+    /// Parst eine Liste (ungültige Einträge werden ausgelassen).
+    pub fn parse(list: &[String]) -> Self {
         // Ungültige Muster (nur bei Altdaten möglich) passen nie.
         Self(list.iter().filter_map(|p| Glob::parse(p).ok()).collect())
     }
 
-    fn matches(&self, candidates: &[&str]) -> bool {
+    /// Passt die Liste auf einen der Kandidaten (Einschluss) und keiner auf einen Ausschluss?
+    pub fn matches(&self, candidates: &[&str]) -> bool {
         if self.0.is_empty() {
             return true;
         }

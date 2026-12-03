@@ -295,6 +295,7 @@ fn binding(
             order,
             enabled: true,
             config: obj(config),
+            mcp: None,
         },
     })
 }

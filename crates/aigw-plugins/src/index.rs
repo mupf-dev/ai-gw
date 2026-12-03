@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use aigw_core::resource::{Id, PluginBinding, ScopeLevel};
 use aigw_core::snapshot::{KeyCtx, Snapshot, SnapshotHandle};
+use aigw_core::tools::Patterns;
 use arc_swap::ArcSwap;
 use serde_json::{Map, Value};
 
@@ -79,6 +80,17 @@ struct Built {
 /// gebaut.
 type Reuse = HashMap<String, (String, Map<String, Value>, String, Arc<dyn Plugin>)>;
 
+/// Gebaute Bindung an `/mcp tools/call` (AIGW-134, `spec.mcp`).
+struct McpBuilt {
+    built: Built,
+    /// Ziel der Ebene (Organisation, Team, API-Key; `None` bei `global`).
+    target: Option<String>,
+    /// Server-Muster.
+    servers: Patterns,
+    /// Tool-Muster (auf `<server>__<tool>` und `<tool>`).
+    tools: Patterns,
+}
+
 /// Präfix-Signatur: Org/Team/Key-Namen, soweit sie eigene Bindungen haben.
 type Sig = (Option<String>, Option<String>, Option<String>);
 
@@ -92,6 +104,8 @@ pub struct PluginIndex {
     group_slot: HashMap<String, usize>,
     /// `[Präfix][Spalte]`.
     chains: Vec<Box<[Arc<Chain>]>>,
+    /// Bindungen an `/mcp tools/call` (AIGW-134), sortiert nach `order`, Name.
+    mcp: Vec<McpBuilt>,
     reuse: Reuse,
 }
 
@@ -121,6 +135,7 @@ impl PluginIndex {
             key_prefix: HashMap::new(),
             group_slot: HashMap::new(),
             chains: vec![vec![chain].into_boxed_slice()],
+            mcp: Vec::new(),
             reuse: Reuse::new(),
         }
     }
@@ -152,6 +167,43 @@ impl PluginIndex {
         Arc::clone(&row[slot.min(row.len() - 1)])
     }
 
+    /// Hat der Index Bindungen an `/mcp tools/call`?
+    pub fn has_mcp(&self) -> bool {
+        !self.mcp.is_empty()
+    }
+
+    /// Wirksame Kette eines Tool-Aufrufs über `/mcp` (AIGW-134): Bindungen mit `spec.mcp`,
+    /// deren Ebene zum Key passt (global, Organisation, Team, API-Key) und deren Server-/
+    /// Tool-Muster auf `server`/`tool` passen; Vererbung und Reihenfolge wie bei LLM-Ketten.
+    /// Wird je Aufruf zusammengesetzt (ohne MCP-Bindungen: ein Vergleich).
+    pub fn mcp_chain(&self, key: Option<&KeyCtx>, server: &str, tool: &str) -> Arc<Chain> {
+        if self.mcp.is_empty() {
+            return Chain::empty();
+        }
+        let org = key
+            .and_then(|k| k.organization.as_ref())
+            .map(|o| o.metadata.name.as_str());
+        let team = key
+            .and_then(|k| k.team.as_ref())
+            .map(|t| t.metadata.name.as_str());
+        let name = key.map(|k| k.key.metadata.name.as_str());
+        let full = format!("{server}{}{tool}", aigw_core::mcp::NAMESPACE_SEP);
+        let mut levels: [Vec<&Built>; 4] = Default::default();
+        for m in &self.mcp {
+            let want = match m.built.level {
+                ScopeLevel::Global => true,
+                ScopeLevel::Organization => org.is_some() && org == m.target.as_deref(),
+                ScopeLevel::Team => team.is_some() && team == m.target.as_deref(),
+                ScopeLevel::ApiKey => name.is_some() && name == m.target.as_deref(),
+                ScopeLevel::ModelGroup => false,
+            };
+            if want && m.servers.matches(&[server]) && m.tools.matches(&[full.as_str(), tool]) {
+                levels[usize::from(level_rank(m.built.level))].push(&m.built);
+            }
+        }
+        compose_levels(levels.iter().map(|l| l.iter().copied()))
+    }
+
     /// Baut den Index aus `snap` (ohne Wiederverwendung).
     pub fn build(snap: &Snapshot, registry: &Registry, opts: IndexOptions) -> Self {
         Self::build_reusing(snap, registry, opts, &Reuse::new())
@@ -166,6 +218,7 @@ impl PluginIndex {
         let mut reuse = Reuse::new();
         let mut global = Vec::new();
         let mut by: [HashMap<String, Vec<Built>>; 4] = Default::default();
+        let mut mcp = Vec::new();
         let mut count = 0usize;
         for b in &snap.plugin_bindings {
             if !b.spec.enabled {
@@ -175,6 +228,25 @@ impl PluginIndex {
                 continue;
             };
             count += usize::from(built.entry.is_some());
+            // AIGW-134: Bindungen an `/mcp tools/call` gehören nicht in die LLM-Ketten.
+            if let Some(target_spec) = &b.spec.mcp {
+                if b.spec.scope.level == ScopeLevel::ModelGroup
+                    || (b.spec.scope.level != ScopeLevel::Global && b.spec.scope.target.is_none())
+                {
+                    tracing::error!(
+                        binding = %b.metadata.name,
+                        "Plugin-Bindung mit mcp auf Ebene model-group bzw. ohne Ziel – übersprungen"
+                    );
+                    continue;
+                }
+                mcp.push(McpBuilt {
+                    built,
+                    target: b.spec.scope.target.clone(),
+                    servers: Patterns::parse(&target_spec.servers),
+                    tools: Patterns::parse(&target_spec.tools),
+                });
+                continue;
+            }
             match (b.spec.scope.level, &b.spec.scope.target) {
                 (ScopeLevel::Global, _) => global.push(built),
                 (level, Some(t)) => by[usize::from(level_rank(level)) - 1]
@@ -191,6 +263,9 @@ impl PluginIndex {
         let sort =
             |v: &mut Vec<Built>| v.sort_by(|a, b| (a.order, &a.name).cmp(&(b.order, &b.name)));
         sort(&mut global);
+        mcp.sort_by(|a: &McpBuilt, b: &McpBuilt| {
+            (a.built.order, &a.built.name).cmp(&(b.built.order, &b.built.name))
+        });
         for m in &mut by {
             m.values_mut().for_each(sort);
         }
@@ -254,6 +329,7 @@ impl PluginIndex {
             key_prefix,
             group_slot,
             chains,
+            mcp,
             reuse,
         }
     }
@@ -374,9 +450,20 @@ fn get<'m>(name: &Option<String>, m: &'m HashMap<String, Vec<Built>>) -> Option<
 
 /// Setzt eine Kette aus den Ebenen `base` (global, Org, Team, Key) und `group` zusammen.
 fn compose(base: &[Option<&Vec<Built>>; 4], group: &[Built]) -> Arc<Chain> {
+    let levels = base
+        .iter()
+        .map(|l| l.map_or(&[][..], |v| v.as_slice()))
+        .chain(std::iter::once(group));
+    compose_levels(levels.map(|l| l.iter()))
+}
+
+/// Setzt eine Kette aus Ebenen (von außen nach innen) zusammen.
+fn compose_levels<'a, L>(levels: impl Iterator<Item = L>) -> Arc<Chain>
+where
+    L: Iterator<Item = &'a Built>,
+{
     let mut acc: Vec<&Built> = Vec::new();
-    let levels = base.iter().map(|l| l.map_or(&[][..], |v| v.as_slice()));
-    for level in levels.chain(std::iter::once(group)) {
+    for level in levels {
         for b in level {
             match b.inherit {
                 Inherit::Append => {
@@ -481,6 +568,27 @@ impl PluginChains {
     /// Aktueller Index.
     pub fn index(&self) -> Arc<PluginIndex> {
         self.current.load_full()
+    }
+
+    /// Wirksame Kette eines Tool-Aufrufs über `/mcp` (AIGW-134, [`PluginIndex::mcp_chain`]);
+    /// Snapshot-Abgleich wie [`PluginChains::chain_for`]. Eine feste Kette
+    /// ([`PluginChains::fixed`]) gilt nur für LLM-Anfragen.
+    pub fn mcp_chain_for(
+        &self,
+        snap: Option<&Snapshot>,
+        key: Option<&KeyCtx>,
+        server: &str,
+        tool: &str,
+    ) -> Arc<Chain> {
+        let idx = self.current.load();
+        if let Some(s) = snap
+            && s.version > idx.version
+            && !self.pinned
+        {
+            drop(idx);
+            return self.rebuild(s).mcp_chain(key, server, tool);
+        }
+        idx.mcp_chain(key, server, tool)
     }
 
     /// Wirksame Kette einer Anfrage.

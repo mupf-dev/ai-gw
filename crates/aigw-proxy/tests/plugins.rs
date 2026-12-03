@@ -575,6 +575,7 @@ async fn chains_follow_key_bindings_from_snapshot() {
             order: 0,
             enabled: true,
             config,
+            mcp: None,
         },
     }));
     let state = ProxyState {

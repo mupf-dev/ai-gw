@@ -3247,6 +3247,7 @@ export interface components {
             inherit?: components["schemas"]["PluginInherit"] | null;
             /** @description Innere Ebenen dürfen diese Bindung weder ersetzen noch abschalten. */
             locked?: boolean;
+            mcp?: components["schemas"]["PluginMcpTarget"] | null;
             /**
              * Format: int32
              * @description Reihenfolge innerhalb der Ebene (aufsteigend).
@@ -3315,6 +3316,16 @@ export interface components {
          * @enum {string}
          */
         PluginInherit: "append" | "override" | "disable";
+        /**
+         * @description Ziel einer Plugin-Bindung auf `/mcp tools/call` (AIGW-134): Die Kette prüft die
+         *     Argumente (Anfrage-Haken) und das Ergebnis (Antwort-Haken) passender Tool-Aufrufe.
+         */
+        PluginMcpTarget: {
+            /** @description Glob-Muster auf den MCP-Server (`!muster` = Ausschluss). Leer = alle Server. */
+            servers?: string[];
+            /** @description Glob-Muster auf das Tool (`<server>__<tool>` oder `<tool>`). Leer = alle Tools. */
+            tools?: string[];
+        };
         /** @description Erkennung eines Guardrails (nur Zähler, nie Inhalte). */
         PluginTestHit: {
             /** @description Ausgeführte Aktion (`mask`, `reject`, `flag` …). */
@@ -3997,7 +4008,7 @@ export interface components {
          * @description Art eines Lauf-Ereignisses (append-only Zeitleiste).
          * @enum {string}
          */
-        RunEventKind: "issued" | "revoked" | "tainted" | "sensitive" | "denied" | "tool-call" | "egress" | "approval-requested" | "approval-decided" | "approval-executed";
+        RunEventKind: "issued" | "revoked" | "tainted" | "sensitive" | "denied" | "tool-call" | "egress" | "approval-requested" | "approval-decided" | "approval-executed" | "injection-signal";
         /** @description Quelle eines Flags (Taint-Quelle). */
         RunFlagSource: {
             /** @description Zeitpunkt. */

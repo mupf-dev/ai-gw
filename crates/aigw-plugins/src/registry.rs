@@ -60,6 +60,20 @@ pub trait PluginFactory: Send + Sync + 'static {
     }
 }
 
+/// Plugin-Arten, die an `/mcp tools/call` gebunden werden dürfen (AIGW-134): Prüfen und
+/// Verändern von Inhalten. Nicht sinnvoll sind Arten, die Modellanfragen steuern (`cache`,
+/// `request-transform`, `schema-guard`, `header`).
+pub const MCP_PLUGINS: &[&str] = &[
+    "pii",
+    "prompt-filter",
+    "prompt-leak",
+    "content-safety",
+    "link-guard",
+    "language",
+    "webhook",
+    "wasm",
+];
+
 /// Umgebung von [`PluginFactory::build_in`] beim Aufbau der Ketten.
 #[derive(Debug, Clone, Copy)]
 pub struct BuildCtx<'a> {
@@ -182,6 +196,16 @@ impl Registry {
         &self,
         spec: &aigw_core::resource::PluginBindingSpec,
     ) -> Result<(), String> {
+        if spec.mcp.is_some() {
+            spec.check_mcp()?;
+            if !MCP_PLUGINS.contains(&spec.plugin.as_str()) {
+                return Err(format!(
+                    "mcp: Plugin {:?} wirkt nicht auf Tool-Aufrufe (erlaubt: {})",
+                    spec.plugin,
+                    MCP_PLUGINS.join(", ")
+                ));
+            }
+        }
         self.validate(&spec.plugin, &spec.merged_config())
     }
 

@@ -39,7 +39,9 @@ pub use plugin::{
     BoxFuture, CallInfo, ChunkCtx, ChunkFlow, FINAL_REQUEST_META, Flow, Hook, INTERNAL_META_PREFIX,
     Meta, MetaExt, Phases, Plugin, PluginError, ReqCtx, RespCtx, ResponseHeaders,
 };
-pub use registry::{BuildCtx, DEFAULT_TIMEOUT, EffectiveControl, PluginFactory, Registry};
+pub use registry::{
+    BuildCtx, DEFAULT_TIMEOUT, EffectiveControl, MCP_PLUGINS, PluginFactory, Registry,
+};
 pub use stream::{PluginStream, TextWindow, response_events};
 
 /// Antwort-Header: Antwort wurde wegen Ausgabe-Plugins gepuffert (Wert `plugins`).

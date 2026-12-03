@@ -535,6 +535,9 @@ pub enum RunEventKind {
     ApprovalDecided,
     /// Freigegebener Aufruf ausgeführt (genau einmal, Verweis aufs Request-Log).
     ApprovalExecuted,
+    /// Mögliche Prompt-Injection in einem Tool-Ergebnis erkannt (AIGW-134; nur Signal:
+    /// Signale, Wirkung, Einstufung – nie Inhalte).
+    InjectionSignal,
 }
 
 impl RunEventKind {
@@ -551,6 +554,7 @@ impl RunEventKind {
             Self::ApprovalRequested => "approval-requested",
             Self::ApprovalDecided => "approval-decided",
             Self::ApprovalExecuted => "approval-executed",
+            Self::InjectionSignal => "injection-signal",
         }
     }
 
@@ -567,6 +571,7 @@ impl RunEventKind {
             "approval-requested" => Self::ApprovalRequested,
             "approval-decided" => Self::ApprovalDecided,
             "approval-executed" => Self::ApprovalExecuted,
+            "injection-signal" => Self::InjectionSignal,
             _ => return None,
         })
     }

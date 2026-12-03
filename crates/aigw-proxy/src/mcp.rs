@@ -59,6 +59,12 @@ use crate::runs::{
     ToolDecision,
 };
 
+mod guard;
+pub use guard::{
+    INJECTION_EVENT, InjectionHook, InjectionReport, McpGuard, McpGuardMetrics,
+    SENSITIVE_PII_BINDING,
+};
+
 /// `-32001`: nicht angemeldet.
 const UNAUTHORIZED: i64 = -32001;
 /// Abstand der Keep-Alive-Kommentare in SSE-Strömen.
@@ -69,17 +75,25 @@ const KEEPALIVE: Duration = Duration::from_secs(15);
 struct McpState {
     proxy: ProxyState,
     gateway: Arc<McpGateway>,
+    /// Prüfung von Tool-Argumenten und -Ergebnissen (AIGW-134).
+    guard: Arc<McpGuard>,
 }
 
 type St = State<Arc<McpState>>;
 
 /// Router für `/mcp` und `/mcp/{server}` (Anmeldung, Limits und Beobachtung aus `state`).
 pub fn router(state: ProxyState, gateway: Arc<McpGateway>) -> Router {
+    router_with(state, gateway, Arc::new(McpGuard::default()))
+}
+
+/// Wie [`router`] mit eigener Prüfung der Tool-Argumente/-Ergebnisse (`mcp.guard`, AIGW-134).
+pub fn router_with(state: ProxyState, gateway: Arc<McpGateway>, guard: Arc<McpGuard>) -> Router {
     let max_body = state.config.max_body_bytes;
     let auth = Arc::clone(&state.auth);
     let st = Arc::new(McpState {
         proxy: state,
         gateway,
+        guard,
     });
     Router::new()
         .route(
@@ -633,6 +647,25 @@ async fn tool_call(
         obj.insert("arguments".into(), args.clone());
     }
 
+    // AIGW-134: Guardrails auf die Argumente (Anfrage-Haken der Bindungen mit `spec.mcp`) –
+    // nach der Lauf-Kontrolle, auf den Argumenten, die tatsächlich ausgeführt werden.
+    let mut tool_guard = guard::begin(
+        st,
+        &caller,
+        &target.server,
+        &target.tool,
+        &rid.0,
+        gate.as_ref(),
+    );
+    if let Some(g) = &mut tool_guard {
+        rec.set_plugin_sinks(g.sinks());
+        if let Err(reply) = g.check_arguments(&mut params).await {
+            rec.set_mcp_outcome(McpOutcome::Denied, 400, Some(ErrorKind::InvalidRequest));
+            rec.finish(false);
+            return json_body(StatusCode::OK, &reply.into_message(id));
+        }
+    }
+
     // Bis zum Ergebnis gilt der Aufruf als abgebrochen (Verbindungsabbruch verwirft ihn).
     rec.set_mcp_outcome(McpOutcome::Cancelled, 499, None);
     let want_sse = accepts_sse(headers);
@@ -687,6 +720,24 @@ async fn tool_call(
                 None
             }
             Some(Ok(result)) => {
+                // AIGW-134: Injection-Signal, Guardrails und PII-Maskierung auf dem Ergebnis.
+                let result = match tool_guard.as_mut() {
+                    Some(g) => {
+                        let (runs, run) = gate
+                            .as_ref()
+                            .map_or((None, None), |g| (Some(&g.runs), g.run.as_deref()));
+                        match g.check_result(result, runs, run).await {
+                            Ok(r) => r,
+                            Err(reply) => {
+                                let (o, status, kind) = reply.outcome();
+                                rec.set_mcp_outcome(o, status, kind);
+                                rec.finish(false);
+                                return Some(reply.into_message(id));
+                            }
+                        }
+                    }
+                    None => result,
+                };
                 let is_error = result.get("isError").and_then(Value::as_bool) == Some(true);
                 let o = if is_error {
                     McpOutcome::ToolError
@@ -997,6 +1048,19 @@ fn rfc3339_ms(ms: i64) -> String {
                 .ok()
         })
         .unwrap_or_default()
+}
+
+/// Einstufung eines Tools ohne Lauf-Kontrolle (wie in [`run_gate`]).
+fn tool_class(snap: &Snapshot, server: &str, tool: &str) -> aigw_core::runs::ToolClass {
+    let ctx = snap.mcp_servers.get(server);
+    if ctx.is_some_and(|c| c.server.spec.transport == aigw_core::resource::McpTransport::Builtin) {
+        builtin_class()
+    } else {
+        aigw_core::runs::classify(
+            ctx.and_then(|c| c.server.spec.classification.as_ref()),
+            tool,
+        )
+    }
 }
 
 /// Feste Einstufung der eingebauten Werkzeuge (Server `aigw`, AIGW-133: `web_fetch` =

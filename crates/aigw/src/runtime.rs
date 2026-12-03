@@ -207,6 +207,7 @@ impl Runtime {
             egress: None,
             roles: None,
             runs: None,
+            mcp_guard: None,
             #[cfg(feature = "wasm")]
             wasm: None,
         }

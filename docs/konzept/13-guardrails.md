@@ -559,6 +559,30 @@ Admin-API und GitOps (F165), Zwiebelprinzip (F167b), Fehlermodus je Plugin-Art (
 Offen: Persistenz der Zähler im Request-Log (F161, Folgeticket); Satzmodus mit
 `sentenceOnError` statt `failMode` (F163, vorerst so).
 
+## 9a. Guardrails auf Tool-Aufrufen (AIGW-134)
+
+Die Guardrails dieses Dokuments wirken auch auf `/mcp tools/call`, wenn ihre Bindung ein Feld
+`spec.mcp` (Server-/Tool-Muster) hat: Eingabe-Prüfungen auf den **Argumenten** (alle
+String-Werte, Rolle `user`), Ausgabe-Prüfungen auf dem **Ergebnis** (`text`-Inhalte,
+eingebettete Ressourcen, `structuredContent`). Ablehnungen kommen als Tool-Ergebnis mit
+`isError: true` und `_meta.aigw.code` (z. B. `pii_detected`, `prompt_rejected`,
+`result_blocked`) zurück – für den Agenten lesbar, ohne Upstream-Aufruf bei abgelehnten
+Argumenten.
+
+- **`pii`** zusätzlich eingebaut für Werkzeuge mit Einstufung `source: sensitive`
+  (`mcp.guard.sensitive_pii`, Ausgaberichtung, innerstes Glied der Kette): Standard im Profil
+  `runs.profile: strict` an, sonst aus.
+- **`prompt-filter`-Heuristik** (§4) läuft eingebaut auf jedem Ergebnis
+  (`mcp.guard.injection`, Standard an). Ein Treffer ist **nur ein Signal**: Lauf `tainted`,
+  Lauf-Ereignis `injection-signal`, Metrik `aigw_mcp_injection_signals_total`, Webhook
+  `run.injection_signal`; mit `action: block` wird das Ergebnis zurückgehalten. Die
+  Entscheidungen der Lauf-Kontrolle bleiben metadatenbasiert (19-lauf-kontrolle.md E12) – die
+  Erkennung kann sie über `tainted` nur verschärfen.
+- Nicht anwendbar auf Tool-Aufrufe: `cache`, `request-transform`, `schema-guard`, `header`
+  (`422`).
+
+Details und Ablauf: [19-lauf-kontrolle.md](19-lauf-kontrolle.md) §9.
+
 ## 10. Standard-Profile (AIGW-86)
 
 Vorschläge für den Einstieg, versioniert im Binary (`crates/aigw-admin/profiles/*.yaml`,

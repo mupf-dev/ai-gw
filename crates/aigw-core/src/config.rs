@@ -1023,6 +1023,94 @@ pub struct McpConfig {
     pub list_cache_secs: u64,
     /// Eingebauter MCP-Server `aigw` (AIGW-133): Werkzeuge, die das Gateway selbst ausführt.
     pub builtin: McpBuiltinConfig,
+    /// Prüfung von Tool-Argumenten und -Ergebnissen (AIGW-134): PII-Maskierung der Ergebnisse
+    /// `sensitive`r Werkzeuge, Injection-Erkennung als Signal.
+    pub guard: McpGuardConfig,
+}
+
+/// `mcp.guard` (AIGW-134, `docs/konzept/19-lauf-kontrolle.md` §9). Plugin-Bindungen mit
+/// `spec.mcp` wirken unabhängig davon.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpGuardConfig {
+    /// PII in Ergebnissen von Werkzeugen mit `source: sensitive` maskieren.
+    pub sensitive_pii: SensitivePiiConfig,
+    /// Prompt-Injection-Erkennung auf Ergebnissen (nur Signal).
+    pub injection: InjectionScanConfig,
+}
+
+/// `mcp.guard.sensitive_pii`: PII-Maskierung der Ergebnisse `sensitive`r Werkzeuge mit dem
+/// Plugin `pii` (Antwort-Richtung).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SensitivePiiConfig {
+    /// An/aus. Fehlt: nach `runs.profile` (`strict` → an, `compat` → aus).
+    pub enabled: Option<bool>,
+    /// Konfiguration des Plugins `pii` (siehe `docs/konzept/13-guardrails.md` §3). Leer =
+    /// `{action: mask, direction: output}`; `direction` ist immer `output`.
+    pub config: serde_json::Map<String, serde_json::Value>,
+}
+
+impl SensitivePiiConfig {
+    /// Wirksam an? `strict`: Profil `runs.profile: strict`.
+    pub fn enabled(&self, strict: bool) -> bool {
+        self.enabled.unwrap_or(strict)
+    }
+
+    /// Wirksame Plugin-Konfiguration (`direction: output` erzwungen, Standard `action: mask`).
+    pub fn plugin_config(&self) -> serde_json::Value {
+        let mut c = self.config.clone();
+        c.entry("action")
+            .or_insert_with(|| serde_json::Value::from("mask"));
+        c.insert("direction".into(), serde_json::Value::from("output"));
+        serde_json::Value::Object(c)
+    }
+}
+
+/// `mcp.guard.injection`: Erkennung von Prompt-Injection in Tool-Ergebnissen mit der
+/// Heuristik des Plugins `prompt-filter`. **Nur ein Warnsignal** – die Entscheidungen der
+/// Lauf-Kontrolle bleiben metadatenbasiert.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct InjectionScanConfig {
+    /// Erkennung an (Standard).
+    pub enabled: bool,
+    /// Wirkung eines Treffers: `signal` (Standard: Lauf `tainted`, Ereignis, Metrik, Webhook)
+    /// oder `block` (zusätzlich Ergebnis zurückhalten, `isError`).
+    pub action: InjectionAction,
+    /// Nur Werkzeuge dieser Herkunft prüfen; leer = alle.
+    pub sources: Vec<crate::runs::ToolSource>,
+}
+
+impl Default for InjectionScanConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            action: InjectionAction::Signal,
+            sources: Vec::new(),
+        }
+    }
+}
+
+/// Wirkung einer erkannten Injection (`mcp.guard.injection.action`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InjectionAction {
+    /// Nur Signal (Ergebnis geht unverändert an den Client).
+    #[default]
+    Signal,
+    /// Signal und Ergebnis zurückhalten.
+    Block,
+}
+
+impl InjectionAction {
+    /// Bezeichner.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Signal => "signal",
+            Self::Block => "block",
+        }
+    }
 }
 
 /// Werkzeuge des eingebauten MCP-Servers `aigw` (AIGW-133). Jedes ist standardmäßig aus.
@@ -1169,6 +1257,7 @@ impl Default for McpConfig {
             max_message_bytes: 16 * 1024 * 1024,
             list_cache_secs: 300,
             builtin: McpBuiltinConfig::default(),
+            guard: McpGuardConfig::default(),
         }
     }
 }

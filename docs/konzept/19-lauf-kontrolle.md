@@ -23,7 +23,7 @@ umstimmen. Standards sind konservativ (ohne Einstufung: `untrusted` + `write`).
 | AIGW-132 | Freigabe schreibender Aufrufe, gebunden an Parameter-Hash | §7 |
 | AIGW-133 | Eingebautes Egress-Werkzeug `web_fetch` (Server `aigw`) | §8 |
 | AIGW-138 | Egress-Proxy für Agenten/Sandboxes | §8a |
-| AIGW-134 | Guardrails auf Tool-Argumente und -Ergebnisse | §9 (Platzhalter) |
+| AIGW-134 | Guardrails auf Tool-Argumente und -Ergebnisse | §9 |
 | AIGW-135 | Getrennter Betrieb: Rolle nur Tool-Gateway | §10 |
 | AIGW-136 | UI: Läufe, Freigaben, Einstufung | §11 |
 | AIGW-137 | Claude-Code-Anbindung (Rezept, `headersHelper`, e2e) | §2.4 (Grundlage) |
@@ -681,7 +681,156 @@ den Start ab. Geplant:
 - Clients müssen der CA vertrauen (`NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`,
   `GIT_SSL_CAINFO`, System-Store); Certificate Pinning schlägt fehl.
 
-## 9. Guardrails auf Tool-Argumente und -Ergebnisse (AIGW-134) – Platzhalter
+## 9. Guardrails auf Tool-Argumente und -Ergebnisse (AIGW-134)
+
+Die vorhandenen Guardrails und Plugins (auch WASM) prüfen jetzt auch `/mcp tools/call`:
+Argumente vor dem Upstream-Aufruf, Ergebnisse vor der Auslieferung an den Agenten. Dazu kommen
+zwei eingebaute Prüfungen auf Ergebnissen: PII-Maskierung für `sensitive`-Werkzeuge und eine
+Injection-Erkennung als Warnsignal.
+
+**Grundsatz bleibt (E12):** Erlauben, Sperren und Freigaben entscheiden die Regeln aus §5 nach
+Metadaten. Die Inhaltsprüfung hier ist **nur ein zusätzliches Signal**: Ein Treffer kann den
+Lauf auf `tainted` setzen und damit Regeln verschärfen (z. B. `tainted` + `write` → Freigabe),
+aber keine Entscheidung lockern. Wer der Erkennung entgeht, ist nicht freigegeben – er wird
+nur nicht zusätzlich markiert. Umformulierte Angriffe entgehen jeder Heuristik.
+
+### 9.1 Ablauf je `tools/call`
+
+```text
+Auflösung → Freigabe (McpGrant) → Limits → Lauf-Kontrolle (§5, run_gate)
+  → Anfrage-Haken der MCP-Bindungen auf den Argumenten   (Ablehnung → isError, kein Upstream)
+  → Upstream
+  → tool-call-Ereignis, sensitive (§4)
+  → Injection-Erkennung auf dem Ergebnis                 (Signal: tainted, Ereignis, Metrik, Webhook; ggf. Block)
+  → Antwort-Haken der MCP-Bindungen + PII-Maskierung (sensitive)
+  → Client
+```
+
+Die Prüfung läuft **nach** der Lauf-Kontrolle: abgelehnte Aufrufe kosten keine Plugin-Aufrufe,
+und die Entscheidung bleibt unabhängig vom Inhalt. Bei einem freigegebenen Aufruf (§7) prüft
+sie die gespeicherten, vom Menschen gesehenen Argumente, die ausgeführt werden; der
+Parameter-Hash der Freigabe bezieht sich auf die Argumente vor der Prüfung (Maskierung kann
+den Aufruf nur entschärfen, nicht erweitern). Ohne MCP-Bindungen, ohne Maskierung und ohne
+Erkennung kostet sie einen Index-Vergleich.
+
+### 9.2 Bindung: `PluginBinding.spec.mcp`
+
+Bestehende Bindungen (Ebenen, Vererbung, `order`, `failMode`, Admin-API, GitOps) bleiben der
+Mechanismus. Neu ist das optionale Feld `mcp` mit Server- und Tool-Mustern (Glob, `!` =
+Ausschluss, Abgleich wie bei `ToolPolicy`: `tools` auf `<server>__<tool>` und `<tool>`):
+
+```yaml
+kind: PluginBinding
+metadata: {name: crm-pii}
+spec:
+  scope: {level: team, target: support}   # global | organization | team | api-key
+  plugin: pii
+  order: 10
+  config: {action: mask, direction: both}
+  mcp:
+    servers: [crm, "!crm-test"]
+    tools: ["get_*"]                      # leer = alle Tools
+```
+
+- Mit `mcp` wirkt die Bindung **nur** auf passende Tool-Aufrufe, ohne `mcp` wie bisher nur auf
+  LLM-Anfragen – bestehende Ketten ändern sich nicht.
+- Ebene `model-group` mit `mcp` → `422` (Tool-Aufrufe haben keine Modellgruppe).
+- Erlaubte Plugin-Arten: `pii`, `prompt-filter`, `prompt-leak`, `content-safety`, `link-guard`,
+  `language`, `webhook`, `wasm`. Arten, die Modellanfragen steuern (`cache`,
+  `request-transform`, `schema-guard`, `header`), → `422`.
+- Die Kette wird je Aufruf aus den vorberechneten MCP-Bindungen des Snapshots zusammengesetzt
+  (Ebene passend zum Key, Muster passend, dann Vererbung/Sortierung wie bei LLM-Ketten).
+- Speicherung: Spalte `plugin_binding.mcp` (JSON, Migration 0019).
+
+**Darstellung für die Plugins:** Texte werden als Textteile einer IR-Nachricht übergeben und nach
+der Kette an dieselbe Stelle zurückgeschrieben:
+
+| Richtung | Haken | Nachricht | Textstellen |
+|---|---|---|---|
+| Argumente | Anfrage (`on_request`) | Rolle `user`, Modell `mcp:<server>__<tool>` | alle String-Werte in `arguments` (beliebig tief) |
+| Ergebnis | Antwort (`on_response`, Zwiebelprinzip) | Rolle `assistant` | `content[].text` (Typ `text`), `content[].resource.text`, alle Strings in `structuredContent` |
+
+Bilder, Audio und Binärdaten (`blob`) bleiben unberührt. `Meta` wandert von den Argumenten zum
+Ergebnis – `pii` mit `pseudonymize` übersetzt Platzhalter im Ergebnis zurück.
+
+**Wirkungen:**
+
+- Veränderte Texte (z. B. `mask`) gehen an den Upstream bzw. an den Client.
+- Ablehnung der Argumente (`Reject`/`Block`, `failMode: closed`): kein Upstream-Aufruf; Antwort
+  ist ein Tool-Ergebnis mit `isError: true`, Text „Tool-Argumente abgelehnt: …“ und
+  `_meta.aigw = {code, guardrail}` (z. B. `pii_detected`, `prompt_rejected`) – für das Modell
+  lesbar, wie „Freigabe erforderlich“. Request-Log `denied`/400.
+- Ablehnung des Ergebnisses (auch `outputRejectMode: finish`): Ergebnis zurückgehalten,
+  `isError: true`, `_meta.aigw.code = result_blocked`.
+- Ein Plugin antwortet selbst (`Respond`): dessen Text als Tool-Ergebnis, kein Upstream-Aufruf.
+- Treffer der Guardrails zählen wie auf dem LLM-Pfad im Request-Log (`guardrails`) und in
+  `aigw_guardrail_hits_total`.
+
+### 9.3 PII-Maskierung sensibler Ergebnisse (`mcp.guard.sensitive_pii`)
+
+Ergebnisse von Werkzeugen mit Einstufung `source: sensitive` (§3) laufen zusätzlich durch das
+Plugin `pii` (Engine `aigw-pii`) in Ausgaberichtung – als **innerstes** Glied der Kette, so
+dass alle Bindungen (Webhooks, externe Prüfdienste) nur maskierte Werte sehen.
+
+```yaml
+mcp:
+  guard:
+    sensitive_pii:
+      enabled: null          # null = nach runs.profile (strict: an, compat: aus)
+      config:                # Konfiguration des Plugins pii; leer = {action: mask}
+        action: mask
+        categories: {ipAddress: log-only}
+        allow: ["*@example.com"]
+```
+
+`direction` ist immer `output`. Eine ungültige Konfiguration bricht den Start ab.
+Standard aus im Profil `compat` (Ergebnisse unverändert wie bisher), an im Profil `strict`.
+Der Laufzustand `sensitive` (§4) wird unabhängig davon gesetzt – die Maskierung schützt den
+Agenten-Kontext, die Regeln aus §5 schützen die Wege nach draußen.
+
+### 9.4 Injection-Erkennung als Signal (`mcp.guard.injection`)
+
+```yaml
+mcp:
+  guard:
+    injection:
+      enabled: true          # Standard
+      action: signal         # signal (Standard) | block
+      sources: []            # nur diese Einstufungen prüfen (z. B. [internal, sensitive]); leer = alle
+```
+
+Geprüft werden die Textstellen des Ergebnisses (Tabelle oben) mit der Heuristik von
+`prompt-filter` (eingebaute Signale, Schwelle 1,0, unsichtbare Zeichen und Unicode-Tags; siehe
+13-guardrails.md §4) – vor den Plugins, auf dem unveränderten Upstream-Ergebnis. Ein Treffer:
+
+1. **Lauf `tainted`** (falls noch nicht), Quelle `injection-signal` im `tainted`-Ereignis –
+   **vor** der Auslieferung; schlägt das Speichern fehl, wird das Ergebnis zurückgehalten
+   (JSON-RPC-Fehler `run_state_unavailable`, fail closed). Ohne Laufkennung entfällt das.
+2. Lauf-Ereignis **`injection-signal`** (`server`, `tool`, `requestId`, `data: {signals,
+   action, source, effect}` – nie Inhalte). Die Zeitleiste (§14) zeigt die Art generisch.
+3. Metrik `aigw_mcp_injection_signals_total{action="signal|block"}`, Guardrail-Treffer
+   `mcp-injection` je Signal im Request-Log.
+4. Webhook **`run.injection_signal`** (`events.webhooks`; Daten: `runId`, `apiKeyId`, `teamId`,
+   `organizationId`, `server`, `tool`, `signals`, `action`, `source`, `effect`, `requestId`).
+5. Log `warn` (ohne Inhalte).
+6. Nur mit `action: block`: Ergebnis zurückgehalten, `isError: true`,
+   `_meta.aigw.code = injection_detected`.
+
+Untrusted-Werkzeuge setzen `tainted` ohnehin vor dem Aufruf (§4); wertvoll ist das Signal vor
+allem bei `internal`/`sensitive`-Quellen (z. B. ein vergiftetes Wiki) und als Hinweis im SIEM.
+Wer mehr Abdeckung will, bindet zusätzlich `content-safety` mit einem Prüfmodell (z. B. Prompt
+Guard) per `spec.mcp` an die Ergebnisse – dessen Ablehnung hält das Ergebnis zurück (§9.2).
+
+### 9.5 Metriken
+
+| Metrik | Bedeutung |
+|---|---|
+| `aigw_mcp_guard_total{direction="arguments|result",outcome="modified|blocked"}` | Wirkung der Kette bzw. Maskierung |
+| `aigw_mcp_injection_signals_total{action}` | Treffer der Injection-Erkennung |
+| `aigw_mcp_guard_state_errors_total` | `tainted` nicht speicherbar, Ergebnis zurückgehalten |
+
+Code: `crates/aigw-proxy/src/mcp/guard.rs`, `PluginIndex::mcp_chain`
+(`crates/aigw-plugins/src/index.rs`), Konfiguration `aigw_core::config::McpGuardConfig`.
 
 ## 10. Getrennter Betrieb: Rollen (AIGW-135)
 
@@ -784,6 +933,12 @@ Zeitleiste kamen mit AIGW-139 (§14.5).
   ungültige Art), Export NDJSON/JSON mit Audit, Suche, Rechte (fremdes Team: 404, eigenes Team: lesbar).
 - `aigw-observe` (Unit): Lauf-Span, Anfrage-Span und Kind-Span im Trace des Laufs, eingehender
   `traceparent` nur Attribut, Spans ohne Lauf unberührt.
+- `aigw-proxy/tests/mcp_guard.rs` (AIGW-134): `pii` auf Argumenten (Upstream sieht
+  Platzhalter), Server-/Tool-Muster und Ebene API-Key, LLM-Bindung wirkt nicht auf `/mcp`,
+  `prompt-filter` lehnt Argumente ab (kein Upstream-Aufruf), PII-Maskierung des Ergebnisses
+  eines `sensitive`-Werkzeugs (Text, Ressource, `structuredContent`), im Profil `compat` aus;
+  Injection-Signal setzt `tainted` mit Ereignis, Webhook-Haken und Metrik, Block-Modus und
+  Einschränkung auf Herkünfte. Unit: Textstellen/JSON-Pointer, Rückschreiben, Konfiguration.
 - `ui/e2e/tests/aigw139.spec.js`: Liste mit Suche und Flags, Detail mit Zeitleiste/Filter/Export/
   Log-Sprung/Trace-ID, Sperren (Wirkung 403) und Not-Aus je Key.
 

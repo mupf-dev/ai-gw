@@ -327,6 +327,7 @@ async fn run(store: Store) {
                     .as_object()
                     .cloned()
                     .unwrap(),
+                mcp: None,
             },
         )
         .await
@@ -350,6 +351,7 @@ async fn run(store: Store) {
                     order: 0,
                     enabled: true,
                     config: Default::default(),
+                    mcp: None,
                 }
             )
             .await,

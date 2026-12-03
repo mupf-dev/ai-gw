@@ -313,5 +313,10 @@ ENV wie üblich, z. B. `AIGW_MCP__ALLOW_STDIO_COMMANDS=/usr/local/bin/mcp-fs`.
 - stdio-Ende-zu-Ende-Test (braucht ein MCP-Programm im Testsystem).
 - Sessions über mehrere Instanzen (Sticky Sessions oder geteilter Session-Speicher).
 - Wiederaufnahme von SSE-Strömen (`Last-Event-ID`) – nicht umgesetzt.
-- Plugin-Kette auf Tool-Argumente/-Ergebnisse, Health-Auskunft über die Admin-API,
-  OAuth (Abschnitt 4), Freigaben auf Ressourcen-/Prompt-Ebene.
+- Health-Auskunft über die Admin-API, OAuth (Abschnitt 4), Freigaben auf
+  Ressourcen-/Prompt-Ebene.
+- Erledigt (AIGW-134): Plugin-Kette auf Tool-Argumente/-Ergebnisse – Bindungen mit
+  `spec.mcp`, PII-Maskierung `sensitive`r Ergebnisse, Injection-Erkennung als Signal
+  ([19-lauf-kontrolle.md](19-lauf-kontrolle.md) §9). Offen: Prüfung von `resources/read` und
+  `prompts/get`, Prüfung im SSE-Fortschritt (`notifications/progress`) und Bilder/Audio in
+  Ergebnissen.

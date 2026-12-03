@@ -9,6 +9,17 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ### Hinzugefügt
 
+- **Guardrails auf Tool-Argumente und -Ergebnisse** (AIGW-134): Plugin-Bindungen mit neuem
+  Feld `spec.mcp` (Server-/Tool-Muster) prüfen `/mcp tools/call` – Argumente mit den
+  Anfrage-, Ergebnisse (`text`, eingebettete Ressourcen, `structuredContent`) mit den
+  Antwort-Haken; vorhandene Guardrails inkl. WASM. Ablehnung als Tool-Ergebnis mit `isError`
+  und `_meta.aigw.code`. PII-Maskierung der Ergebnisse von `sensitive`-Werkzeugen
+  (`mcp.guard.sensitive_pii`, Standard im Profil `strict`). Injection-Erkennung auf
+  Ergebnissen als Signal (`mcp.guard.injection`): Lauf `tainted`, Lauf-Ereignis
+  `injection-signal`, Metrik `aigw_mcp_injection_signals_total`, Webhook
+  `run.injection_signal`, optional `action: block`. Metrik `aigw_mcp_guard_total`.
+  Migration 0019 (`plugin_binding.mcp`).
+
 - **Egress-Proxy** (AIGW-138, Abschnitt `egress:`, standardmäßig aus): Forward-Proxy auf
   eigenem Port (`:4003`) für HTTP `CONNECT` (ohne TLS-Aufbruch) und HTTP-Forwarding;
   Anmeldung per `Proxy-Authorization` (API-Key/Token, sonst `407`); Domain-Allow-/Denylist

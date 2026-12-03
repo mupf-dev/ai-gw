@@ -134,6 +134,29 @@ private Ziele nur aus `allow_private_targets` (unabhängig von `admin.allow_priv
 Keine Cookies oder Client-Header. Alle Felder:
 [19-lauf-kontrolle.md](../konzept/19-lauf-kontrolle.md) „Eingebautes web_fetch“.
 
+### Prüfung von Tool-Argumenten und -Ergebnissen (`mcp.guard`, AIGW-134)
+
+Plugin-Bindungen mit `spec.mcp` (Server-/Tool-Muster) prüfen Argumente und Ergebnisse von
+`/mcp tools/call` mit den vorhandenen Guardrails (`pii`, `prompt-filter`, `prompt-leak`,
+`content-safety`, `link-guard`, `language`, `webhook`, `wasm`). Zusätzlich eingebaut:
+
+```yaml
+mcp:
+  guard:
+    sensitive_pii:            # PII in Ergebnissen von Werkzeugen mit source: sensitive maskieren
+      enabled: null           # null = nach runs.profile (strict: an, compat: aus)
+      config: {action: mask}  # Konfiguration des Plugins pii (direction immer output)
+    injection:                # Prompt-Injection-Erkennung auf Ergebnissen – nur ein Signal
+      enabled: true
+      action: signal          # signal | block
+      sources: []             # nur diese Einstufungen prüfen; leer = alle
+```
+
+Ein Injection-Treffer setzt den Lauf `tainted`, schreibt das Lauf-Ereignis `injection-signal`,
+zählt `aigw_mcp_injection_signals_total` und meldet den Webhook `run.injection_signal`;
+`block` hält das Ergebnis zusätzlich zurück. Die Entscheidungen der Lauf-Kontrolle bleiben
+metadatenbasiert. Details: [19-lauf-kontrolle.md](../konzept/19-lauf-kontrolle.md) §9.
+
 ### Preisvorschläge (Azure Retail Prices, Preiskatalog)
 
 Die Preise-Seite zeigt je Deployment einen Preisvorschlag neben dem aktuellen Preis

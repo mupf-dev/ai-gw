@@ -438,6 +438,8 @@ impl Resource for PluginBindingSpec {
                 Col::opt_text(self.output_reject_mode.map(|o| o.as_str())),
             ),
             ("config", Col::json(&self.config)?),
+            // AIGW-134 (Migration 0019): Bindung an `/mcp tools/call`.
+            ("mcp", Col::opt_json(self.mcp.as_ref())?),
         ])
     }
 
@@ -463,6 +465,7 @@ impl Resource for PluginBindingSpec {
             timeout_ms: row.opt_u64("timeout_ms")?,
             output_reject_mode: opt_enum(row, "output_reject_mode")?,
             config: row.json("config")?,
+            mcp: row.opt_json("mcp")?,
         };
         // Bindungen vor F117: Steuerschlüssel aus `config` übernehmen. Nicht übernehmbare
         // Werte bleiben in `config` – die Plugin-Kette behandelt die Bindung dann als ungültig
@@ -474,6 +477,7 @@ impl Resource for PluginBindingSpec {
     }
 
     fn validate(&self) -> Result<(), StoreError> {
+        self.check_mcp().map_err(StoreError::Invalid)?;
         scope_ref(&self.scope).map(drop)
     }
 }

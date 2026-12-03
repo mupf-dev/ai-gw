@@ -343,6 +343,8 @@ fn serve(
         // abgeleiteten Schlüssel, Zustand in der Datenbank, Ablehnungen als Webhook
         // `run.policy_denied`.
         let run_service = run_service(&config, &runtime_state);
+        // AIGW-134: Prüfung von Tool-Argumenten/-Ergebnissen auf /mcp (`mcp.guard`).
+        let mcp_guard = mcp_guard(&config, &runtime_state)?;
         let runs_task = run_service
             .as_ref()
             .map(aigw_proxy::runs::RunService::spawn);
@@ -547,6 +549,7 @@ fn serve(
             egress: egress_server.as_ref().map(aigw_egress::EgressServer::metrics),
             roles: Some(config.server.roles.clone()),
             runs: run_service.as_ref().map(|r| r.metrics()),
+            mcp_guard: Some(mcp_guard.metrics()),
             #[cfg(feature = "wasm")]
             wasm: wasm_rt.as_ref().map(|r| std::sync::Arc::clone(r.metrics())),
             ..runtime_state.metrics_sources()
@@ -556,7 +559,8 @@ fn serve(
         let mcp_task = gateway
             .as_ref()
             .map(|g| g.spawn(runtime_state.snapshot.clone()));
-        let data_router = aigw_proxy::roles::data_router(state, gateway, &config.server.roles);
+        let data_router =
+            aigw_proxy::roles::data_router_with(state, gateway, &config.server.roles, mcp_guard);
         // SIGHUP: Exportdateien neu öffnen (externes logrotate, F31).
         let reopen_task = runtime_state.spawn_reopen_on_hup();
         // Snapshot-Zustand für GET /admin/api/v1/version (F15, AIGW-75).
@@ -646,6 +650,27 @@ fn run_service(
             ));
     }
     Some(std::sync::Arc::new(svc))
+}
+
+/// Prüfung von Tool-Argumenten/-Ergebnissen auf `/mcp` (`mcp.guard`, AIGW-134); erkannte
+/// Injections an die Ereignis-Webhooks (`run.injection_signal`).
+fn mcp_guard(
+    config: &aigw_core::Config,
+    rt: &runtime::Runtime,
+) -> Result<std::sync::Arc<aigw_proxy::mcp::McpGuard>, String> {
+    let mut guard = aigw_proxy::mcp::McpGuard::new(&config.mcp.guard, config.runs.strict())?;
+    if let Some(events) = rt.event_dispatcher() {
+        guard = guard.with_hook(std::sync::Arc::new(
+            move |r: &aigw_proxy::mcp::InjectionReport| {
+                events.emit(aigw_webhook::Event::new(
+                    aigw_proxy::mcp::INJECTION_EVENT,
+                    serde_json::to_value(r).unwrap_or_default(),
+                ));
+            },
+        ));
+    }
+    tracing::debug!(guard = ?guard, "Prüfung auf /mcp (mcp.guard)");
+    Ok(std::sync::Arc::new(guard))
 }
 
 /// Tool-Inventar mit Store-Persistenz, Warmstart der bekannten Hashes und Ereignis-Webhooks.

@@ -36,6 +36,17 @@ pub fn data_router(
     gateway: Option<Arc<McpGateway>>,
     roles: &ServerRoles,
 ) -> Router {
+    data_router_with(state, gateway, roles, Arc::default())
+}
+
+/// Wie [`data_router`] mit eigener Prüfung der Tool-Argumente/-Ergebnisse auf `/mcp`
+/// (`mcp.guard`, AIGW-134).
+pub fn data_router_with(
+    state: ProxyState,
+    gateway: Option<Arc<McpGateway>>,
+    roles: &ServerRoles,
+    guard: Arc<crate::mcp::McpGuard>,
+) -> Router {
     let mut r = if roles.llm() {
         crate::router(state.clone())
     } else {
@@ -43,7 +54,7 @@ pub fn data_router(
     };
     if roles.mcp() {
         if let Some(gw) = gateway {
-            r = r.merge(crate::mcp::router(state, gw));
+            r = r.merge(crate::mcp::router_with(state, gw, guard));
         }
     } else {
         r = r.merge(mcp_disabled_router());

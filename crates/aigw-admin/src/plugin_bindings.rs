@@ -386,6 +386,7 @@ mod tests {
                 serde_json::Value::Object(m) => m,
                 _ => JsonObject::new(),
             },
+            mcp: None,
         }
     }
 

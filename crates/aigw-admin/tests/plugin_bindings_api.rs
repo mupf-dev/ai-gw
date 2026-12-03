@@ -471,3 +471,63 @@ async fn catalog_and_test_run() {
     // Nichts geschrieben.
     assert_eq!(store.config_version().await.unwrap(), version);
 }
+
+/// AIGW-134: Bindung an `/mcp tools/call` (`spec.mcp`) – Rundreise über Admin-API, Prüfung von
+/// Ebene, Plugin-Art und Mustern; dieselbe Prüfung im GitOps-Plan.
+#[tokio::test]
+async fn mcp_bindings_are_stored_and_validated() {
+    let (app, _store) = app().await;
+    let mut body = binding("crm-pii", "pii", json!({"action": "mask"}));
+    body["spec"]["mcp"] = json!({"servers": ["crm", "!crm-test"], "tools": ["get_*"]});
+    let (s, v) = call(&app, Method::POST, BASE, Some(body)).await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    let (_, v) = call(&app, Method::GET, &format!("{BASE}/crm-pii"), None).await;
+    assert_eq!(
+        v["spec"]["mcp"]["servers"],
+        json!(["crm", "!crm-test"]),
+        "{v}"
+    );
+    assert_eq!(v["spec"]["mcp"]["tools"], json!(["get_*"]));
+
+    let cases = [
+        // Plugin-Art steuert Modellanfragen.
+        (
+            json!({"scope": {"level": "global"}, "plugin": "cache", "config": {},
+                   "mcp": {}}),
+            "wirkt nicht auf Tool-Aufrufe",
+        ),
+        // Tool-Aufrufe haben keine Modellgruppe.
+        (
+            json!({"scope": {"level": "model-group", "target": "gpt"}, "plugin": "pii",
+                   "config": {}, "mcp": {}}),
+            "model-group",
+        ),
+        // Ungültiges Muster.
+        (
+            json!({"scope": {"level": "global"}, "plugin": "pii", "config": {},
+                   "mcp": {"tools": ["a b"]}}),
+            "mcp.tools",
+        ),
+    ];
+    for (spec, want) in cases {
+        let (s, v) = call(
+            &app,
+            Method::POST,
+            BASE,
+            Some(json!({"metadata": {"name": "x"}, "spec": spec})),
+        )
+        .await;
+        assert!(s.is_client_error(), "{spec}: {s} {v}");
+        let detail = v["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains(want), "{spec}: {detail}");
+    }
+    let yaml = "apiVersion: aigw/v1alpha1\nkind: PluginBinding\nmetadata: {name: hdr}\nspec:\n  scope: {level: global}\n  plugin: header\n  config: {}\n  mcp: {servers: [crm]}\n";
+    let (s, v) = call_raw(
+        &app,
+        Method::POST,
+        "/admin/api/v1/config:apply?dryRun=true",
+        Some(("application/yaml", yaml.to_owned())),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+}

@@ -17693,6 +17693,17 @@
             "type": "boolean",
             "description": "Innere Ebenen dürfen diese Bindung weder ersetzen noch abschalten."
           },
+          "mcp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PluginMcpTarget",
+                "description": "Bindung an `/mcp tools/call` statt an LLM-Anfragen (AIGW-134): Server- und\nTool-Muster. Fehlt = wie bisher nur LLM-Anfragen."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "order": {
             "type": "integer",
             "format": "int32",
@@ -17825,6 +17836,27 @@
           "override",
           "disable"
         ]
+      },
+      "PluginMcpTarget": {
+        "type": "object",
+        "description": "Ziel einer Plugin-Bindung auf `/mcp tools/call` (AIGW-134): Die Kette prüft die\nArgumente (Anfrage-Haken) und das Ergebnis (Antwort-Haken) passender Tool-Aufrufe.",
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Glob-Muster auf den MCP-Server (`!muster` = Ausschluss). Leer = alle Server."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Glob-Muster auf das Tool (`<server>__<tool>` oder `<tool>`). Leer = alle Tools."
+          }
+        },
+        "additionalProperties": false
       },
       "PluginTestHit": {
         "type": "object",
@@ -19708,7 +19740,8 @@
           "egress",
           "approval-requested",
           "approval-decided",
-          "approval-executed"
+          "approval-executed",
+          "injection-signal"
         ]
       },
       "RunFlagSource": {

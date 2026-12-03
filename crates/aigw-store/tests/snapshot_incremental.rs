@@ -362,6 +362,7 @@ async fn random_change(store: &Store, keyring: &Keyring, rng: &mut Rng) {
                 order: i32::try_from(rng.below(3)).unwrap(),
                 enabled: rng.chance(80),
                 config: Default::default(),
+                mcp: None,
             };
             if rng.chance(20) {
                 drop(
@@ -1334,6 +1335,7 @@ fn key_binding(key: &str) -> PluginBindingSpec {
         order: 0,
         enabled: true,
         config: Default::default(),
+        mcp: None,
     }
 }
 
