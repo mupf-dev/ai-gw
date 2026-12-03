@@ -253,6 +253,26 @@ pub fn router(state: ProxyState) -> Router {
         .with_state(state)
 }
 
+/// Nur `POST /v1/runs` (Laufkennung ausstellen) – für Instanzen ohne Rolle `llm`: Ein reines
+/// Tool-Gateway (`server.roles: [mcp]`) stellt die Laufkennungen für `/mcp` selbst aus (AIGW-137,
+/// `aigw run-token` als `headersHelper`). Gleiche Schichten wie [`router`].
+pub fn runs_router(state: ProxyState) -> Router {
+    let max_body = state.config.max_body_bytes;
+    let auth = Arc::clone(&state.auth);
+    Router::new()
+        .route(
+            "/v1/runs",
+            post(runs::issue_run).fallback(handlers::method_not_allowed),
+        )
+        .layer(DefaultBodyLimit::max(max_body))
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&auth),
+            auth_gate,
+        ))
+        .layer(axum::middleware::from_fn(request_id::middleware))
+        .with_state(Arc::new(state))
+}
+
 /// AIGW-58: Schlüsselprüfung **vor** dem Einlesen des Bodys. Ohne gültigen Schlüssel wird der
 /// Body verworfen (nicht gelesen) – der Handler meldet dann wie gewohnt `401` im
 /// Eingangsformat. So können Anfragen ohne Schlüssel keinen Speicher bis `max_body_bytes`

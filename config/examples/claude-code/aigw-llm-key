@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 mupf-dev
+# SPDX-License-Identifier: FSL-1.1-ALv2
+#
+# apiKeyHelper für Claude Code (managed-settings.json): gibt nur den Key des LLM-Gateways aus.
+exec head -n1 "${AIGW_LLM_KEY_FILE:-$HOME/.config/aigw/llm-key}"

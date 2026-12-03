@@ -29,8 +29,9 @@ use crate::request_id::RequestId;
 /// Code der Fehlerantworten für abgeschaltete Rollen.
 pub const ROLE_DISABLED: &str = "role_disabled";
 
-/// Router der Datenebene gemäß `roles`: `/v1/*` nur mit Rolle `llm`, `/mcp` nur mit Rolle
-/// `mcp` und vorhandenem Gateway (`mcp.enabled`). `/healthz` immer.
+/// Router der Datenebene gemäß `roles`: `/v1/*` nur mit Rolle `llm` (außer `POST /v1/runs`,
+/// das jede Instanz anbietet), `/mcp` nur mit Rolle `mcp` und vorhandenem Gateway
+/// (`mcp.enabled`). `/healthz` immer.
 pub fn data_router(
     state: ProxyState,
     gateway: Option<Arc<McpGateway>>,
@@ -50,7 +51,8 @@ pub fn data_router_with(
     let mut r = if roles.llm() {
         crate::router(state.clone())
     } else {
-        llm_disabled_router()
+        // `/v1/runs` bleibt: Ein reines Tool-Gateway stellt Laufkennungen für `/mcp` aus.
+        llm_disabled_router().merge(crate::runs_router(state.clone()))
     };
     if roles.mcp() {
         if let Some(gw) = gateway {

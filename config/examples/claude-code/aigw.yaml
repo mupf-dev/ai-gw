@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 mupf-dev
+# SPDX-License-Identifier: FSL-1.1-ALv2
+#
+# Claude-Code-Anbindung (docs/betrieb/rezept-claude-code.md, AIGW-137): Tool-Gateway
+# („Pförtner“) als eigene Instanz – /mcp mit Laufkennung, eingebautes web_fetch und
+# Egress-Proxy. Das LLM-Gateway ist eine zweite Instanz (server.roles: [llm]) oder – kleine
+# Installationen – dieselbe (roles weglassen = llm, mcp, egress).
+server:
+  data:
+    listen: "0.0.0.0:4000"
+  control:
+    listen: "127.0.0.1:4001"
+  roles: [mcp, egress]
+store:
+  url: "sqlite://aigw-tools.db?mode=rwc"
+mcp:
+  enabled: true
+  builtin:
+    web_fetch:
+      enabled: true
+      # Leer = alle öffentlichen Ziele; hier nur Dokumentation.
+      allow_domains: ["docs.rs", "*.python.org", "developer.mozilla.org", "*.example.org"]
+      deny_domains: ["paste.example.org"]
+      # Nachdem der Lauf vertrauliche Daten gesehen hat (sensitive): nur noch interne Doku.
+      allow_when_sensitive: ["docs.intern.example"]
+  guard:
+    # Ergebnisse von sensitive-Werkzeugen maskiert (PII) – Standard im Profil strict.
+    sensitive_pii:
+      enabled: true
+      config: {action: mask}
+    # Injection-Muster in Ergebnissen: Lauf tainted + Ereignis injection-signal (nur Signal).
+    injection:
+      enabled: true
+      action: signal
+runs:
+  profile: strict                # Laufkennung Pflicht, sensitive + egress gesperrt
+  default_ttl_secs: 28800        # ein Arbeitstag
+  rules:
+    # „tainted + write → Freigabe“ übernimmt die Tool-Richtlinie tainted-write-approval
+    # (resources.yaml) – nur so lassen sich harmlose Schreibaktionen gezielt erlauben.
+    tainted_write: false
+  approval_ttl_secs: 14400
+egress:
+  enabled: true
+  listen: "0.0.0.0:4003"
+  ports: [443]
+  allow:
+    - github.com
+    - "*.github.com"
+    - "*.githubusercontent.com"
+    - registry.npmjs.org
+    - pypi.org
+    - files.pythonhosted.org
+    - index.crates.io
+    - static.crates.io
+    - "*.intern.example"
+  deny:
+    - gist.github.com
+  # Einzige Ziele, solange ein Lauf sensitive ist (Abflusssperre).
+  internal: ["*.intern.example"]
+  sni: require
+observe:
+  otlp:
+    endpoint: "http://otel-collector.intern.example:4318"
+    traces:
+      enabled: true
+      per_run: true              # ein Trace je Lauf: Trace-ID = run_id
+    logs:
+      enabled: true

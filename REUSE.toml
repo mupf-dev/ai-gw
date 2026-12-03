@@ -28,6 +28,7 @@ path = [
     "crates/*/tests/fixtures/**",
     "crates/aigw-wasm/tests/data/**",
     "plugins/*/Cargo.lock",
+    "config/examples/claude-code/*.json",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 mupf-dev"

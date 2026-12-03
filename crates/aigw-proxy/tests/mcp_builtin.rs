@@ -532,6 +532,18 @@ async fn roles_switch_llm_and_mcp_endpoints() {
     }
     let (st, _, _) = http(env.addr, "GET", "/healthz", &[], None).await;
     assert_eq!(st, StatusCode::OK);
+    // POST /v1/runs bleibt erreichbar (AIGW-137) – hier ohne Lauf-Kontrolle: runs_disabled.
+    let (st, _, body) = http(
+        env.addr,
+        "POST",
+        "/v1/runs",
+        &[("authorization", &auth)],
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["error"]["code"], "runs_disabled", "{v}");
     Mcp::connect(&env, KEY_A).await;
 
     // Nur LLM-Gateway: /mcp 404 role_disabled, /v1/models aktiv.

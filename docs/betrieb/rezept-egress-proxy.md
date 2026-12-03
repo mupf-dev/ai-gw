@@ -60,7 +60,7 @@ export NO_PROXY="gateway.intern,localhost,127.0.0.1"   # LLM-/Tool-Gateway direk
 
 | Client | Hinweis |
 |---|---|
-| **Claude Code** | Liest `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` (auch über `env` in `settings.json`). `ANTHROPIC_BASE_URL` auf das LLM-Gateway zeigen lassen und dessen Host in `NO_PROXY` aufnehmen. Der Sandbox-Netzwerk-Proxy von Claude Code lässt sich auf diesen Proxy umleiten (Proxy-Einstellungen der Sandbox), dann gilt die Allowlist zusätzlich zu der von Claude Code. `NODE_EXTRA_CA_CERTS` ist **nur** bei TLS-Inspektion nötig (noch nicht umgesetzt). |
+| **Claude Code** | Liest `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` (auch über `env` in `settings.json`). `ANTHROPIC_BASE_URL` auf das LLM-Gateway zeigen lassen und dessen Host in `NO_PROXY` aufnehmen. Mit gesetztem `HTTPS_PROXY` prüft die Sandbox von Claude Code erst ihre `allowedDomains` und tunnelt erlaubte Verbindungen dann über diesen Proxy (Basic-Auth in der URL) – zwei Allowlists hintereinander. Vollständig: [rezept-claude-code.md](rezept-claude-code.md). `NODE_EXTRA_CA_CERTS` ist **nur** bei TLS-Inspektion nötig (noch nicht umgesetzt). |
 | **npm/pnpm/yarn** | `HTTPS_PROXY` genügt; alternativ `npm config set proxy/https-proxy`. |
 | **pip/uv** | `HTTPS_PROXY` genügt; `pip --proxy` ebenso. |
 | **git** | `HTTPS_PROXY` oder `git config --global http.proxy http://agent:KEY@gateway.intern:4003`. git über SSH (Port 22) geht nicht über den Proxy – HTTPS-Remotes verwenden. |

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "aigw": {
+      "type": "http",
+      "url": "https://tools-gw.intern.example/mcp",
+      "headersHelper": "/usr/local/bin/aigw-mcp-headers"
+    }
+  }
+}

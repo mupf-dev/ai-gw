@@ -9,6 +9,15 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ### Hinzugefügt
 
+- **Claude-Code-Anbindung** (AIGW-137): Rezept `docs/betrieb/rezept-claude-code.md` mit
+  Beispieldateien `config/examples/claude-code/` (`managed-mcp.json` mit `headersHelper`,
+  `managed-settings.json`, Helfer-Skripte, Tool-Gateway-Konfiguration, Einstufungen,
+  Tool-Richtlinien inkl. erlaubter harmloser Schreibaktion). `aigw run-token`:
+  `--include-authorization` (Header-Ausgabe mit Key), `--api-key-file`, Cache nur bei gleichen
+  Angaben mit Dateisperre gegen parallele Läufe, Zeitlimit 8 s. `POST /v1/runs` auch auf
+  Instanzen ohne Rolle `llm` (reines Tool-Gateway). e2e-Szenario gegen das echte Binary
+  (`crates/aigw/tests/claude_code.rs`).
+
 - **Guardrails auf Tool-Argumente und -Ergebnisse** (AIGW-134): Plugin-Bindungen mit neuem
   Feld `spec.mcp` (Server-/Tool-Muster) prüfen `/mcp tools/call` – Argumente mit den
   Anfrage-, Ergebnisse (`text`, eingebettete Ressourcen, `structuredContent`) mit den

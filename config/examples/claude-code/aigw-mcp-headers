@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 mupf-dev
+# SPDX-License-Identifier: FSL-1.1-ALv2
+#
+# headersHelper für Claude Code (managed-mcp.json, docs/betrieb/rezept-claude-code.md):
+# gibt {"x-aigw-run": "aigwr1.…", "authorization": "Bearer …"} aus. Ein Lauf je Sitzung:
+# AIGW_RUN_CACHE (setzt claude-run) bzw. eine gemeinsame Datei; die Sperre daneben verhindert
+# mehrere Läufe bei gleichzeitigen Verbindungen. Coding-Agenten starten als untrusted
+# (Repository, Abhängigkeiten, Web – der Lauf ist praktisch immer tainted).
+#
+# Umgebung: AIGW_URL (Tool-Gateway), AIGW_API_KEY_FILE (Key des Entwicklers, 0600),
+# optional AIGW_RUN_TRIGGER/AIGW_RUN_TRIGGER_REF/AIGW_RUN_SUBJECT. Weitere Argumente werden
+# durchgereicht (z. B. --format token).
+: "${AIGW_API_KEY_FILE:=$HOME/.config/aigw/tools-key}"
+: "${AIGW_RUN_CACHE:=$HOME/.cache/aigw/run.json}"
+: "${AIGW_RUN_SUBJECT:=$(id -un)}"
+export AIGW_API_KEY_FILE AIGW_RUN_CACHE AIGW_RUN_SUBJECT
+exec aigw run-token --agent claude-code --untrusted --include-authorization "$@"

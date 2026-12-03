@@ -92,6 +92,15 @@ Kubernetes: [Helm-Chart](deploy/helm/ai-gw/) bzw. [deploy/kubernetes/](deploy/ku
 [docs/betrieb/installation.md](docs/betrieb/installation.md). Beispielkonfigurationen:
 [config/examples/](config/examples/).
 
+## Coding-Agenten (Claude Code)
+
+ai-gw kann der einzige Weg eines Coding-Agenten nach außen sein: LLM-Gateway für die Modelle,
+Tool-Gateway (`/mcp`) mit Laufkennung, Einstufung der Werkzeuge, Freigaben im Vier-Augen-Prinzip
+und Not-Aus, dazu ein Egress-Proxy für Paketquellen und git. Für Claude Code gibt es ein
+vollständiges Rezept mit Beispieldateien (`managed-mcp.json` mit `headersHelper` →
+`aigw run-token`, `managed-settings.json`, Gateway-Konfiguration):
+[docs/betrieb/rezept-claude-code.md](docs/betrieb/rezept-claude-code.md).
+
 ## Aufbau
 
 | Pfad | Inhalt |

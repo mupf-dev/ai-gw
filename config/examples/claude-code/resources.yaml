@@ -1,0 +1,143 @@
+# SPDX-FileCopyrightText: 2026 mupf-dev
+# SPDX-License-Identifier: FSL-1.1-ALv2
+#
+# Claude-Code-Anbindung (docs/betrieb/rezept-claude-code.md): MCP-Server mit Einstufung,
+# Freigaben für das Team der Agenten und Tool-Richtlinien. Benötigt
+# AIGW_SECRET_TICKETS_MCP_TOKEN und AIGW_SECRET_CRM_MCP_TOKEN.
+---
+apiVersion: aigw/v1alpha1
+kind: Organization
+metadata: {name: example-org}
+spec: {}
+---
+apiVersion: aigw/v1alpha1
+kind: Team
+metadata: {name: agents}
+spec:
+  organization: example-org
+---
+apiVersion: aigw/v1alpha1
+kind: ProviderCredential
+metadata: {name: tickets-mcp}
+spec:
+  provider: openai-compatible
+  data:
+    apiKey: {valueFrom: {env: AIGW_SECRET_TICKETS_MCP_TOKEN}}
+---
+apiVersion: aigw/v1alpha1
+kind: ProviderCredential
+metadata: {name: crm-mcp}
+spec:
+  provider: openai-compatible
+  data:
+    apiKey: {valueFrom: {env: AIGW_SECRET_CRM_MCP_TOKEN}}
+---
+# Ticketsystem: interne Daten, schreibt standardmäßig; Lesen ist read, Kommentare Dritter
+# sind fremde Inhalte (untrusted → Lauf wird tainted).
+apiVersion: aigw/v1alpha1
+kind: McpServer
+metadata: {name: tickets}
+spec:
+  url: https://mcp.example.org/tickets/mcp
+  transport: streamable-http
+  credential: tickets-mcp
+  settings:
+    credentialHeader: authorization
+  classification:
+    source: internal
+    effect: write
+    rules:
+      - tools: ["get_comments"]
+        source: untrusted
+        effect: read
+      - tools: ["get_*", "list_*", "search_*"]
+        effect: read
+---
+# Kundendaten: vertraulich (sensitive → danach kein Abfluss mehr), Lesen ist read.
+apiVersion: aigw/v1alpha1
+kind: McpServer
+metadata: {name: crm}
+spec:
+  url: https://mcp.example.org/crm/mcp
+  transport: streamable-http
+  credential: crm-mcp
+  settings:
+    credentialHeader: authorization
+  classification:
+    source: sensitive
+    effect: read
+    rules:
+      - tools: ["create_*", "update_*"]
+        effect: write
+---
+# Eingebauter Server mit web_fetch (fest untrusted + egress).
+apiVersion: aigw/v1alpha1
+kind: McpServer
+metadata: {name: aigw}
+spec:
+  url: "builtin:aigw"
+  transport: builtin
+---
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: agents-tickets}
+spec:
+  server: tickets
+  subject: {level: team, target: agents}
+  tools: ["*", "!delete_*"]
+  requireRun: true
+---
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: agents-crm}
+spec:
+  server: crm
+  subject: {level: team, target: agents}
+  tools: ["get_*", "search_*"]
+  requireRun: true
+---
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: agents-web}
+spec:
+  server: aigw
+  subject: {level: team, target: agents}
+  tools: ["web_fetch"]
+  requireRun: true
+---
+# Ersetzt die eingebaute Regel tainted + write (runs.rules.tainted_write: false in aigw.yaml):
+# Jede schreibende Aktion eines tainted Laufs braucht eine Freigabe durch einen Menschen …
+apiVersion: aigw/v1alpha1
+kind: ToolPolicy
+metadata: {name: tainted-write-approval}
+spec:
+  scope: {level: global}
+  action: require-approval
+  when:
+    runTainted: true
+    effect: [write]
+  description: "Schreibende Werkzeuge nach fremden Inhalten nur mit Freigabe (Vier-Augen)"
+---
+# … außer ausdrücklich harmlosen: ein Kommentar am Ticket ist umkehrbar und sichtbar.
+# Eine ausdrückliche allow-Richtlinie geht einer require-approval-Richtlinie vor.
+apiVersion: aigw/v1alpha1
+kind: ToolPolicy
+metadata: {name: tickets-comment-allow}
+spec:
+  scope: {level: team, target: agents}
+  servers: [tickets]
+  tools: [add_comment]
+  action: allow
+  appliesTo: [mcp]
+  description: "Harmlose Schreibaktion: Kommentar am Ticket"
+---
+# Löschen nie – gesperrt (locked) und damit auch nicht per allow aufhebbar.
+apiVersion: aigw/v1alpha1
+kind: ToolPolicy
+metadata: {name: no-delete}
+spec:
+  scope: {level: global}
+  tools: ["delete_*"]
+  action: block-reject
+  locked: true
+  appliesTo: [mcp]

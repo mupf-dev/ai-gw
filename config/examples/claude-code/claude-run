@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 mupf-dev
+# SPDX-License-Identifier: FSL-1.1-ALv2
+#
+# Startet Claude Code mit einem neuen Lauf (docs/betrieb/rezept-claude-code.md):
+#   claude-run OPS-1234 [claude-Argumente …]
+# Eine Laufkennung je Sitzung für MCP (headersHelper), Egress-Proxy und – nur bei gemeinsamer
+# Instanz (AIGW_SAME_INSTANCE=1) – LLM-Anfragen.
+set -eu
+ref=${1:?Ticket/Auslöser-Bezug fehlt}; shift
+: "${AIGW_RUN_TRIGGER:=ticket}"
+AIGW_RUN_TRIGGER_REF=$ref
+AIGW_RUN_CACHE="${XDG_RUNTIME_DIR:-$HOME/.cache}/aigw/run-$ref-$$.json"
+export AIGW_RUN_TRIGGER AIGW_RUN_TRIGGER_REF AIGW_RUN_CACHE
+token=$(aigw-mcp-headers --format token)
+run_id=$(aigw-mcp-headers --format json | sed -E 's/.*"runId":"([^"]+)".*/\1/')
+# Claude-Code-Telemetrie mit dem Lauf verknüpfen (OTel-Ressourcenattribut, ohne Leerzeichen).
+OTEL_RESOURCE_ATTRIBUTES="${OTEL_RESOURCE_ATTRIBUTES:+$OTEL_RESOURCE_ATTRIBUTES,}aigw.run_id=$run_id,aigw.trigger_ref=$ref"
+export OTEL_RESOURCE_ATTRIBUTES
+echo "ai-gw: Lauf $run_id ($ref)" >&2
+# Egress-Proxy: Paketquellen/git nur über die Allowlist, jede Verbindung dem Lauf zugeordnet.
+# Die Sandbox von Claude Code prüft ihre eigene Allowlist und tunnelt dann über diesen Proxy.
+HTTPS_PROXY="http://claude-code:${token}@${AIGW_EGRESS_HOST:?AIGW_EGRESS_HOST fehlt}:4003"
+HTTP_PROXY=$HTTPS_PROXY
+export HTTPS_PROXY HTTP_PROXY
+if [ "${AIGW_SAME_INSTANCE:-0}" = 1 ]; then
+  # LLM-Anfragen im selben Lauf (Not-Aus sperrt dann auch das Modell).
+  ANTHROPIC_CUSTOM_HEADERS="x-aigw-run: $token"
+  export ANTHROPIC_CUSTOM_HEADERS
+fi
+trap 'rm -f "$AIGW_RUN_CACHE" "${AIGW_RUN_CACHE%.json}.lock"' EXIT
+claude "$@"

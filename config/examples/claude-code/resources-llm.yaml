@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 mupf-dev
+# SPDX-License-Identifier: FSL-1.1-ALv2
+#
+# Claude-Code-Anbindung (docs/betrieb/rezept-claude-code.md): Ressourcen auf dem LLM-Gateway
+# (bei getrenntem Betrieb eigene Instanz mit eigenen Keys). Modellgruppen/Deployments wie in
+# config/examples/providers.
+---
+apiVersion: aigw/v1alpha1
+kind: Organization
+metadata: {name: example-org}
+spec: {}
+---
+apiVersion: aigw/v1alpha1
+kind: Team
+metadata: {name: agents}
+spec:
+  organization: example-org
+---
+# Eingebaute Web-Werkzeuge von Claude Code (WebFetch, WebSearch) und serverseitige Web-Tools
+# des Anbieters aus den Anfragen entfernen – zusätzlich zur Sperre in managed-settings.json.
+# Web nur über das Tool-Gateway (aigw__web_fetch: Allowlist, Laufzustand, Protokoll).
+apiVersion: aigw/v1alpha1
+kind: ToolPolicy
+metadata: {name: llm-no-builtin-web}
+spec:
+  scope: {level: team, target: agents}
+  tools: [WebFetch, WebSearch, web_search, web_fetch]
+  action: block-strip
+  appliesTo: [llm]
+  description: "Web nur über das Tool-Gateway"

@@ -26,7 +26,7 @@ umstimmen. Standards sind konservativ (ohne Einstufung: `untrusted` + `write`).
 | AIGW-134 | Guardrails auf Tool-Argumente und -Ergebnisse | §9 |
 | AIGW-135 | Getrennter Betrieb: Rolle nur Tool-Gateway | §10 |
 | AIGW-136 | UI: Läufe, Freigaben, Einstufung | §11 |
-| AIGW-137 | Claude-Code-Anbindung (Rezept, `headersHelper`, e2e) | §2.4 (Grundlage) |
+| AIGW-137 | Claude-Code-Anbindung (Rezept, `headersHelper`, e2e) | §2.5, [Rezept](../betrieb/rezept-claude-code.md) |
 | AIGW-139 | Traceability: ein Lauf lückenlos in einer Sicht (Zeitleiste, Export, OTel) | §14 |
 
 ## 1. Überblick
@@ -147,10 +147,23 @@ AIGW_URL=https://gw.example.org AIGW_API_KEY=sk-aigw-… \
 ```
 
 Ausgabe standardmäßig als JSON-Objekt der Header – das erwartet Claude Code von einem
-`headersHelper` (Befehl, dessen Ausgabe die Header eines MCP-Servers liefert). `--format
-token|json` für andere Clients. Da der Helfer bei jedem Verbindungsaufbau läuft, verwendet
-`--cache` eine noch ≥ 5 Minuten gültige Kennung wieder (Datei `0600`) – ein Agentenlauf behält
-so **eine** Laufkennung. Rezept und e2e-Szenario folgen mit AIGW-137.
+`headersHelper` (Shell-Befehl, stdout = JSON-Objekt der Header, Zeitlimit 10 s, Aufruf bei
+jedem Verbindungsaufbau und erneut nach `401`/`403`). `--format token|json` für andere Clients.
+
+- `--include-authorization`: zusätzlich `authorization: Bearer <Key>` – der Key steht dann
+  nicht in der MCP-Konfiguration; `--api-key-file` liest ihn aus einer Datei (Claude Code
+  entfernt Variablen mit `KEY`/`TOKEN` im Namen aus der Umgebung von Projekt-Helfern).
+- `--cache` verwendet eine noch ≥ 5 Minuten gültige Kennung wieder (Datei `0600`, Verzeichnis
+  `0700`) – nur bei gleichen Angaben (URL, Agent, Subjekt, Auslöser, Gültigkeit); eine Sperrdatei
+  `<cache>.lock` verhindert mehrere Läufe, wenn Claude Code mehrere Verbindungen gleichzeitig
+  aufbaut. Eine gesperrte Kennung bleibt im Cache: Nach dem Not-Aus holt der Helfer **keinen**
+  frischen Lauf.
+- Zeitlimit Standard 8 s (unter dem Abbruch des Helfers).
+- `POST /v1/runs` gibt es auch auf einer Instanz ohne Rolle `llm` (§10) – ein reines
+  Tool-Gateway stellt seine Laufkennungen selbst aus.
+
+Rezept: [rezept-claude-code.md](../betrieb/rezept-claude-code.md); e2e-Szenario:
+`crates/aigw/tests/claude_code.rs` (§13).
 
 ## 3. Einstufung der Werkzeuge (AIGW-130)
 
@@ -839,7 +852,7 @@ Code: `crates/aigw-proxy/src/mcp/guard.rs`, `PluginIndex::mcp_chain`
 | Wert | Wirkung |
 |---|---|
 | `[llm, mcp, egress]` (Standard) | bisheriges Verhalten: LLM-Gateway, Tool-Gateway und – falls `egress.enabled` – Egress-Proxy in einer Instanz |
-| `[mcp]` | nur Tool-Gateway: `/v1/*` antwortet `404` mit Code `role_disabled` (Fehlerformat des Endpunkts), Routing-Neuaufbau und Health Checks der Deployments starten nicht |
+| `[mcp]` | nur Tool-Gateway: `/v1/*` antwortet `404` mit Code `role_disabled` (Fehlerformat des Endpunkts) – außer `POST /v1/runs` (Laufkennung, AIGW-137) –, Routing-Neuaufbau und Health Checks der Deployments starten nicht |
 | `[llm]` | nur LLM-Gateway: `/mcp`, `/mcp/{server}` antworten `404` (JSON-RPC-Fehler `role_disabled`), kein MCP-Gateway (keine Upstream-Verbindungen, Sessions) |
 | ohne `egress` | Egress-Proxy startet nicht, auch mit `egress.enabled` (Hinweis im Log) |
 
@@ -941,6 +954,13 @@ Zeitleiste kamen mit AIGW-139 (§14.5).
   Einschränkung auf Herkünfte. Unit: Textstellen/JSON-Pointer, Rückschreiben, Konfiguration.
 - `ui/e2e/tests/aigw139.spec.js`: Liste mit Suche und Flags, Detail mit Zeitleiste/Filter/Export/
   Log-Sprung/Trace-ID, Sperren (Wirkung 403) und Not-Aus je Key.
+
+- `crates/aigw/tests/claude_code.rs` (AIGW-137): echtes Binary, Claude-Code-Verhalten über
+  HTTP – Laufkennung über `aigw run-token` (Cache, `--include-authorization`), `web_fetch`
+  (tainted), Injection-Signal, harmlose Schreibaktion erlaubt, Freigabe durch zweiten
+  Menschen und genau eine Ausführung, PII-Maskierung, `sensitive` ⇒ `web_fetch` und
+  Egress-`CONNECT` abgelehnt, Not-Aus ⇒ Tool und LLM verweigert, Zeitleiste in Reihenfolge;
+  Beispieldateien `config/examples/claude-code/`.
 
 ## 14. Traceability (AIGW-139)
 

@@ -555,7 +555,10 @@ Abschnitt `runs:` (Beispiel in `config/aigw.example.yaml`, Konzept
 
 Die Laufkennung wird mit einem aus dem Master-Key abgeleiteten Schlüssel signiert – alle
 Instanzen brauchen denselben Master-Key (wie für die Zugangsdaten ohnehin). Für Claude Code:
-`aigw run-token --cache …` als `headersHelper` des MCP-Servers (Ausgabe `{"x-aigw-run": …}`).
+`aigw run-token --include-authorization --cache …` als `headersHelper` des MCP-Servers (Ausgabe
+`{"x-aigw-run": …, "authorization": …}`); vollständig im
+[Rezept Claude Code](rezept-claude-code.md). `POST /v1/runs` bietet auch eine Instanz ohne
+Rolle `llm` an (reines Tool-Gateway).
 
 ### Structured Output prüfen (`schema-guard`)
 

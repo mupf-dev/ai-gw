@@ -1,0 +1,45 @@
+{
+  "permissions": {
+    "deny": [
+      "WebFetch",
+      "WebSearch",
+      "Bash(curl *)",
+      "Bash(wget *)",
+      "Bash(nc *)",
+      "Bash(ssh *)",
+      "Bash(scp *)"
+    ],
+    "disableBypassPermissionsMode": "disable"
+  },
+  "allowManagedPermissionRulesOnly": true,
+  "apiKeyHelper": "/usr/local/bin/aigw-llm-key",
+  "sandbox": {
+    "enabled": true,
+    "network": {
+      "allowedDomains": [
+        "github.com",
+        "*.github.com",
+        "*.githubusercontent.com",
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "index.crates.io",
+        "static.crates.io"
+      ],
+      "allowManagedDomainsOnly": true
+    }
+  },
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://llm-gw.intern.example",
+    "AIGW_URL": "https://tools-gw.intern.example",
+    "AIGW_EGRESS_HOST": "tools-gw.intern.example",
+    "NO_PROXY": "llm-gw.intern.example,tools-gw.intern.example,localhost,127.0.0.1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "OTEL_METRICS_EXPORTER": "otlp",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://otel-collector.intern.example:4318",
+    "OTEL_LOG_TOOL_DETAILS": "1"
+  }
+}
