@@ -215,7 +215,10 @@ impl Store {
     /// Legt einen Lauf an (siehe [`RunStore::create_run`]).
     pub async fn create_run(&self, run: &NewRun) -> Result<(), StoreError> {
         let c = &run.claims;
-        let created = c.issued_at.saturating_mul(1000);
+        // Ausstellung auf die Millisekunde (Zeitleiste); die Kennung selbst trägt Sekunden.
+        let now = i64::try_from(time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000)
+            .unwrap_or(i64::MAX);
+        let created = c.issued_at.saturating_mul(1000).max(now);
         let mut tx = self.pool.begin().await?;
         Q::new(
             "INSERT INTO run (id, api_key_id, api_key_name, team_id, team_name, \

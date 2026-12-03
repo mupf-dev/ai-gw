@@ -32,6 +32,10 @@ fn now_s() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
 
+fn ms() -> i64 {
+    i64::try_from(time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000).unwrap()
+}
+
 fn new_run(key: uuid::Uuid, team: Option<(&str, uuid::Uuid)>, trusted: bool, r: &str) -> NewRun {
     let now = now_s();
     NewRun {
@@ -59,7 +63,8 @@ async fn run(store: Store) {
     store.migrate().await.unwrap();
     let key = new_id();
     let team = new_id();
-    let now_ms = now_s() * 1000;
+    // Etwas in der Zukunft: Ereignisse des Tests liegen sicher nach der Ausstellung.
+    let now_ms = ms() + 5_000;
 
     // Anlegen: vertrauenswürdig → sauber; nicht vertrauenswürdig → tainted ab Start.
     let a = new_run(key, Some(("platform", team)), true, "OPS-1");
@@ -240,7 +245,7 @@ async fn run(store: Store) {
         .unwrap();
     assert_eq!(ids, vec![c.claims.run_id], "bereits gesperrte nicht erneut");
     let ids = store
-        .revoke_runs(RunRevokeTarget::ApiKey(key), "user:x", None, now_ms + 30)
+        .revoke_runs(RunRevokeTarget::ApiKey(key), "user:x", None, ms() + 30)
         .await
         .unwrap();
     assert_eq!(ids, vec![b.claims.run_id]);

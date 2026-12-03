@@ -130,7 +130,7 @@ async fn scenario(store: Store) {
     let b = mk("OPS-2", false);
     store.create_run(&a).await.unwrap();
     store.create_run(&b).await.unwrap();
-    let mut ev = RunEvent::new(a.claims.run_id, RunEventKind::Tainted, now_s() * 1000);
+    let mut ev = RunEvent::new(a.claims.run_id, RunEventKind::Tainted, (now_s() + 5) * 1000);
     ev.server = Some("web".into());
     ev.tool = Some("fetch".into());
     ev.data = Some(json!({"source": "tool"}));
