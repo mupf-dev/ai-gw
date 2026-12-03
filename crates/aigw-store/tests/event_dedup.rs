@@ -130,8 +130,8 @@ async fn run(a: Store, b: Store) {
     let (sink_a, da, ta) = instance(addr, a.clone());
     let (sink_b, db, tb) = instance(addr, b.clone());
 
-    // Monatsbudget eines Teams, Zeitraum ab 2026-11-01 (UTC).
-    let start = 1_793_491_200_000; // 2026-11-01T00:00:00Z
+    // Monatsbudget eines Teams, Zeitraum ab 2099-11-01 (UTC) – in der Zukunft, sonst sind die Dedup-Ansprüche (gültig bis Zeitraumende) beim Testlauf schon abgelaufen.
+    let start = 4_097_174_400_000; // 2099-11-01T00:00:00Z
     let key = BudgetKey {
         level: BudgetLevel::Team,
         target: new_id(),
@@ -160,7 +160,7 @@ async fn run(a: Store, b: Store) {
         assert_eq!(v["data"]["level"], "team");
         assert_eq!(v["data"]["period"], "month");
         assert_eq!(v["data"]["percent"], 80);
-        assert_eq!(v["data"]["periodEndMs"], 1_796_083_200_000_i64); // 2026-12-01
+        assert_eq!(v["data"]["periodEndMs"], 4_099_766_400_000_i64); // 2099-12-01
         assert_eq!(v["data"]["hardLimit"], true);
     }
 
@@ -175,7 +175,7 @@ async fn run(a: Store, b: Store) {
     // Nächster Zeitraum: wieder einmal.
     let next = BudgetEvent {
         key: BudgetKey {
-            period_start_ms: 1_796_083_200_000,
+            period_start_ms: 4_099_766_400_000,
             ..key
         },
         ..warn.clone()
