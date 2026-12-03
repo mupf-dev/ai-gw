@@ -144,7 +144,7 @@ async fn run(store: Store, raw: Raw) {
         .await
         .unwrap();
     // Unbekannte Art direkt in die Tabelle (wie eine neuere Version sie schreiben würde).
-    raw.insert_event(id, t0 + 40, "approval-requested").await;
+    raw.insert_event(id, t0 + 40, "future-kind").await;
 
     let all = store
         .run_trace(&TraceQuery {
@@ -165,7 +165,7 @@ async fn run(store: Store, raw: Raw) {
             "tool-call",
             "log:mcp",
             "egress",
-            "approval-requested"
+            "future-kind"
         ]
     );
     // Die Anfrage zum tool-call-Ereignis hängt am Ereignis.
@@ -190,10 +190,7 @@ async fn run(store: Store, raw: Raw) {
         .run_trace(&q(Some(p1.items[2].key()), 3))
         .await
         .unwrap();
-    assert_eq!(
-        kinds(&p2.items),
-        ["log:mcp", "egress", "approval-requested"]
-    );
+    assert_eq!(kinds(&p2.items), ["log:mcp", "egress", "future-kind"]);
 
     // Filter: nur LLM; nur Ereignisarten; keine Ereignisse.
     let only_llm = store
