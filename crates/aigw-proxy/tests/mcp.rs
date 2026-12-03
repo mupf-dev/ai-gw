@@ -310,6 +310,7 @@ fn server(name: &str, url: String, transport: McpTransport) -> (String, Arc<McpS
                     credential: Some("c".into()),
                     enabled: true,
                     settings: Default::default(),
+                    classification: None,
                 },
             ),
             credential,
@@ -327,6 +328,7 @@ fn grant(server: &str, level: ScopeLevel, target: &str, tools: &[&str]) -> Arc<M
                 target: Some(target.into()),
             },
             tools: tools.iter().map(|t| (*t).to_owned()).collect(),
+            require_run: false,
         },
     ))
 }

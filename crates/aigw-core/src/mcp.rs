@@ -249,6 +249,9 @@ pub fn validate_server(
     if spec.credential.is_some() && spec.secret.is_some() {
         return Err("credential und secret: höchstens eines angeben (bevorzugt secret)".into());
     }
+    if let Some(c) = &spec.classification {
+        c.check()?;
+    }
     Ok(())
 }
 
@@ -394,6 +397,7 @@ mod tests {
                 secret: secret.map(str::to_owned),
                 enabled: true,
                 settings: settings.as_object().cloned().unwrap_or_default(),
+                classification: None,
             };
         let none = serde_json::json!({});
         assert!(check_reference_fields(&spec(None, None, none.clone()), []).is_ok());
@@ -439,6 +443,7 @@ mod tests {
             credential: None,
             enabled: true,
             settings: settings.as_object().cloned().unwrap_or_default(),
+            classification: None,
         }
     }
 
@@ -550,6 +555,7 @@ mod tests {
                 target: Some("t".into()),
             },
             tools: vec!["get_*".into(), "!get_secret".into()],
+            require_run: false,
         };
         validate_grant(&g).unwrap();
         g.tools.push("bad tool".into());

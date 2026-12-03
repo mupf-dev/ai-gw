@@ -85,6 +85,8 @@ fn policies() -> AuthContext {
             locked: false,
             enabled: true,
             description: None,
+            when: None,
+            applies_to: Vec::new(),
         },
     };
     let ps = [

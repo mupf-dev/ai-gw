@@ -19,7 +19,7 @@
 // `#[utoipa::path(params(…))]` erzeugt für IntoParams-Typen qualifizierte Pfade.
 #![allow(unused_qualifications)]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use aigw_core::resource::{Id, Object, ObjectMeta, OrganizationSpec, Scope, ScopeLevel, TeamSpec};
 use aigw_core::tools::{Effect, Reason, ToolAction, ToolCtx, ToolPolicyIndex, ToolPolicySpec};
@@ -209,6 +209,9 @@ pub struct ToolItem {
     pub origin: String,
     /// Herkunft ist ein MCP-Server des Gateways (`/mcp`, Ressource `McpServer`).
     pub gateway_mcp: bool,
+    /// Einstufung laut `McpServer.spec.classification` (nur bei `gatewayMcp`, AIGW-130).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub classification: Option<aigw_core::runs::ToolClass>,
     /// Letzter Client (User-Agent bzw. Anwendungs-Header, gekürzt).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client: Option<String>,
@@ -375,7 +378,7 @@ struct Directory {
     orgs: HashMap<Id, String>,
     teams: HashMap<Id, (String, String)>,
     keys: HashMap<Id, String>,
-    mcp_servers: HashSet<String>,
+    mcp_servers: HashMap<String, Option<aigw_core::runs::ToolClassification>>,
     index: ToolPolicyIndex,
     policies: Vec<Object<ToolPolicySpec>>,
 }
@@ -408,7 +411,7 @@ impl Directory {
             .list::<aigw_core::resource::McpServerSpec>()
             .await?
             .into_iter()
-            .map(|s| s.metadata.name)
+            .map(|s| (s.metadata.name, s.spec.classification))
             .collect();
         let policies = st.store.list::<ToolPolicySpec>().await?;
         let index = ToolPolicyIndex::new(policies.iter());
@@ -485,17 +488,28 @@ impl Directory {
             (_, Reason::Unapproved) => ToolStatus::Pending,
             _ => ToolStatus::Blocked,
         };
-        let gateway_mcp = self.mcp_servers.contains(&r.origin)
-            || self
-                .mcp_servers
+        // Server des Gateways: Herkunft oder `__<server>__` im Namen; Einstufung des Tools
+        // (Name ohne Präfix) laut McpServer.
+        let server = self.mcp_servers.get_key_value(&r.origin).or_else(|| {
+            self.mcp_servers
                 .iter()
-                .any(|s| r.name.contains(&format!("__{s}__")));
+                .find(|(s, _)| r.name.contains(&format!("__{s}__")))
+        });
+        let gateway_mcp = server.is_some();
+        let classification = server.map(|(s, c)| {
+            let short = r
+                .name
+                .split_once(&format!("{s}__"))
+                .map_or(r.name.as_str(), |(_, t)| t);
+            aigw_core::runs::classify(c.as_ref(), short)
+        });
         ToolItem {
             id: r.id,
             name: r.name.clone(),
             kind: r.kind.clone(),
             origin: r.origin.clone(),
             gateway_mcp,
+            classification,
             client: r.client.clone(),
             organization,
             team,

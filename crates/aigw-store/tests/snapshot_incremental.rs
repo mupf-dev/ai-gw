@@ -394,6 +394,7 @@ async fn random_change(store: &Store, keyring: &Keyring, rng: &mut Rng) {
                     credential: rng.chance(50).then_some(cred),
                     enabled: rng.chance(80),
                     settings: Default::default(),
+                    classification: None,
                 };
                 if store
                     .create(ACTOR, meta.clone(), spec.clone())
@@ -428,6 +429,7 @@ async fn random_change(store: &Store, keyring: &Keyring, rng: &mut Rng) {
                     server: rng.name("s", 3),
                     subject,
                     tools: (0..rng.below(2)).map(|_| rng.name("tool", 3)).collect(),
+                    require_run: false,
                 };
                 if store
                     .create(ACTOR, meta.clone(), spec.clone())

@@ -148,6 +148,7 @@ async fn secrets(store: &Store, raw: &Raw) {
                 secret: Some("hooks".into()),
                 enabled: true,
                 settings: Default::default(),
+                classification: None,
             },
         )
         .await

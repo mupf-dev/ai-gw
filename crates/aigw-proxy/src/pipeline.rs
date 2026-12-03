@@ -136,6 +136,21 @@ impl<'a> Pipeline<'a> {
                 .authenticate(extract_api_key(headers).as_ref())
                 .inspect_err(|e| crate::trace::fail(&span, error_type(e.kind)))?;
             crate::trace::record_auth(&span, &auth);
+            // AIGW-129: Laufkennung prüfen (gesperrter Lauf: kein Modellaufruf).
+            if let Some(runs) = &self.st.runs {
+                match runs.verify(headers, &auth) {
+                    Ok(Some(run)) => {
+                        self.rec.set_run(run.id());
+                        runs.note_llm_call(&run);
+                    }
+                    Ok(None) => {}
+                    Err(r) => {
+                        crate::trace::fail(&span, r.code());
+                        self.rec.set_key(&auth);
+                        return Err(UpstreamError::from(r.api_error()));
+                    }
+                }
+            }
             auth
         };
         self.rec.set_key(&auth);

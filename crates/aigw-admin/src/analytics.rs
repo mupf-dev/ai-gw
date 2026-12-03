@@ -457,6 +457,8 @@ pub(crate) struct LogListQuery {
     request_id: Option<String>,
     /// Genau diese Client-Request-ID (`x-request-id` / `x-client-request-id` des Clients).
     client_request_id: Option<String>,
+    /// Nur Anfragen dieses Laufs (Laufkennung, AIGW-129).
+    run_id: Option<String>,
     /// Nur Folgeanfragen dieser Anfrage (F191, z. B. Embeddings des semantischen Caches).
     parent_request_id: Option<String>,
     /// Genau diese Trace-ID (F100, 32 Hex-Zeichen).
@@ -728,6 +730,9 @@ pub struct RequestLogItem {
     /// delegierter Tokens (`user`) sehen nur `admin` und `auditor` (wie die Client-Adresse).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workload: Option<aigw_core::workload::WorkloadPrincipal>,
+    /// Lauf (Laufkennung, AIGW-129).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
     /// Anzahl Upstream-Versuche (Retries, Fallbacks).
     pub attempt_count: usize,
     /// Payload gespeichert (lesbar nur mit `admin`/`auditor`).
@@ -1726,6 +1731,7 @@ fn item(row: RequestLogRow, has_payload: bool, dir: &Directory, show_ip: bool) -
             }
             w
         }),
+        run_id: row.run_id,
     }
 }
 
@@ -1838,6 +1844,7 @@ pub(crate) async fn list_request_logs(
             error_codes: split(q.error_code.as_deref()),
             request_id: q.request_id,
             client_request_id: q.client_request_id,
+            run_id: q.run_id,
             parent_request_id: q.parent_request_id,
             trace_id: q.trace_id,
             stream: q.stream,

@@ -1,0 +1,624 @@
+// SPDX-FileCopyrightText: 2026 mupf-dev
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+//! Läufe der Lauf-Kontrolle (AIGW-129/131, Migration 0016): Tabelle `run` (Laufkennung,
+//! Auslöser, Zustand, Sperre, Zähler) und append-only `run_event` (Zeitleiste, nur Metadaten).
+//!
+//! - [`RunStore`] für die Datenebene (Anlegen, Zustand, Flags, gepufferte Zähler/Ereignisse,
+//!   Abgleich der Sperren, Aufräumen).
+//! - Abfragen und Sperren für die Admin-API ([`Store::list_runs`], [`Store::get_run`],
+//!   [`Store::run_events`], [`Store::revoke_run`], [`Store::revoke_runs`]).
+//!
+//! Flags sind nur setzbar (`UPDATE … SET tainted = TRUE`), nie rücksetzbar.
+
+use std::fmt::Write as _;
+
+use aigw_core::resource::Id;
+use aigw_core::runs::{
+    BoxFuture, NewRun, RunCounts, RunEvent, RunEventKind, RunFlag, RunStateRow, RunStore,
+    TriggerKind,
+};
+use uuid::Uuid;
+
+use crate::db::{DbRow, Q, Val};
+use crate::{Store, StoreError};
+
+/// Ein Lauf (Admin-API).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunRow {
+    /// Lauf.
+    pub id: Id,
+    /// API-Key (ID).
+    pub api_key_id: Id,
+    /// API-Key (Name bei der Ausstellung).
+    pub api_key_name: String,
+    /// Team (ID).
+    pub team_id: Option<Id>,
+    /// Team (Name).
+    pub team_name: Option<String>,
+    /// Organisation (ID).
+    pub organization_id: Option<Id>,
+    /// Organisation (Name).
+    pub organization_name: Option<String>,
+    /// Mensch, in dessen Auftrag.
+    pub subject: Option<String>,
+    /// Agent.
+    pub agent: Option<String>,
+    /// Art des Auslösers.
+    pub trigger_kind: TriggerKind,
+    /// Bezug des Auslösers.
+    pub trigger_ref: Option<String>,
+    /// Auslöser vertrauenswürdig.
+    pub trigger_trusted: bool,
+    /// Workload-Identität (falls mit Access-Token ausgestellt).
+    pub workload: Option<serde_json::Value>,
+    /// Ausgestellt (Unix-ms).
+    pub created_at: i64,
+    /// Ablauf (Unix-ms).
+    pub expires_at: i64,
+    /// Gesperrt (Unix-ms).
+    pub revoked_at: Option<i64>,
+    /// Gesperrt von.
+    pub revoked_by: Option<String>,
+    /// Grund der Sperre.
+    pub revoke_reason: Option<String>,
+    /// `tainted`.
+    pub tainted: bool,
+    /// Zeitpunkt `tainted`.
+    pub tainted_at: Option<i64>,
+    /// `sensitive`.
+    pub sensitive: bool,
+    /// Zeitpunkt `sensitive`.
+    pub sensitive_at: Option<i64>,
+    /// Tool-Aufrufe.
+    pub tool_calls: i64,
+    /// LLM-Anfragen.
+    pub llm_calls: i64,
+    /// Ablehnungen.
+    pub denied: i64,
+    /// Letzter Aufruf (Unix-ms).
+    pub last_call_at: Option<i64>,
+}
+
+/// Zustandsfilter der Liste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunStatusFilter {
+    /// Nicht gesperrt und nicht abgelaufen.
+    Active,
+    /// Gesperrt.
+    Revoked,
+    /// Abgelaufen (nicht gesperrt).
+    Expired,
+}
+
+/// Geltungsbereich einer eingeschränkten Rolle: Organisation, optional Team (Namen).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunScope {
+    /// Organisation (fehlt: nur nach Team).
+    pub organization: Option<String>,
+    /// Team (fehlt: die ganze Organisation).
+    pub team: Option<String>,
+}
+
+/// Abfrage der Läufe (neueste zuerst, Keyset-Cursor).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunListQuery {
+    /// API-Key (ID).
+    pub api_key_id: Option<Id>,
+    /// Team (ID).
+    pub team_id: Option<Id>,
+    /// Zustand.
+    pub status: Option<RunStatusFilter>,
+    /// Nur `tainted` (`true`) bzw. nicht.
+    pub tainted: Option<bool>,
+    /// Nur `sensitive` (`true`) bzw. nicht.
+    pub sensitive: Option<bool>,
+    /// Bezug des Auslösers (genau; mit `*` am Ende: Präfix).
+    pub trigger_ref: Option<String>,
+    /// Agent (genau).
+    pub agent: Option<String>,
+    /// Subjekt (genau).
+    pub subject: Option<String>,
+    /// Eingeschränkte Rolle: nur diese Bereiche (`None` = alle).
+    pub scopes: Option<Vec<RunScope>>,
+    /// Cursor: (created_at, id) des letzten Eintrags der vorigen Seite.
+    pub before: Option<(i64, Id)>,
+    /// Seitengröße.
+    pub limit: u32,
+    /// Bezugszeitpunkt für aktiv/abgelaufen (Unix-ms).
+    pub now_ms: i64,
+}
+
+/// Filter für den Not-Aus (`revoke_runs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunRevokeTarget {
+    /// Alle aktiven Läufe eines API-Keys.
+    ApiKey(Id),
+    /// Alle aktiven Läufe eines Teams.
+    Team(Id),
+}
+
+const RUN_COLUMNS: &str = "id, api_key_id, api_key_name, team_id, team_name, organization_id, \
+    organization_name, subject, agent, trigger_kind, trigger_ref, trigger_trusted, workload, \
+    created_at, expires_at, revoked_at, revoked_by, revoke_reason, tainted, tainted_at, \
+    sensitive, sensitive_at, tool_calls, llm_calls, denied, last_call_at";
+
+fn run_from_row(r: &DbRow) -> Result<RunRow, StoreError> {
+    let kind = r.text("trigger_kind")?;
+    Ok(RunRow {
+        id: r.uuid("id")?,
+        api_key_id: r.uuid("api_key_id")?,
+        api_key_name: r.text("api_key_name")?,
+        team_id: r.opt_uuid("team_id")?,
+        team_name: r.opt_text("team_name")?,
+        organization_id: r.opt_uuid("organization_id")?,
+        organization_name: r.opt_text("organization_name")?,
+        subject: r.opt_text("subject")?,
+        agent: r.opt_text("agent")?,
+        trigger_kind: TriggerKind::parse(&kind)
+            .ok_or_else(|| StoreError::Corrupt(format!("run.trigger_kind: {kind:?}")))?,
+        trigger_ref: r.opt_text("trigger_ref")?,
+        trigger_trusted: r.bool("trigger_trusted")?,
+        workload: r.opt_json_value("workload")?.filter(|v| !v.is_null()),
+        created_at: r.ms("created_at")?,
+        expires_at: r.ms("expires_at")?,
+        revoked_at: r.opt_ms("revoked_at")?,
+        revoked_by: r.opt_text("revoked_by")?,
+        revoke_reason: r.opt_text("revoke_reason")?,
+        tainted: r.bool("tainted")?,
+        tainted_at: r.opt_ms("tainted_at")?,
+        sensitive: r.bool("sensitive")?,
+        sensitive_at: r.opt_ms("sensitive_at")?,
+        tool_calls: r.i64("tool_calls")?,
+        llm_calls: r.i64("llm_calls")?,
+        denied: r.i64("denied")?,
+        last_call_at: r.opt_ms("last_call_at")?,
+    })
+}
+
+fn event_from_row(r: &DbRow) -> Result<RunEvent, StoreError> {
+    let kind = r.text("kind")?;
+    Ok(RunEvent {
+        id: r.uuid("id")?,
+        run_id: r.uuid("run_id")?,
+        at_ms: r.ms("at")?,
+        kind: RunEventKind::parse(&kind)
+            .ok_or_else(|| StoreError::Corrupt(format!("run_event.kind: {kind:?}")))?,
+        server: r.opt_text("server")?,
+        tool: r.opt_text("tool")?,
+        request_id: r.opt_uuid_text("request_id")?,
+        actor: r.opt_text("actor")?,
+        data: r.opt_json_value("data")?.filter(|v| !v.is_null()),
+    })
+}
+
+fn event_query(ev: &RunEvent) -> Result<Q, StoreError> {
+    Ok(Q::new(
+        "INSERT INTO run_event (id, run_id, at, kind, server, tool, request_id, actor, data) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    )
+    .bind(Val::uuid(ev.id))
+    .bind(Val::uuid(ev.run_id))
+    .bind(Val::ms(ev.at_ms))
+    .bind(Val::text(ev.kind.as_str()))
+    .bind(Val::Text(ev.server.clone()))
+    .bind(Val::Text(ev.tool.clone()))
+    // Request-IDs sind UUIDv7; Fremdformate werden nicht gespeichert.
+    .bind(Val::Uuid(
+        ev.request_id.as_deref().and_then(|s| Uuid::parse_str(s).ok()),
+    ))
+    .bind(Val::Text(ev.actor.clone()))
+    .bind(Val::Json(ev.data.clone())))
+}
+
+impl Store {
+    /// Legt einen Lauf an (siehe [`RunStore::create_run`]).
+    pub async fn create_run(&self, run: &NewRun) -> Result<(), StoreError> {
+        let c = &run.claims;
+        let created = c.issued_at.saturating_mul(1000);
+        let mut tx = self.pool.begin().await?;
+        Q::new(
+            "INSERT INTO run (id, api_key_id, api_key_name, team_id, team_name, \
+             organization_id, organization_name, subject, agent, trigger_kind, trigger_ref, \
+             trigger_trusted, workload, created_at, expires_at, tainted, tainted_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+        )
+        .bind(Val::uuid(c.run_id))
+        .bind(Val::uuid(c.api_key_id))
+        .bind(Val::text(run.api_key_name.clone()))
+        .bind(Val::Uuid(c.team_id))
+        .bind(Val::Text(run.team_name.clone()))
+        .bind(Val::Uuid(run.organization_id))
+        .bind(Val::Text(run.organization_name.clone()))
+        .bind(Val::Text(c.subject.clone()))
+        .bind(Val::Text(c.agent.clone()))
+        .bind(Val::text(c.trigger_kind.as_str()))
+        .bind(Val::Text(c.trigger_ref.clone()))
+        .bind(Val::bool(c.trusted))
+        .bind(Val::Json(
+            run.workload
+                .as_ref()
+                .map(serde_json::to_value)
+                .transpose()?,
+        ))
+        .bind(Val::ms(created))
+        .bind(Val::ms(c.expires_at.saturating_mul(1000)))
+        .bind(Val::bool(!c.trusted))
+        .bind(Val::Ms((!c.trusted).then_some(created)))
+        .execute(&mut tx)
+        .await?;
+        let mut issued = RunEvent::new(c.run_id, RunEventKind::Issued, created);
+        issued.data = Some(serde_json::json!({
+            "trigger": {"kind": c.trigger_kind.as_str(), "ref": c.trigger_ref, "trusted": c.trusted},
+            "expiresAt": c.expires_at.saturating_mul(1000),
+        }));
+        event_query(&issued)?.execute(&mut tx).await?;
+        if !c.trusted {
+            let mut t = RunEvent::new(c.run_id, RunEventKind::Tainted, created);
+            t.data = Some(serde_json::json!({"source": "trigger"}));
+            event_query(&t)?.execute(&mut tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Zustand eines Laufs.
+    pub async fn run_state(&self, id: Id) -> Result<Option<RunStateRow>, StoreError> {
+        let row = Q::new("SELECT tainted, sensitive, revoked_at FROM run WHERE id = $1")
+            .bind(Val::uuid(id))
+            .fetch_optional(&self.pool)
+            .await?;
+        row.map(|r| {
+            Ok(RunStateRow {
+                tainted: r.bool("tainted")?,
+                sensitive: r.bool("sensitive")?,
+                revoked: r.opt_ms("revoked_at")?.is_some(),
+            })
+        })
+        .transpose()
+    }
+
+    /// Setzt ein Flag (idempotent) und schreibt `event`, falls es neu gesetzt wurde.
+    pub async fn set_run_flag(
+        &self,
+        id: Id,
+        flag: RunFlag,
+        event: &RunEvent,
+    ) -> Result<bool, StoreError> {
+        let (col, at) = match flag {
+            RunFlag::Tainted => ("tainted", "tainted_at"),
+            RunFlag::Sensitive => ("sensitive", "sensitive_at"),
+        };
+        let mut tx = self.pool.begin().await?;
+        let n = Q::new(format!(
+            "UPDATE run SET {col} = $1, {at} = $2 WHERE id = $3 AND {col} = $4"
+        ))
+        .bind(Val::bool(true))
+        .bind(Val::ms(event.at_ms))
+        .bind(Val::uuid(id))
+        .bind(Val::bool(false))
+        .execute(&mut tx)
+        .await?;
+        if n == 1 {
+            event_query(event)?.execute(&mut tx).await?;
+        }
+        tx.commit().await?;
+        Ok(n == 1)
+    }
+
+    /// Schreibt Zähler und Ereignisse in einer Transaktion. Ereignisse zu unbekannten Läufen
+    /// (z. B. bereits aufgeräumt) werden übersprungen.
+    pub async fn record_run_batch(
+        &self,
+        counts: &[(Id, RunCounts)],
+        events: &[RunEvent],
+    ) -> Result<(), StoreError> {
+        if counts.is_empty() && events.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.pool.begin().await?;
+        for (id, c) in counts {
+            Q::new(
+                "UPDATE run SET tool_calls = tool_calls + $1, llm_calls = llm_calls + $2, \
+                 denied = denied + $3, \
+                 last_call_at = CASE WHEN last_call_at IS NULL OR last_call_at < $4 \
+                 THEN $4 ELSE last_call_at END WHERE id = $5",
+            )
+            .bind(Val::int(i64::try_from(c.tool_calls).unwrap_or(i64::MAX)))
+            .bind(Val::int(i64::try_from(c.llm_calls).unwrap_or(i64::MAX)))
+            .bind(Val::int(i64::try_from(c.denied).unwrap_or(i64::MAX)))
+            .bind(Val::ms(c.last_call_ms))
+            .bind(Val::uuid(*id))
+            .execute(&mut tx)
+            .await?;
+        }
+        for ev in events {
+            // Nur für existierende Läufe (Fremdschlüssel): INSERT … SELECT statt Fehler.
+            let mut q = event_query(ev)?;
+            q.sql = q.sql.replace(
+                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                "SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9 \
+                 WHERE EXISTS (SELECT 1 FROM run WHERE id = $10)",
+            );
+            q.bind(Val::uuid(ev.run_id)).execute(&mut tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Seit `since_ms` gesperrte Läufe: (ID, Ablauf in Unix-ms).
+    pub async fn runs_revoked_since(&self, since_ms: i64) -> Result<Vec<(Id, i64)>, StoreError> {
+        Q::new("SELECT id, expires_at FROM run WHERE revoked_at >= $1")
+            .bind(Val::ms(since_ms))
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(|r| Ok((r.uuid("id")?, r.ms("expires_at")?)))
+            .collect()
+    }
+
+    /// Löscht Läufe, die vor `before_ms` abgelaufen sind (Ereignisse per Fremdschlüssel).
+    pub async fn purge_runs(&self, before_ms: i64) -> Result<u64, StoreError> {
+        let mut tx = self.pool.begin().await?;
+        // SQLite ohne `PRAGMA foreign_keys` löscht nicht kaskadierend – ausdrücklich.
+        Q::new("DELETE FROM run_event WHERE run_id IN (SELECT id FROM run WHERE expires_at < $1)")
+            .bind(Val::ms(before_ms))
+            .execute(&mut tx)
+            .await?;
+        let n = Q::new("DELETE FROM run WHERE expires_at < $1")
+            .bind(Val::ms(before_ms))
+            .execute(&mut tx)
+            .await?;
+        tx.commit().await?;
+        Ok(n)
+    }
+
+    /// Läufe (neueste zuerst).
+    pub async fn list_runs(&self, q: &RunListQuery) -> Result<Vec<RunRow>, StoreError> {
+        let mut query = Q::new(String::new());
+        let mut sql = format!("SELECT {RUN_COLUMNS} FROM run WHERE 1 = 1");
+        if let Some(id) = q.api_key_id {
+            let _ = write!(sql, " AND api_key_id = {}", query.arg(Val::uuid(id)));
+        }
+        if let Some(id) = q.team_id {
+            let _ = write!(sql, " AND team_id = {}", query.arg(Val::uuid(id)));
+        }
+        match q.status {
+            Some(RunStatusFilter::Active) => {
+                let _ = write!(
+                    sql,
+                    " AND revoked_at IS NULL AND expires_at > {}",
+                    query.arg(Val::ms(q.now_ms))
+                );
+            }
+            Some(RunStatusFilter::Revoked) => sql.push_str(" AND revoked_at IS NOT NULL"),
+            Some(RunStatusFilter::Expired) => {
+                let _ = write!(
+                    sql,
+                    " AND revoked_at IS NULL AND expires_at <= {}",
+                    query.arg(Val::ms(q.now_ms))
+                );
+            }
+            None => {}
+        }
+        if let Some(t) = q.tainted {
+            let _ = write!(sql, " AND tainted = {}", query.arg(Val::bool(t)));
+        }
+        if let Some(s) = q.sensitive {
+            let _ = write!(sql, " AND sensitive = {}", query.arg(Val::bool(s)));
+        }
+        if let Some(r) = &q.trigger_ref {
+            match r.strip_suffix('*') {
+                Some(prefix) => {
+                    // Präfix ohne LIKE-Sonderzeichen (Bereichsabfrage, nutzt den Index).
+                    let _ = write!(
+                        sql,
+                        " AND trigger_ref >= {} AND trigger_ref < {}",
+                        query.arg(Val::text(prefix)),
+                        query.arg(Val::text(format!("{prefix}\u{10FFFF}")))
+                    );
+                }
+                None => {
+                    let _ = write!(
+                        sql,
+                        " AND trigger_ref = {}",
+                        query.arg(Val::text(r.clone()))
+                    );
+                }
+            }
+        }
+        if let Some(a) = &q.agent {
+            let _ = write!(sql, " AND agent = {}", query.arg(Val::text(a.clone())));
+        }
+        if let Some(s) = &q.subject {
+            let _ = write!(sql, " AND subject = {}", query.arg(Val::text(s.clone())));
+        }
+        if let Some(scopes) = &q.scopes {
+            if scopes.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut parts = Vec::new();
+            for s in scopes {
+                let mut p = String::from("(1 = 1");
+                if let Some(o) = &s.organization {
+                    let _ = write!(
+                        p,
+                        " AND organization_name = {}",
+                        query.arg(Val::text(o.clone()))
+                    );
+                }
+                if let Some(t) = &s.team {
+                    let _ = write!(p, " AND team_name = {}", query.arg(Val::text(t.clone())));
+                }
+                p.push(')');
+                parts.push(p);
+            }
+            let _ = write!(sql, " AND ({})", parts.join(" OR "));
+        }
+        if let Some((at, id)) = q.before {
+            let a = query.arg(Val::ms(at));
+            let b = query.arg(Val::ms(at));
+            let i = query.arg(Val::uuid(id));
+            let _ = write!(
+                sql,
+                " AND (created_at < {a} OR (created_at = {b} AND id < {i}))"
+            );
+        }
+        let _ = write!(
+            sql,
+            " ORDER BY created_at DESC, id DESC LIMIT {}",
+            query.arg(Val::int(i64::from(q.limit.clamp(1, 1000))))
+        );
+        query.sql = sql;
+        query
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(run_from_row)
+            .collect()
+    }
+
+    /// Ein Lauf.
+    pub async fn get_run(&self, id: Id) -> Result<Option<RunRow>, StoreError> {
+        Q::new(format!("SELECT {RUN_COLUMNS} FROM run WHERE id = $1"))
+            .bind(Val::uuid(id))
+            .fetch_optional(&self.pool)
+            .await?
+            .as_ref()
+            .map(run_from_row)
+            .transpose()
+    }
+
+    /// Ereignisse eines Laufs (älteste zuerst, höchstens `limit`).
+    pub async fn run_events(&self, id: Id, limit: u32) -> Result<Vec<RunEvent>, StoreError> {
+        Q::new(
+            "SELECT id, run_id, at, kind, server, tool, request_id, actor, data FROM run_event \
+             WHERE run_id = $1 ORDER BY at, id LIMIT $2",
+        )
+        .bind(Val::uuid(id))
+        .bind(Val::int(i64::from(limit.clamp(1, 10_000))))
+        .fetch_all(&self.pool)
+        .await?
+        .iter()
+        .map(event_from_row)
+        .collect()
+    }
+
+    /// Sperrt einen Lauf. `None`: unbekannt; `Some(false)`: war schon gesperrt.
+    pub async fn revoke_run(
+        &self,
+        id: Id,
+        actor: &str,
+        reason: Option<&str>,
+        now_ms: i64,
+    ) -> Result<Option<bool>, StoreError> {
+        let mut tx = self.pool.begin().await?;
+        let n = Q::new(
+            "UPDATE run SET revoked_at = $1, revoked_by = $2, revoke_reason = $3 \
+             WHERE id = $4 AND revoked_at IS NULL",
+        )
+        .bind(Val::ms(now_ms))
+        .bind(Val::text(actor))
+        .bind(Val::Text(reason.map(str::to_owned)))
+        .bind(Val::uuid(id))
+        .execute(&mut tx)
+        .await?;
+        if n == 0 {
+            let exists = Q::new("SELECT 1 AS one FROM run WHERE id = $1")
+                .bind(Val::uuid(id))
+                .fetch_optional(&mut tx)
+                .await?
+                .is_some();
+            tx.commit().await?;
+            return Ok(exists.then_some(false));
+        }
+        let mut ev = RunEvent::new(id, RunEventKind::Revoked, now_ms);
+        ev.actor = Some(actor.to_owned());
+        ev.data = Some(serde_json::json!({"reason": reason, "scope": "run"}));
+        event_query(&ev)?.execute(&mut tx).await?;
+        tx.commit().await?;
+        Ok(Some(true))
+    }
+
+    /// Not-Aus: sperrt alle aktiven Läufe eines Keys bzw. Teams. Liefert die IDs.
+    pub async fn revoke_runs(
+        &self,
+        target: RunRevokeTarget,
+        actor: &str,
+        reason: Option<&str>,
+        now_ms: i64,
+    ) -> Result<Vec<Id>, StoreError> {
+        let (col, id, scope) = match target {
+            RunRevokeTarget::ApiKey(id) => ("api_key_id", id, "api-key"),
+            RunRevokeTarget::Team(id) => ("team_id", id, "team"),
+        };
+        let mut tx = self.pool.begin().await?;
+        let ids: Vec<Id> = Q::new(format!(
+            "SELECT id FROM run WHERE {col} = $1 AND revoked_at IS NULL AND expires_at > $2"
+        ))
+        .bind(Val::uuid(id))
+        .bind(Val::ms(now_ms))
+        .fetch_all(&mut tx)
+        .await?
+        .iter()
+        .map(|r| r.uuid("id"))
+        .collect::<Result<_, _>>()?;
+        for run in &ids {
+            Q::new(
+                "UPDATE run SET revoked_at = $1, revoked_by = $2, revoke_reason = $3 \
+                 WHERE id = $4 AND revoked_at IS NULL",
+            )
+            .bind(Val::ms(now_ms))
+            .bind(Val::text(actor))
+            .bind(Val::Text(reason.map(str::to_owned)))
+            .bind(Val::uuid(*run))
+            .execute(&mut tx)
+            .await?;
+            let mut ev = RunEvent::new(*run, RunEventKind::Revoked, now_ms);
+            ev.actor = Some(actor.to_owned());
+            ev.data = Some(serde_json::json!({"reason": reason, "scope": scope}));
+            event_query(&ev)?.execute(&mut tx).await?;
+        }
+        tx.commit().await?;
+        Ok(ids)
+    }
+}
+
+fn err(e: StoreError) -> String {
+    e.to_string()
+}
+
+impl RunStore for Store {
+    fn create_run<'a>(&'a self, run: &'a NewRun) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move { Store::create_run(self, run).await.map_err(err) })
+    }
+
+    fn run_state(&self, id: Id) -> BoxFuture<'_, Result<Option<RunStateRow>, String>> {
+        Box::pin(async move { Store::run_state(self, id).await.map_err(err) })
+    }
+
+    fn set_flag(
+        &self,
+        id: Id,
+        flag: RunFlag,
+        event: RunEvent,
+    ) -> BoxFuture<'_, Result<bool, String>> {
+        Box::pin(async move { self.set_run_flag(id, flag, &event).await.map_err(err) })
+    }
+
+    fn record_batch(
+        &self,
+        counts: Vec<(Id, RunCounts)>,
+        events: Vec<RunEvent>,
+    ) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move { self.record_run_batch(&counts, &events).await.map_err(err) })
+    }
+
+    fn revoked_since(&self, since_ms: i64) -> BoxFuture<'_, Result<Vec<(Id, i64)>, String>> {
+        Box::pin(async move { self.runs_revoked_since(since_ms).await.map_err(err) })
+    }
+
+    fn purge_runs(&self, before_ms: i64) -> BoxFuture<'_, Result<u64, String>> {
+        Box::pin(async move { Store::purge_runs(self, before_ms).await.map_err(err) })
+    }
+}

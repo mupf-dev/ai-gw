@@ -24,6 +24,7 @@ pub mod keys;
 pub mod observe;
 pub mod reload;
 pub mod repo;
+pub mod runs;
 mod snapshot;
 pub mod snapshot_cache;
 pub mod tools;
@@ -229,6 +230,11 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         "deployment_budget",
         include_str!("../migrations/sqlite/0015_deployment_budget.sql"),
     ),
+    (
+        16,
+        "run_control",
+        include_str!("../migrations/sqlite/0016_run_control.sql"),
+    ),
 ];
 
 /// Migrationssatz für Postgres (`migrations/postgres/`), gleiche Versionen wie SQLite.
@@ -307,6 +313,11 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         15,
         "deployment_budget",
         include_str!("../migrations/postgres/0015_deployment_budget.sql"),
+    ),
+    (
+        16,
+        "run_control",
+        include_str!("../migrations/postgres/0016_run_control.sql"),
     ),
 ];
 

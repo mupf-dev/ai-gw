@@ -54,6 +54,7 @@ use crate::auth::{AuthContext, extract_api_key};
 use crate::limits::{Admission, TokenEstimate, retry_after_secs};
 use crate::observe::Recorder;
 use crate::request_id::{RequestId as HttpRequestId, RequestStart};
+use crate::runs::{RunCtx, RunDenial, RunService, ToolCallInput, ToolDecision};
 
 /// `-32001`: nicht angemeldet.
 const UNAUTHORIZED: i64 = -32001;
@@ -168,6 +169,8 @@ fn accepts_sse(headers: &HeaderMap) -> bool {
 struct Caller {
     auth: AuthContext,
     view: View,
+    /// Geprüfte Laufkennung (`x-aigw-run`, AIGW-129).
+    run: Option<Arc<RunCtx>>,
 }
 
 fn authenticate(
@@ -200,6 +203,17 @@ fn authenticate(
                 )
             }
         })?;
+    // AIGW-129: Laufkennung (gesperrt, abgelaufen, fremd → 403 für alle Methoden).
+    let run = match &st.proxy.runs {
+        Some(runs) => runs.verify(headers, &auth).map_err(|r| {
+            http_error(
+                StatusCode::FORBIDDEN,
+                None,
+                RpcError::gateway(aigw_mcp::jsonrpc::FORBIDDEN, 403, r.code(), r.message()),
+            )
+        })?,
+        None => None,
+    };
     let snap = auth
         .snapshot
         .clone()
@@ -223,6 +237,7 @@ fn authenticate(
             access,
             scope,
         },
+        run,
     })
 }
 
@@ -534,6 +549,9 @@ async fn tool_call(
     let span = crate::trace::request_span(&rid.0, WireFormat::Mcp, headers);
     rec.set_span(span.clone());
     rec.set_key(&caller.auth);
+    if let Some(r) = &caller.run {
+        rec.set_run(r.id());
+    }
     rec.set_request_payload(headers, &body);
     drop(body);
 
@@ -576,6 +594,19 @@ async fn tool_call(
         }
     }
 
+    // AIGW-131: Lauf-Kontrolle (Einstufung, Laufzustand, Regeln) vor der Ausführung.
+    let gate = match &st.proxy.runs {
+        Some(runs) => match run_gate(runs, &caller, &target.server, &target.tool, &rid.0).await {
+            Ok(g) => Some(g),
+            Err(reply) => {
+                rec.set_mcp_outcome(McpOutcome::Denied, 403, Some(ErrorKind::PermissionDenied));
+                rec.finish(false);
+                return json_body(StatusCode::OK, &reply.into_message(id));
+            }
+        },
+        None => None,
+    };
+
     // Bis zum Ergebnis gilt der Aufruf als abgebrochen (Verbindungsabbruch verwirft ihn).
     rec.set_mcp_outcome(McpOutcome::Cancelled, 499, None);
     let want_sse = accepts_sse(headers);
@@ -583,6 +614,7 @@ async fn tool_call(
     let (notes_tx, notes_rx) = mpsc::channel(st.gateway.notification_buffer());
     let inflight = session.begin(id.clone());
     let gw = Arc::clone(&st.gateway);
+    let request_id = rid.0.clone();
     let call = async move {
         let mut inflight = inflight;
         let mut rec = rec;
@@ -592,6 +624,33 @@ async fn tool_call(
             r = gw.call_tool_with(&target, params, want_sse.then_some(notes_tx), &call_ctx) => Some(r),
             _ = &mut inflight.cancelled => None,
         };
+        let label = match &outcome {
+            None => "cancelled",
+            Some(Ok(r)) if r.get("isError").and_then(Value::as_bool) == Some(true) => "tool_error",
+            Some(Ok(_)) => "ok",
+            Some(Err(_)) => "upstream_error",
+        };
+        if let Some(g) = &gate {
+            g.after(&target.server, &target.tool, &request_id, label);
+        }
+        // Ergebnis eines `sensitive`-Tools setzt den Lauf auf `sensitive`, bevor der Client
+        // es sieht; schlägt das fehl, wird das Ergebnis zurückgehalten (fail closed).
+        if let (Some(g), Some(Ok(_))) = (&gate, &outcome)
+            && let Err(e) = g.mark_sensitive(&target.server, &target.tool, &request_id).await
+        {
+            tracing::error!(error = %e, "Laufzustand sensitive nicht speicherbar – Ergebnis zurückgehalten");
+            rec.set_mcp_outcome(McpOutcome::UpstreamError, 500, Some(ErrorKind::Internal));
+            rec.finish(false);
+            return Some(Message::error(
+                Some(id),
+                RpcError::gateway(
+                    aigw_mcp::jsonrpc::INTERNAL_ERROR,
+                    500,
+                    "run_state_unavailable",
+                    "Laufzustand nicht speicherbar – Ergebnis zurückgehalten",
+                ),
+            ));
+        }
         match outcome {
             None => {
                 rec.set_mcp_outcome(McpOutcome::Cancelled, 499, None);
@@ -642,6 +701,175 @@ async fn tool_call(
             None => accepted(),
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lauf-Kontrolle je tools/call (AIGW-131)
+// ---------------------------------------------------------------------------------------------
+
+/// Ablehnung eines Tool-Aufrufs durch die Lauf-Kontrolle.
+enum GateReply {
+    /// JSON-RPC-Fehler (gesperrt, ohne Laufkennung, Lauf ungültig).
+    Error(RpcError),
+    /// Tool-Ergebnis mit `isError` (Freigabe erforderlich – für das Modell lesbar).
+    ToolError(Value),
+}
+
+impl GateReply {
+    fn into_message(self, id: RequestId) -> Message {
+        match self {
+            Self::Error(e) => Message::error(Some(id), e),
+            Self::ToolError(v) => Message::result(id, v),
+        }
+    }
+}
+
+/// Zugelassener Aufruf mit Lauf-Bezug (für Ereignisse und `sensitive` nach dem Ergebnis).
+struct Gate {
+    runs: Arc<RunService>,
+    run: Option<Arc<RunCtx>>,
+    class: aigw_core::runs::ToolClass,
+}
+
+impl Gate {
+    fn after(&self, server: &str, tool: &str, request_id: &str, outcome: &str) {
+        if let Some(run) = &self.run {
+            self.runs
+                .note_tool_call(run, server, tool, self.class, request_id, outcome);
+        }
+    }
+
+    async fn mark_sensitive(
+        &self,
+        server: &str,
+        tool: &str,
+        request_id: &str,
+    ) -> Result<(), String> {
+        match &self.run {
+            Some(run) if self.class.source == aigw_core::runs::ToolSource::Sensitive => {
+                self.runs
+                    .set_flag(
+                        run,
+                        aigw_core::runs::RunFlag::Sensitive,
+                        server,
+                        tool,
+                        request_id,
+                    )
+                    .await
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Einstufung, Laufzustand, Entscheidung; `untrusted` setzt `tainted` **vor** der Ausführung.
+async fn run_gate(
+    runs: &Arc<RunService>,
+    caller: &Caller,
+    server: &str,
+    tool: &str,
+    request_id: &str,
+) -> Result<Gate, GateReply> {
+    let snap = &caller.view.snap;
+    let class = aigw_core::runs::classify(
+        snap.mcp_servers
+            .get(server)
+            .and_then(|c| c.server.spec.classification.as_ref()),
+        tool,
+    );
+    let run = caller.run.clone();
+    let facts = match &run {
+        Some(r) => runs.facts(r).await.map_err(|e| {
+            GateReply::Error(RpcError::gateway(
+                aigw_mcp::jsonrpc::FORBIDDEN,
+                403,
+                e.code(),
+                e.message(),
+            ))
+        })?,
+        None => aigw_core::runs::RunFacts::NONE,
+    };
+    let input = ToolCallInput {
+        ctx: crate::runs::tool_ctx(&caller.auth),
+        server,
+        tool,
+        class,
+        facts,
+        grant_requires_run: caller.view.access.requires_run(server),
+    };
+    let decision = runs.decide_tool_call(&snap.tool_index, &input);
+    let reply = match &decision {
+        ToolDecision::Allow => None,
+        ToolDecision::Deny {
+            code,
+            rule,
+            message,
+        } => Some(GateReply::Error(RpcError {
+            code: aigw_mcp::jsonrpc::FORBIDDEN,
+            message: message.clone(),
+            data: Some(json!({"status": 403, "code": code, "rule": rule})),
+        })),
+        // Andockstelle AIGW-132: Freigabe-Anfrage mit Parameter-Hash anlegen und ihre ID in
+        // `_meta.aigw.approvalId` zurückgeben.
+        ToolDecision::Approval { rule, message } => Some(GateReply::ToolError(json!({
+            "content": [{"type": "text", "text": message}],
+            "isError": true,
+            "_meta": {"aigw": {"code": "approval_required", "rule": rule, "approvalId": null}},
+        }))),
+    };
+    if let Some(reply) = reply {
+        let (code, rule) = match &decision {
+            ToolDecision::Deny { code, rule, .. } => (*code, rule.clone()),
+            ToolDecision::Approval { rule, .. } => ("approval_required", rule.clone()),
+            ToolDecision::Allow => ("", String::new()),
+        };
+        runs.note_denial(
+            run.as_deref(),
+            &RunDenial {
+                run_id: run.as_ref().map(|r| r.id()),
+                api_key_id: caller.auth.api_key_id(),
+                team_id: caller.auth.team_id(),
+                organization_id: caller.auth.organization_id(),
+                server: server.to_owned(),
+                tool: tool.to_owned(),
+                decision: decision.label(),
+                code,
+                rule,
+                source: class.source.as_str(),
+                effect: class.effect.as_str(),
+                tainted: facts.tainted,
+                sensitive: facts.sensitive,
+                request_id: request_id.to_owned(),
+            },
+        );
+        return Err(reply);
+    }
+    if let Some(r) = &run
+        && class.source == aigw_core::runs::ToolSource::Untrusted
+    {
+        runs.set_flag(
+            r,
+            aigw_core::runs::RunFlag::Tainted,
+            server,
+            tool,
+            request_id,
+        )
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "Laufzustand tainted nicht speicherbar – Aufruf abgelehnt");
+            GateReply::Error(RpcError::gateway(
+                aigw_mcp::jsonrpc::INTERNAL_ERROR,
+                500,
+                "run_state_unavailable",
+                "Laufzustand nicht speicherbar",
+            ))
+        })?;
+    }
+    Ok(Gate {
+        runs: Arc::clone(runs),
+        run,
+        class,
+    })
 }
 
 type CallFuture = Pin<Box<dyn Future<Output = Option<Message>> + Send>>;

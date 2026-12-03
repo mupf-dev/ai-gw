@@ -15,6 +15,7 @@ pub mod mcp;
 pub mod observe;
 pub mod paths;
 pub mod resource;
+pub mod runs;
 pub mod snapshot;
 pub mod tools;
 pub mod types;

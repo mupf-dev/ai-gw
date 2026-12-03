@@ -116,6 +116,7 @@ fn to_log(e: &LogEntry, include_payload: bool, observed: u64) -> LogData {
             w.kind.as_str().to_owned(),
         ));
     }
+    opt(&mut a, "aigw.run_id", &l.run_id);
     opt(&mut a, "client.address", &l.client_ip);
     let (severity_number, severity_text) = severity(l.status);
     LogData {

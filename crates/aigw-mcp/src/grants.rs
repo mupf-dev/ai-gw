@@ -53,6 +53,8 @@ struct ServerRules {
     key: Option<Rule>,
     team: Option<Rule>,
     deny: Vec<ToolPattern>,
+    /// Eine anwendbare Freigabe verlangt eine Laufkennung (AIGW-129).
+    require_run: bool,
 }
 
 /// Freigaben eines Keys, je Server ausgewertet.
@@ -91,6 +93,7 @@ impl Access {
                 })
                 .collect();
             let rules = servers.entry(g.spec.server.clone()).or_default();
+            rules.require_run |= g.spec.require_run;
             let slot = if is_key {
                 &mut rules.key
             } else {
@@ -103,6 +106,11 @@ impl Access {
             servers,
             in_team: team_name.is_some(),
         }
+    }
+
+    /// Verlangt eine anwendbare Freigabe des Servers eine Laufkennung (`requireRun`)?
+    pub fn requires_run(&self, server: &str) -> bool {
+        self.servers.get(server).is_some_and(|r| r.require_run)
     }
 
     /// Darf der Key den Server überhaupt nutzen?
@@ -204,6 +212,7 @@ mod tests {
                     target: Some(target.into()),
                 },
                 tools: tools.iter().map(|s| (*s).to_owned()).collect(),
+                require_run: false,
             },
         ))
     }
@@ -223,6 +232,7 @@ mod tests {
                     credential: None,
                     enabled: true,
                     settings: Default::default(),
+                    classification: None,
                 },
             );
             s.mcp_servers.insert(

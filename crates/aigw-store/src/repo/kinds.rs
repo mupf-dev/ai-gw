@@ -501,6 +501,10 @@ impl Resource for McpServerSpec {
             ),
             ("enabled", Col::bool(self.enabled)),
             ("settings", Col::json(&self.settings)?),
+            (
+                "classification",
+                Col::opt_json(self.classification.as_ref())?,
+            ),
         ])
     }
 
@@ -512,6 +516,7 @@ impl Resource for McpServerSpec {
             secret: row.ref_name("secret_id")?,
             enabled: row.bool("enabled")?,
             settings: row.json("settings")?,
+            classification: row.opt_json("classification")?,
         })
     }
 }
@@ -533,6 +538,7 @@ impl Resource for McpGrantSpec {
             ("subject_level", Col::text(self.subject.level.as_str())),
             ("subject_id", scope_ref(&self.subject)?),
             ("tools", Col::json(&self.tools)?),
+            ("require_run", Col::bool(self.require_run)),
         ])
     }
 
@@ -541,6 +547,7 @@ impl Resource for McpGrantSpec {
             server: row.ref_name("mcp_server_id")?.unwrap_or_default(),
             subject: scope_from_row(row, "subject_level", "subject_id")?,
             tools: row.json("tools")?,
+            require_run: row.bool("require_run")?,
         })
     }
 
@@ -576,6 +583,8 @@ impl Resource for aigw_core::tools::ToolPolicySpec {
             ("locked", Col::bool(self.locked)),
             ("enabled", Col::bool(self.enabled)),
             ("description", Col::opt_text(self.description.as_deref())),
+            ("when_cond", Col::opt_json(self.when.as_ref())?),
+            ("applies_to", Col::json(&self.applies_to)?),
         ])
     }
 
@@ -594,6 +603,8 @@ impl Resource for aigw_core::tools::ToolPolicySpec {
             locked: row.bool("locked")?,
             enabled: row.bool("enabled")?,
             description: row.opt_text("description")?,
+            when: row.opt_json("when_cond")?,
+            applies_to: row.json("applies_to")?,
         })
     }
 

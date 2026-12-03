@@ -151,6 +151,7 @@ impl Processor {
                 })
                 .collect(),
             workload: r.workload.as_deref().cloned(),
+            run_id: r.run_id.map(|u| u.to_string()),
         }
     }
 

@@ -110,6 +110,59 @@ pub struct ToolPolicySpec {
     /// Beschreibung (Anzeige).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Bedingungen auf Laufzustand und Einstufung (AIGW-131; nur `/mcp tools/call`). Die
+    /// Richtlinie greift nur, wenn alle angegebenen Bedingungen zutreffen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<ToolPolicyWhen>,
+    /// Wo die Richtlinie wirkt: `llm` (Tools in LLM-Anfragen), `mcp` (`/mcp tools/call`).
+    /// Leer = Standard: mit `when` nur `mcp`; ohne `when` nur `llm` – im Profil
+    /// `runs.profile: strict` zusätzlich `mcp`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applies_to: Vec<PolicyTarget>,
+}
+
+/// Wirkungsort einer Tool-Richtlinie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PolicyTarget {
+    /// Tools, die Anwendungen in LLM-Anfragen mitschicken (AIGW-87).
+    Llm,
+    /// Tool-Aufrufe über das MCP-Gateway (`/mcp tools/call`).
+    Mcp,
+}
+
+/// Bedingungen einer Tool-Richtlinie (`spec.when`, AIGW-131). Fehlende Felder gelten als
+/// erfüllt; Listen: der Wert muss enthalten sein.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolPolicyWhen {
+    /// Lauf ist `tainted` (`true`) bzw. nicht (`false`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_tainted: Option<bool>,
+    /// Lauf ist `sensitive` (`true`) bzw. nicht (`false`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_sensitive: Option<bool>,
+    /// Wirkung des Tools laut Einstufung.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effect: Vec<crate::runs::ToolEffect>,
+    /// Herkunft des Tools laut Einstufung.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source: Vec<crate::runs::ToolSource>,
+    /// `true`: greift nur bei Aufrufen **ohne** gültige Laufkennung (z. B. mit
+    /// `action: block-reject` = „diese Tools nur innerhalb eines Laufs“); `false`: nur mit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub require_run: Option<bool>,
+}
+
+impl ToolPolicyWhen {
+    /// Treffen die Bedingungen zu?
+    pub fn matches(&self, facts: &crate::runs::RunFacts, class: crate::runs::ToolClass) -> bool {
+        self.run_tainted.is_none_or(|v| v == facts.tainted)
+            && self.run_sensitive.is_none_or(|v| v == facts.sensitive)
+            && (self.effect.is_empty() || self.effect.contains(&class.effect))
+            && (self.source.is_empty() || self.source.contains(&class.source))
+            && self.require_run.is_none_or(|v| v != facts.has_run)
+    }
 }
 
 impl ToolPolicySpec {
@@ -137,6 +190,16 @@ impl ToolPolicySpec {
         }
         if self.description.as_ref().is_some_and(|d| d.len() > 1024) {
             return Err("description: höchstens 1024 Zeichen".into());
+        }
+        if self.when.is_some() && self.applies_to.contains(&PolicyTarget::Llm) {
+            return Err(
+                "when: Bedingungen auf den Laufzustand gelten nur für appliesTo: [mcp]".into(),
+            );
+        }
+        if self.scope.level == ScopeLevel::ModelGroup
+            && self.applies_to.contains(&PolicyTarget::Mcp)
+        {
+            return Err("appliesTo: mcp gibt es nicht auf Ebene model-group".into());
         }
         if self.scope.level == ScopeLevel::Global && self.scope.target.is_some() {
             return Err("scope: Ebene `global` hat kein Ziel".into());
@@ -377,6 +440,13 @@ struct Compiled {
     action: ToolAction,
     unapproved: UnapprovedAction,
     locked: bool,
+    /// Wirkt auf LLM-Anfragen.
+    llm: bool,
+    /// Wirkt auf `/mcp` (immer).
+    mcp: bool,
+    /// Wirkt auf `/mcp` nur im Profil `strict` (Standard ohne `appliesTo`/`when`).
+    mcp_strict: bool,
+    when: Option<ToolPolicyWhen>,
 }
 
 fn rank(l: ScopeLevel) -> u8 {
@@ -434,6 +504,18 @@ impl ToolPolicyIndex {
                 action: p.spec.action,
                 unapproved: p.spec.unapproved.unwrap_or_default(),
                 locked: p.spec.locked,
+                llm: if p.spec.applies_to.is_empty() {
+                    p.spec.when.is_none()
+                } else {
+                    p.spec.applies_to.contains(&PolicyTarget::Llm)
+                },
+                mcp: if p.spec.applies_to.is_empty() {
+                    p.spec.when.is_some()
+                } else {
+                    p.spec.applies_to.contains(&PolicyTarget::Mcp)
+                },
+                mcp_strict: p.spec.applies_to.is_empty() && p.spec.when.is_none(),
+                when: p.spec.when.clone(),
             })
             .collect();
         policies.sort_by(|a, b| (rank(a.level), &a.name).cmp(&(rank(b.level), &b.name)));
@@ -447,7 +529,7 @@ impl ToolPolicyIndex {
 
     /// Gibt es für diesen Kontext überhaupt anwendbare Richtlinien?
     pub fn any_applies(&self, ctx: &ToolCtx<'_>) -> bool {
-        self.policies.iter().any(|p| p.applies(ctx))
+        self.policies.iter().any(|p| p.llm && p.applies(ctx))
     }
 
     /// Entscheidung für das Tool `name` im Kontext `ctx`.
@@ -462,13 +544,53 @@ impl ToolPolicyIndex {
         if self.policies.is_empty() {
             return Verdict::ALLOW;
         }
-        let origin = origin_of(name);
+        self.decide_with(ctx, name, origin_of(name), |p| p.llm)
+    }
+
+    /// Gibt es Richtlinien, die auf `/mcp` wirken können?
+    pub fn has_mcp(&self, strict: bool) -> bool {
+        self.policies
+            .iter()
+            .any(|p| p.mcp || (strict && p.mcp_strict))
+    }
+
+    /// Entscheidung für einen Tool-Aufruf über `/mcp` (AIGW-131): Tool `tool` des Servers
+    /// `server` (Muster passen auf `<server>__<tool>` und `<tool>`, `servers` auf den Server),
+    /// Laufzustand `facts`, Einstufung `class`. `strict`: Profil `runs.profile: strict` –
+    /// dann wirken auch Richtlinien ohne `appliesTo`/`when`. Reihenfolge wie bei
+    /// [`Self::decide`]; Richtlinien mit `when` zählen nur, wenn die Bedingungen zutreffen.
+    pub fn decide_mcp(
+        &self,
+        ctx: &ToolCtx<'_>,
+        server: &str,
+        tool: &str,
+        facts: &crate::runs::RunFacts,
+        class: crate::runs::ToolClass,
+        strict: bool,
+    ) -> Verdict {
+        if self.policies.is_empty() {
+            return Verdict::ALLOW;
+        }
+        let name = format!("{server}{}{tool}", crate::mcp::NAMESPACE_SEP);
+        self.decide_with(ctx, &name, Some((server, tool)), |p| {
+            (p.mcp || (strict && p.mcp_strict))
+                && p.when.as_ref().is_none_or(|w| w.matches(facts, class))
+        })
+    }
+
+    fn decide_with(
+        &self,
+        ctx: &ToolCtx<'_>,
+        name: &str,
+        origin: Option<(&str, &str)>,
+        include: impl Fn(&Compiled) -> bool,
+    ) -> Verdict {
         let mut explicit: Option<(u8, Effect, &Compiled)> = None;
         let mut locked: Option<(Effect, &Compiled)> = None;
         let mut approval: Option<(Effect, &Compiled)> = None;
         let mut observed: Option<&Compiled> = None;
         for p in &self.policies {
-            if !p.applies(ctx) || !p.matches(name, origin) {
+            if !include(p) || !p.applies(ctx) || !p.matches(name, origin) {
                 continue;
             }
             let effect = match p.action {
@@ -677,6 +799,8 @@ mod tests {
                 locked: false,
                 enabled: true,
                 description: None,
+                when: None,
+                applies_to: Vec::new(),
             },
         }
     }

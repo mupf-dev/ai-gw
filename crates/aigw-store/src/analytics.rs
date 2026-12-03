@@ -463,6 +463,12 @@ impl Store {
                 binds.arg(Val::text(id.clone()))
             );
         }
+        if let Some(id) = &q.run_id {
+            let Ok(id) = Uuid::parse_str(id) else {
+                return Ok(Vec::new());
+            };
+            let _ = write!(sql, " AND run_id = {}", binds.arg(Val::uuid(id)));
+        }
         if let Some(id) = &q.parent_request_id {
             let Ok(id) = Uuid::parse_str(id) else {
                 return Ok(Vec::new());
@@ -571,6 +577,8 @@ pub struct LogQuery {
     pub request_id: Option<String>,
     /// Genau diese Client-Request-ID.
     pub client_request_id: Option<String>,
+    /// Nur Anfragen dieses Laufs (AIGW-129).
+    pub run_id: Option<String>,
     /// Nur Folgeanfragen dieser Anfrage (F191, `parent_request_id`).
     pub parent_request_id: Option<String>,
     /// Genau diese Trace-ID (F100).

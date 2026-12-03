@@ -378,6 +378,8 @@ pub struct RequestRecord {
     pub client_ip: Option<IpAddr>,
     /// Workload-/Agent-Identität, falls mit Access-Token statt Key angemeldet (AIGW-115).
     pub workload: Option<Arc<crate::workload::WorkloadPrincipal>>,
+    /// Lauf (Laufkennung `x-aigw-run`, AIGW-129) – Korrelation von LLM- und MCP-Aufrufen.
+    pub run_id: Option<Id>,
     /// Vom Client mitgegebene Request-ID (`x-request-id` bzw. `x-client-request-id`), zur
     /// Korrelation im Log-Explorer (AIGW-46). Unverändert vom Client; der Writer kürzt und
     /// filtert sie.
@@ -505,6 +507,7 @@ impl RequestRecord {
             organization_id: None,
             client_ip: None,
             workload: None,
+            run_id: None,
             client_request_id: None,
             payload: None,
             trace_id: None,

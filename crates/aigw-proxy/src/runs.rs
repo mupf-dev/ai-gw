@@ -1,0 +1,1247 @@
+// SPDX-FileCopyrightText: 2026 mupf-dev
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+//! Lauf-Kontrolle der Datenebene (AIGW-129/131, `docs/konzept/19-lauf-kontrolle.md`).
+//!
+//! - `POST /v1/runs` ([`issue_run`]) stellt eine Laufkennung aus (Anmeldung wie `/v1/*`:
+//!   API-Key oder Workload-JWT).
+//! - [`RunService::verify`] prüft den Header `x-aigw-run` auf `/mcp` und den LLM-Endpunkten:
+//!   Signatur, Ablauf, Sperre (Speicher der Instanz, abgeglichen alle
+//!   `runs.sync_interval_ms`) und Zugehörigkeit zum aufrufenden Key.
+//! - [`RunService::decide_tool_call`] entscheidet je `/mcp tools/call` deterministisch nach
+//!   Metadaten: Pflicht zur Laufkennung, Tool-Richtlinien mit Bedingungen auf den Laufzustand,
+//!   eingebaute Regeln (Profil `strict`). Ablehnungen sind Sicherheitsereignisse (Log, Metrik,
+//!   Webhook `run.policy_denied`, Lauf-Ereignis `denied`).
+//! - Laufzustand: [`RunService::facts`] (Datenbank, Flags im Speicher – nur setzbar, daher
+//!   ist ein gesetztes Flag im Speicher nie veraltet), [`RunService::set_flag`].
+//! - Zähler und Ereignisse (Tool-Aufrufe, LLM-Anfragen, Ablehnungen) werden gepuffert und mit
+//!   dem Abgleich geschrieben ([`RunService::sync`]).
+
+use std::collections::HashMap;
+use std::fmt::{self, Write as _};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use aigw_core::config::RunsConfig;
+use aigw_core::ir::{ApiError, ErrorKind};
+use aigw_core::resource::Id;
+use aigw_core::runs::{
+    MAX_AGENT_LEN, MAX_REF_LEN, MAX_SUBJECT_LEN, NewRun, RUN_HEADER, RunClaims, RunCounts,
+    RunEvent, RunEventKind, RunFacts, RunFlag, RunSigner, RunStore, RunTokenError, RunTrigger,
+    ToolClass, ToolEffect,
+};
+use aigw_core::tools::{Effect, Reason, ToolCtx, ToolPolicyIndex};
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{Extension, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::Response;
+use bytes::Bytes;
+use dashmap::DashMap;
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+use crate::ProxyState;
+use crate::auth::{AuthContext, extract_api_key};
+use crate::error::ErrorFormat;
+use crate::request_id::RequestId;
+
+/// Zweck der aus dem Master-Key abgeleiteten Signaturschlüssel.
+pub const SIGNING_LABEL: &str = "run-token/v1";
+/// Überlappung beim Abgleich der Sperren (Commit-Verzug, Uhrenabweichung).
+const SYNC_OVERLAP_MS: i64 = 10_000;
+/// Höchstzahl gepufferter Ereignisse (darüber verworfen und gezählt).
+const MAX_PENDING_EVENTS: usize = 100_000;
+/// Aufräumen abgelaufener Läufe höchstens so oft.
+const PURGE_EVERY_MS: i64 = 3_600_000;
+
+fn now_ms() -> i64 {
+    i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000).unwrap_or(i64::MAX)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Einstellungen und geprüfter Lauf
+// ---------------------------------------------------------------------------------------------
+
+/// Wirksame Einstellungen (aus `runs:`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunSettings {
+    /// Gültigkeit ohne Angabe (Sekunden).
+    pub default_ttl_secs: u64,
+    /// Höchste Gültigkeit (Sekunden).
+    pub max_ttl_secs: u64,
+    /// Abgleich (Millisekunden).
+    pub sync_interval_ms: u64,
+    /// Aufbewahrung abgelaufener Läufe (Tage).
+    pub retention_days: u32,
+    /// Profil `strict`.
+    pub strict: bool,
+    /// `/mcp tools/call` nur mit Laufkennung.
+    pub require_run: bool,
+    /// Regel tainted + write → Freigabe erforderlich.
+    pub tainted_write: bool,
+    /// Regel sensitive + egress → gesperrt.
+    pub sensitive_egress: bool,
+    /// Erlaubte Egress-Ziele trotz `sensitive` (Host-Muster, für eingebaute Egress-Werkzeuge).
+    pub egress_allow: Vec<String>,
+}
+
+impl From<&RunsConfig> for RunSettings {
+    fn from(c: &RunsConfig) -> Self {
+        Self {
+            default_ttl_secs: c.default_ttl_secs,
+            max_ttl_secs: c.max_ttl_secs,
+            sync_interval_ms: c.sync_interval_ms,
+            retention_days: c.retention_days,
+            strict: c.strict(),
+            require_run: c.require_run(),
+            tainted_write: c.tainted_write(),
+            sensitive_egress: c.sensitive_egress(),
+            egress_allow: c.egress_allow.clone(),
+        }
+    }
+}
+
+impl Default for RunSettings {
+    fn default() -> Self {
+        Self::from(&RunsConfig::default())
+    }
+}
+
+impl RunSettings {
+    /// Darf ein `sensitive` Lauf das Ziel `host` erreichen (`runs.egress_allow`)? Andockstelle
+    /// für eingebaute Egress-Werkzeuge (AIGW-133, `web_fetch`): Muster `host`, `*.domain`.
+    pub fn egress_allowed(&self, host: &str) -> bool {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        self.egress_allow.iter().any(|p| {
+            let p = p.to_ascii_lowercase();
+            match p.strip_prefix("*.") {
+                Some(suffix) => host.ends_with(&format!(".{suffix}")),
+                None => host == p,
+            }
+        })
+    }
+}
+
+/// Geprüfte Laufkennung einer Anfrage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunCtx {
+    /// Inhalt der Kennung.
+    pub claims: RunClaims,
+}
+
+impl RunCtx {
+    /// Lauf.
+    pub fn id(&self) -> Id {
+        self.claims.run_id
+    }
+}
+
+/// Warum eine Laufkennung abgewiesen wurde.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunReject {
+    /// Format/Signatur ungültig.
+    Invalid,
+    /// Abgelaufen.
+    Expired,
+    /// Gesperrt.
+    Revoked,
+    /// Gehört zu einem anderen Key.
+    KeyMismatch,
+    /// Lauf unbekannt (z. B. bereits aufgeräumt) oder Zustand nicht lesbar.
+    Unknown,
+}
+
+impl RunReject {
+    /// Fehlercode für Clients.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Invalid => "run_invalid",
+            Self::Expired => "run_expired",
+            Self::Revoked => "run_revoked",
+            Self::KeyMismatch => "run_key_mismatch",
+            Self::Unknown => "run_unknown",
+        }
+    }
+
+    /// Meldung für Clients.
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Invalid => "Laufkennung (x-aigw-run) ungültig",
+            Self::Expired => "Laufkennung (x-aigw-run) abgelaufen",
+            Self::Revoked => "Lauf gesperrt – weder Tools noch Modelle sind erlaubt",
+            Self::KeyMismatch => "Laufkennung gehört zu einem anderen API-Key",
+            Self::Unknown => "Lauf unbekannt",
+        }
+    }
+
+    /// Als API-Fehler (`403`).
+    pub fn api_error(self) -> ApiError {
+        ApiError::new(ErrorKind::PermissionDenied, self.message()).with_code(self.code())
+    }
+}
+
+impl From<RunTokenError> for RunReject {
+    fn from(e: RunTokenError) -> Self {
+        match e {
+            RunTokenError::Invalid => Self::Invalid,
+            RunTokenError::Expired => Self::Expired,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Entscheidung je Tool-Aufruf
+// ---------------------------------------------------------------------------------------------
+
+/// Ergebnis der Prüfung eines `/mcp tools/call`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolDecision {
+    /// Erlaubt.
+    Allow,
+    /// Abgelehnt (`code`: `run_required`, `tool_blocked`, `egress_blocked`).
+    Deny {
+        /// Fehlercode.
+        code: &'static str,
+        /// Entscheidende Regel (Richtlinie oder `builtin:…`, `requireRun`).
+        rule: String,
+        /// Meldung.
+        message: String,
+    },
+    /// Freigabe erforderlich (`require-approval`). Andockstelle für AIGW-132: hier entsteht
+    /// künftig eine Freigabe-Anfrage, gebunden an den Hash der Parameter.
+    Approval {
+        /// Entscheidende Regel.
+        rule: String,
+        /// Meldung.
+        message: String,
+    },
+}
+
+impl ToolDecision {
+    /// Bezeichner für Metrik, Log und Webhook.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Deny { code, .. } if *code == "run_required" => "run_required",
+            Self::Deny { .. } => "blocked",
+            Self::Approval { .. } => "approval_required",
+        }
+    }
+}
+
+/// Eingaben der Entscheidung (alles Metadaten, nie Inhalte).
+#[derive(Debug, Clone, Copy)]
+pub struct ToolCallInput<'a> {
+    /// Kontext (Organisation, Team, Key – Namen).
+    pub ctx: ToolCtx<'a>,
+    /// Server.
+    pub server: &'a str,
+    /// Tool (Name beim Upstream).
+    pub tool: &'a str,
+    /// Einstufung.
+    pub class: ToolClass,
+    /// Laufzustand.
+    pub facts: RunFacts,
+    /// Eine Freigabe verlangt eine Laufkennung.
+    pub grant_requires_run: bool,
+}
+
+/// Entscheidet einen Tool-Aufruf (rein, deterministisch). Reihenfolge: Pflicht zur
+/// Laufkennung → Sperren (Richtlinie, eingebaut sensitive + egress) → Freigabe
+/// (`require-approval`, eingebaut tainted + write) → erlaubt.
+pub fn decide_tool_call(
+    settings: &RunSettings,
+    index: &ToolPolicyIndex,
+    input: &ToolCallInput<'_>,
+) -> ToolDecision {
+    let f = input.facts;
+    if (settings.require_run || input.grant_requires_run) && !f.has_run {
+        return ToolDecision::Deny {
+            code: "run_required",
+            rule: if input.grant_requires_run {
+                "McpGrant.requireRun".into()
+            } else {
+                "runs.require_run".into()
+            },
+            message: "Dieses Tool ist nur innerhalb eines Laufs erlaubt (Header x-aigw-run, \
+                      Laufkennung über POST /v1/runs)"
+                .into(),
+        };
+    }
+    let v = index.decide_mcp(
+        &input.ctx,
+        input.server,
+        input.tool,
+        &f,
+        input.class,
+        settings.strict,
+    );
+    if let Some(o) = &v.observed {
+        tracing::warn!(server = input.server, tool = input.tool, policy = %o, "Tool-Richtlinie (observe) auf /mcp");
+    }
+    let policy = v.policy.as_deref().unwrap_or("").to_owned();
+    if v.effect != Effect::Allow && v.reason != Reason::Unapproved {
+        return ToolDecision::Deny {
+            code: "tool_blocked",
+            message: format!("Tool durch Richtlinie {policy:?} gesperrt"),
+            rule: policy,
+        };
+    }
+    if settings.sensitive_egress && f.sensitive && input.class.effect == ToolEffect::Egress {
+        return ToolDecision::Deny {
+            code: "egress_blocked",
+            rule: "builtin:sensitive-egress".into(),
+            message: "Lauf hat vertrauliche Daten gesehen – Tools mit Außenwirkung (egress) \
+                      sind gesperrt"
+                .into(),
+        };
+    }
+    if v.effect != Effect::Allow {
+        return ToolDecision::Approval {
+            message: format!("Freigabe erforderlich (Richtlinie {policy:?})"),
+            rule: policy,
+        };
+    }
+    if settings.tainted_write && f.tainted && input.class.effect == ToolEffect::Write {
+        return ToolDecision::Approval {
+            rule: "builtin:tainted-write".into(),
+            message: "Freigabe erforderlich: Lauf hat nicht vertrauenswürdige Inhalte gesehen \
+                      (tainted), schreibende Tools brauchen eine Freigabe"
+                .into(),
+        };
+    }
+    ToolDecision::Allow
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ablehnungen (Sicherheitsereignis)
+// ---------------------------------------------------------------------------------------------
+
+/// Eine Ablehnung (Webhook `run.policy_denied`, Log, Metrik).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunDenial {
+    /// Lauf (fehlt bei `run_required`).
+    pub run_id: Option<Id>,
+    /// API-Key.
+    pub api_key_id: Option<Id>,
+    /// Team.
+    pub team_id: Option<Id>,
+    /// Organisation.
+    pub organization_id: Option<Id>,
+    /// Server.
+    pub server: String,
+    /// Tool.
+    pub tool: String,
+    /// Entscheidung (`blocked`, `approval_required`, `run_required`).
+    pub decision: &'static str,
+    /// Fehlercode.
+    pub code: &'static str,
+    /// Regel.
+    pub rule: String,
+    /// Einstufung.
+    pub source: &'static str,
+    /// Wirkung.
+    pub effect: &'static str,
+    /// Laufzustand.
+    pub tainted: bool,
+    /// Laufzustand.
+    pub sensitive: bool,
+    /// Request-ID.
+    pub request_id: String,
+}
+
+/// Empfänger von Ablehnungen (Webhook).
+pub type DenialHook = Arc<dyn Fn(&RunDenial) + Send + Sync>;
+
+// ---------------------------------------------------------------------------------------------
+// Metriken
+// ---------------------------------------------------------------------------------------------
+
+/// Zähler der Lauf-Kontrolle.
+#[derive(Debug, Default)]
+pub struct RunMetrics {
+    /// Ausgestellte Kennungen.
+    pub issued: AtomicU64,
+    /// Abgewiesene Kennungen je Grund.
+    pub rejected_invalid: AtomicU64,
+    /// Abgelaufen.
+    pub rejected_expired: AtomicU64,
+    /// Gesperrt.
+    pub rejected_revoked: AtomicU64,
+    /// Fremder Key.
+    pub rejected_key_mismatch: AtomicU64,
+    /// Unbekannt.
+    pub rejected_unknown: AtomicU64,
+    /// Ablehnungen: gesperrt.
+    pub denied_blocked: AtomicU64,
+    /// Ablehnungen: Freigabe erforderlich.
+    pub denied_approval: AtomicU64,
+    /// Ablehnungen: ohne Laufkennung.
+    pub denied_run_required: AtomicU64,
+    /// Flags gesetzt.
+    pub tainted: AtomicU64,
+    /// Flags gesetzt.
+    pub sensitive: AtomicU64,
+    /// Fehler beim Abgleich/Schreiben.
+    pub sync_errors: AtomicU64,
+    /// Verworfene Ereignisse (Puffer voll).
+    pub events_dropped: AtomicU64,
+    /// Gesperrte Läufe im Speicher.
+    pub revoked_cached: AtomicU64,
+}
+
+impl RunMetrics {
+    fn inc(a: &AtomicU64) {
+        a.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Prometheus-Textformat.
+    pub fn render_prometheus(&self, out: &mut String) {
+        let g = |a: &AtomicU64| a.load(Ordering::Relaxed);
+        let _ = writeln!(
+            out,
+            "# HELP aigw_run_tokens_issued_total Ausgestellte Laufkennungen (AIGW-129).\n\
+             # TYPE aigw_run_tokens_issued_total counter\n\
+             aigw_run_tokens_issued_total {}\n\
+             # HELP aigw_run_tokens_rejected_total Abgewiesene Laufkennungen je Grund.\n\
+             # TYPE aigw_run_tokens_rejected_total counter\n\
+             aigw_run_tokens_rejected_total{{reason=\"invalid\"}} {}\n\
+             aigw_run_tokens_rejected_total{{reason=\"expired\"}} {}\n\
+             aigw_run_tokens_rejected_total{{reason=\"revoked\"}} {}\n\
+             aigw_run_tokens_rejected_total{{reason=\"key_mismatch\"}} {}\n\
+             aigw_run_tokens_rejected_total{{reason=\"unknown\"}} {}\n\
+             # HELP aigw_run_policy_denials_total Abgelehnte Tool-Aufrufe auf /mcp (AIGW-131).\n\
+             # TYPE aigw_run_policy_denials_total counter\n\
+             aigw_run_policy_denials_total{{decision=\"blocked\"}} {}\n\
+             aigw_run_policy_denials_total{{decision=\"approval_required\"}} {}\n\
+             aigw_run_policy_denials_total{{decision=\"run_required\"}} {}\n\
+             # HELP aigw_run_flags_total Gesetzte Flags des Laufzustands.\n\
+             # TYPE aigw_run_flags_total counter\n\
+             aigw_run_flags_total{{flag=\"tainted\"}} {}\n\
+             aigw_run_flags_total{{flag=\"sensitive\"}} {}\n\
+             # HELP aigw_run_sync_errors_total Fehler beim Abgleich der Läufe mit der Datenbank.\n\
+             # TYPE aigw_run_sync_errors_total counter\n\
+             aigw_run_sync_errors_total {}\n\
+             # HELP aigw_run_events_dropped_total Verworfene Lauf-Ereignisse (Puffer voll).\n\
+             # TYPE aigw_run_events_dropped_total counter\n\
+             aigw_run_events_dropped_total {}\n\
+             # HELP aigw_runs_revoked_cached Gesperrte, noch gültige Läufe im Speicher.\n\
+             # TYPE aigw_runs_revoked_cached gauge\n\
+             aigw_runs_revoked_cached {}",
+            g(&self.issued),
+            g(&self.rejected_invalid),
+            g(&self.rejected_expired),
+            g(&self.rejected_revoked),
+            g(&self.rejected_key_mismatch),
+            g(&self.rejected_unknown),
+            g(&self.denied_blocked),
+            g(&self.denied_approval),
+            g(&self.denied_run_required),
+            g(&self.tainted),
+            g(&self.sensitive),
+            g(&self.sync_errors),
+            g(&self.events_dropped),
+            g(&self.revoked_cached),
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dienst
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Default)]
+struct Pending {
+    counts: HashMap<Id, RunCounts>,
+    events: Vec<RunEvent>,
+}
+
+const FLAG_TAINTED: u8 = 1;
+const FLAG_SENSITIVE: u8 = 2;
+
+fn bit(flag: RunFlag) -> u8 {
+    match flag {
+        RunFlag::Tainted => FLAG_TAINTED,
+        RunFlag::Sensitive => FLAG_SENSITIVE,
+    }
+}
+
+/// Lauf-Kontrolle einer Instanz.
+pub struct RunService {
+    settings: RunSettings,
+    signer: RunSigner,
+    store: Arc<dyn RunStore>,
+    /// Gesperrte Läufe → Ablauf (Unix-ms).
+    revoked: DashMap<Id, i64>,
+    /// Gesetzte Flags (nur setzbar, daher nie veraltet).
+    flags: DashMap<Id, u8>,
+    pending: Mutex<Pending>,
+    hook: Option<DenialHook>,
+    metrics: Arc<RunMetrics>,
+    last_sync_ms: AtomicI64,
+    last_purge_ms: AtomicI64,
+}
+
+impl fmt::Debug for RunService {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RunService")
+            .field("settings", &self.settings)
+            .field("signer", &self.signer)
+            .field("revoked", &self.revoked.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Anfrage an `POST /v1/runs`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct IssueRequest {
+    /// Name des Agenten (z. B. `claude-code`).
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// Mensch, in dessen Auftrag der Lauf läuft (Zuordnung, keine Anmeldung).
+    #[serde(default)]
+    pub subject: Option<String>,
+    /// Auslöser.
+    #[serde(default)]
+    pub trigger: RunTrigger,
+    /// Gültigkeit in Sekunden (Standard `runs.default_ttl_secs`, höchstens
+    /// `runs.max_ttl_secs`).
+    #[serde(default)]
+    pub ttl_secs: Option<u64>,
+}
+
+/// Antwort von `POST /v1/runs`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssuedRun {
+    /// Lauf.
+    pub run_id: Id,
+    /// Laufkennung (Wert für den Header).
+    pub token: String,
+    /// Header-Name (`x-aigw-run`).
+    pub header: &'static str,
+    /// Ablauf (RFC 3339).
+    pub expires_at: String,
+    /// Lauf startet als `tainted` (Auslöser nicht vertrauenswürdig).
+    pub tainted: bool,
+}
+
+fn check_text(field: &str, v: Option<&str>, max: usize) -> Result<(), ApiError> {
+    if let Some(v) = v
+        && (v.is_empty() || v.len() > max || v.chars().any(char::is_control))
+    {
+        return Err(ApiError::invalid_request(format!(
+            "{field}: 1–{max} Zeichen ohne Steuerzeichen"
+        ))
+        .with_param(field));
+    }
+    Ok(())
+}
+
+impl RunService {
+    /// Neuer Dienst. `signer`: Schlüssel aus dem Master-Key ([`SIGNING_LABEL`]).
+    pub fn new(settings: RunSettings, signer: RunSigner, store: Arc<dyn RunStore>) -> Self {
+        Self {
+            settings,
+            signer,
+            store,
+            revoked: DashMap::new(),
+            flags: DashMap::new(),
+            pending: Mutex::new(Pending::default()),
+            hook: None,
+            metrics: Arc::default(),
+            last_sync_ms: AtomicI64::new(i64::MIN),
+            last_purge_ms: AtomicI64::new(0),
+        }
+    }
+
+    /// Meldet Ablehnungen zusätzlich an `hook` (Webhook `run.policy_denied`).
+    #[must_use]
+    pub fn with_denial_hook(mut self, hook: DenialHook) -> Self {
+        self.hook = Some(hook);
+        self
+    }
+
+    /// Einstellungen.
+    pub fn settings(&self) -> &RunSettings {
+        &self.settings
+    }
+
+    /// Zähler.
+    pub fn metrics(&self) -> Arc<RunMetrics> {
+        Arc::clone(&self.metrics)
+    }
+
+    /// Stellt eine Laufkennung für den angemeldeten Key aus.
+    pub async fn issue(
+        &self,
+        auth: &AuthContext,
+        req: IssueRequest,
+    ) -> Result<IssuedRun, ApiError> {
+        let Some(key) = &auth.key else {
+            return Err(ApiError::new(
+                ErrorKind::Authentication,
+                "Laufkennungen nur für angemeldete API-Keys",
+            )
+            .with_code("invalid_api_key"));
+        };
+        check_text("agent", req.agent.as_deref(), MAX_AGENT_LEN)?;
+        check_text("subject", req.subject.as_deref(), MAX_SUBJECT_LEN)?;
+        check_text("trigger.ref", req.trigger.reference.as_deref(), MAX_REF_LEN)?;
+        let ttl = req.ttl_secs.unwrap_or(self.settings.default_ttl_secs);
+        if ttl == 0 || ttl > self.settings.max_ttl_secs {
+            return Err(ApiError::invalid_request(format!(
+                "ttlSecs: 1–{} Sekunden",
+                self.settings.max_ttl_secs
+            ))
+            .with_param("ttlSecs"));
+        }
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let mut exp = now.saturating_add(i64::try_from(ttl).unwrap_or(i64::MAX));
+        // Nie länger als der Key selbst gilt.
+        if let Some(k) = key.expires_at {
+            exp = exp.min(k.unix_timestamp());
+        }
+        let trusted = req.trigger.is_trusted();
+        let claims = RunClaims {
+            run_id: uuid::Uuid::now_v7(),
+            api_key_id: key.key.id,
+            team_id: key.team.as_ref().map(|t| t.id),
+            subject: req.subject,
+            agent: req.agent,
+            trigger_kind: req.trigger.kind,
+            trigger_ref: req.trigger.reference,
+            trusted,
+            issued_at: now,
+            expires_at: exp,
+        };
+        let token = self
+            .signer
+            .sign(&claims)
+            .map_err(|e| ApiError::new(ErrorKind::Internal, format!("Laufkennung: {e}")))?;
+        let run = NewRun {
+            api_key_name: key.key.metadata.name.clone(),
+            team_name: key.team.as_ref().map(|t| t.metadata.name.clone()),
+            organization_id: key.organization.as_ref().map(|o| o.id),
+            organization_name: key.organization.as_ref().map(|o| o.metadata.name.clone()),
+            workload: auth.workload.as_deref().cloned(),
+            claims: claims.clone(),
+        };
+        self.store.create_run(&run).await.map_err(|e| {
+            tracing::error!(error = %e, "Lauf konnte nicht gespeichert werden");
+            ApiError::new(ErrorKind::Internal, "Lauf konnte nicht gespeichert werden")
+        })?;
+        if !trusted {
+            self.flags.insert(claims.run_id, FLAG_TAINTED);
+        }
+        RunMetrics::inc(&self.metrics.issued);
+        tracing::info!(
+            run_id = %claims.run_id,
+            api_key = %key.key.metadata.name,
+            agent = claims.agent.as_deref().unwrap_or(""),
+            trigger = claims.trigger_kind.as_str(),
+            trusted,
+            "Laufkennung ausgestellt"
+        );
+        let expires_at = OffsetDateTime::from_unix_timestamp(exp)
+            .ok()
+            .and_then(|t| {
+                t.format(&time::format_description::well_known::Rfc3339)
+                    .ok()
+            })
+            .unwrap_or_default();
+        Ok(IssuedRun {
+            run_id: claims.run_id,
+            token,
+            header: RUN_HEADER,
+            expires_at,
+            tainted: !trusted,
+        })
+    }
+
+    /// Prüft den Header `x-aigw-run` (fehlt er: `Ok(None)`). Mit Key (`auth.key`) muss die
+    /// Kennung zu diesem Key gehören.
+    pub fn verify(
+        &self,
+        headers: &HeaderMap,
+        auth: &AuthContext,
+    ) -> Result<Option<Arc<RunCtx>>, RunReject> {
+        let Some(raw) = headers.get(RUN_HEADER) else {
+            return Ok(None);
+        };
+        let r = self.verify_token(raw.to_str().unwrap_or(""), auth);
+        if let Err(e) = r {
+            let m = &self.metrics;
+            RunMetrics::inc(match e {
+                RunReject::Invalid => &m.rejected_invalid,
+                RunReject::Expired => &m.rejected_expired,
+                RunReject::Revoked => &m.rejected_revoked,
+                RunReject::KeyMismatch => &m.rejected_key_mismatch,
+                RunReject::Unknown => &m.rejected_unknown,
+            });
+            tracing::info!(reason = e.code(), "Laufkennung abgewiesen");
+        }
+        r.map(Some)
+    }
+
+    fn verify_token(&self, token: &str, auth: &AuthContext) -> Result<Arc<RunCtx>, RunReject> {
+        let claims = self
+            .signer
+            .verify(token.trim(), OffsetDateTime::now_utc().unix_timestamp())?;
+        if self.revoked.contains_key(&claims.run_id) {
+            return Err(RunReject::Revoked);
+        }
+        if let Some(k) = auth.api_key_id()
+            && k != claims.api_key_id
+        {
+            return Err(RunReject::KeyMismatch);
+        }
+        Ok(Arc::new(RunCtx { claims }))
+    }
+
+    /// Ist der Lauf (laut Speicher der Instanz) gesperrt?
+    pub fn is_revoked(&self, run: Id) -> bool {
+        self.revoked.contains_key(&run)
+    }
+
+    /// Laufzustand aus der Datenbank (Flags im Speicher ergänzen; gesperrt → Fehler).
+    pub async fn facts(&self, run: &RunCtx) -> Result<RunFacts, RunReject> {
+        let id = run.id();
+        let row = self.store.run_state(id).await.map_err(|e| {
+            tracing::error!(run_id = %id, error = %e, "Laufzustand nicht lesbar");
+            RunMetrics::inc(&self.metrics.sync_errors);
+            RunReject::Unknown
+        })?;
+        let Some(row) = row else {
+            return Err(RunReject::Unknown);
+        };
+        if row.revoked {
+            self.revoked
+                .insert(id, run.claims.expires_at.saturating_mul(1000));
+            RunMetrics::inc(&self.metrics.rejected_revoked);
+            return Err(RunReject::Revoked);
+        }
+        let cached = self.flags.get(&id).map_or(0, |v| *v);
+        Ok(RunFacts {
+            has_run: true,
+            tainted: row.tainted || cached & FLAG_TAINTED != 0,
+            sensitive: row.sensitive || cached & FLAG_SENSITIVE != 0,
+        })
+    }
+
+    /// Setzt ein Flag (Datenbank, dann Speicher). Ereignis mit Quelle (Server, Tool, Request).
+    pub async fn set_flag(
+        &self,
+        run: &RunCtx,
+        flag: RunFlag,
+        server: &str,
+        tool: &str,
+        request_id: &str,
+    ) -> Result<(), String> {
+        let id = run.id();
+        if self.flags.get(&id).is_some_and(|v| *v & bit(flag) != 0) {
+            return Ok(());
+        }
+        let kind = match flag {
+            RunFlag::Tainted => RunEventKind::Tainted,
+            RunFlag::Sensitive => RunEventKind::Sensitive,
+        };
+        let mut ev = RunEvent::new(id, kind, now_ms());
+        ev.server = Some(server.to_owned());
+        ev.tool = Some(tool.to_owned());
+        ev.request_id = Some(request_id.to_owned());
+        ev.data = Some(serde_json::json!({"source": "tool"}));
+        let new = self.store.set_flag(id, flag, ev).await?;
+        *self.flags.entry(id).or_insert(0) |= bit(flag);
+        if new {
+            RunMetrics::inc(match flag {
+                RunFlag::Tainted => &self.metrics.tainted,
+                RunFlag::Sensitive => &self.metrics.sensitive,
+            });
+            tracing::info!(run_id = %id, flag = flag.as_str(), server, tool, "Laufzustand gesetzt");
+        }
+        Ok(())
+    }
+
+    fn push(&self, run: Option<Id>, f: impl FnOnce(&mut RunCounts), event: Option<RunEvent>) {
+        let Ok(mut p) = self.pending.lock() else {
+            return;
+        };
+        if let Some(id) = run {
+            let c = p.counts.entry(id).or_default();
+            f(c);
+            c.last_call_ms = c.last_call_ms.max(now_ms());
+        }
+        if let Some(ev) = event {
+            if p.events.len() >= MAX_PENDING_EVENTS {
+                RunMetrics::inc(&self.metrics.events_dropped);
+            } else {
+                p.events.push(ev);
+            }
+        }
+    }
+
+    /// LLM-Anfrage im Lauf (Zähler; die Anfrage selbst steht im Request-Log mit `run_id`).
+    pub fn note_llm_call(&self, run: &RunCtx) {
+        self.push(Some(run.id()), |c| c.llm_calls += 1, None);
+    }
+
+    /// Tool-Aufruf im Lauf: Zähler und Ereignis `tool-call` (Verweis aufs Request-Log).
+    pub fn note_tool_call(
+        &self,
+        run: &RunCtx,
+        server: &str,
+        tool: &str,
+        class: ToolClass,
+        request_id: &str,
+        outcome: &str,
+    ) {
+        let mut ev = RunEvent::new(run.id(), RunEventKind::ToolCall, now_ms());
+        ev.server = Some(server.to_owned());
+        ev.tool = Some(tool.to_owned());
+        ev.request_id = Some(request_id.to_owned());
+        ev.data = Some(serde_json::json!({
+            "source": class.source.as_str(),
+            "effect": class.effect.as_str(),
+            "outcome": outcome,
+        }));
+        self.push(Some(run.id()), |c| c.tool_calls += 1, Some(ev));
+    }
+
+    /// Ablehnung: Log, Metrik, Webhook, Lauf-Ereignis `denied`.
+    pub fn note_denial(&self, run: Option<&RunCtx>, denial: &RunDenial) {
+        let m = &self.metrics;
+        RunMetrics::inc(match denial.decision {
+            "run_required" => &m.denied_run_required,
+            "approval_required" => &m.denied_approval,
+            _ => &m.denied_blocked,
+        });
+        tracing::warn!(
+            run_id = ?denial.run_id,
+            server = %denial.server,
+            tool = %denial.tool,
+            decision = denial.decision,
+            rule = %denial.rule,
+            source = denial.source,
+            effect = denial.effect,
+            tainted = denial.tainted,
+            sensitive = denial.sensitive,
+            "Lauf-Kontrolle: Tool-Aufruf abgelehnt"
+        );
+        if let Some(h) = &self.hook {
+            h(denial);
+        }
+        let event = run.map(|r| {
+            let mut ev = RunEvent::new(r.id(), RunEventKind::Denied, now_ms());
+            ev.server = Some(denial.server.clone());
+            ev.tool = Some(denial.tool.clone());
+            ev.request_id = Some(denial.request_id.clone());
+            ev.data = Some(serde_json::json!({
+                "decision": denial.decision,
+                "code": denial.code,
+                "rule": denial.rule,
+                "source": denial.source,
+                "effect": denial.effect,
+                "tainted": denial.tainted,
+                "sensitive": denial.sensitive,
+            }));
+            ev
+        });
+        if let Some(r) = run {
+            self.push(Some(r.id()), |c| c.denied += 1, event);
+        }
+    }
+
+    /// Entscheidung für einen Tool-Aufruf mit den Einstellungen dieses Dienstes.
+    pub fn decide_tool_call(
+        &self,
+        index: &ToolPolicyIndex,
+        input: &ToolCallInput<'_>,
+    ) -> ToolDecision {
+        decide_tool_call(&self.settings, index, input)
+    }
+
+    /// Abgleich: neue Sperren lesen, abgelaufene vergessen, Zähler/Ereignisse schreiben,
+    /// abgelaufene Läufe gelegentlich aufräumen.
+    pub async fn sync(&self) {
+        let now = now_ms();
+        let last = self.last_sync_ms.load(Ordering::Relaxed);
+        let since = if last == i64::MIN {
+            now.saturating_sub(i64::try_from(self.settings.max_ttl_secs).unwrap_or(0) * 1000)
+                .saturating_sub(SYNC_OVERLAP_MS)
+        } else {
+            last.saturating_sub(SYNC_OVERLAP_MS)
+        };
+        match self.store.revoked_since(since).await {
+            Ok(list) => {
+                for (id, exp) in list {
+                    if exp > now {
+                        self.revoked.insert(id, exp);
+                    }
+                }
+                self.last_sync_ms.store(now, Ordering::Relaxed);
+            }
+            Err(e) => {
+                RunMetrics::inc(&self.metrics.sync_errors);
+                tracing::warn!(error = %e, "Läufe: Abgleich der Sperren fehlgeschlagen");
+            }
+        }
+        self.revoked.retain(|_, exp| *exp > now);
+        self.metrics
+            .revoked_cached
+            .store(self.revoked.len() as u64, Ordering::Relaxed);
+        self.flush().await;
+        if now.saturating_sub(self.last_purge_ms.load(Ordering::Relaxed)) >= PURGE_EVERY_MS {
+            self.last_purge_ms.store(now, Ordering::Relaxed);
+            let keep = i64::from(self.settings.retention_days) * 86_400_000;
+            match self.store.purge_runs(now.saturating_sub(keep)).await {
+                Ok(n) if n > 0 => tracing::info!(runs = n, "Abgelaufene Läufe aufgeräumt"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "Läufe: Aufräumen fehlgeschlagen"),
+            }
+            // Flags abgelaufener Läufe vergessen (Speicher begrenzen).
+            self.flags.retain(|id, _| {
+                id.get_timestamp().is_none_or(|t| {
+                    let (s, _) = t.to_unix();
+                    i64::try_from(s).unwrap_or(0).saturating_mul(1000)
+                        + i64::try_from(self.settings.max_ttl_secs).unwrap_or(0) * 1000
+                        > now
+                })
+            });
+        }
+    }
+
+    /// Schreibt gepufferte Zähler und Ereignisse.
+    pub async fn flush(&self) {
+        let batch = match self.pending.lock() {
+            Ok(mut p) => std::mem::take(&mut *p),
+            Err(_) => return,
+        };
+        if batch.counts.is_empty() && batch.events.is_empty() {
+            return;
+        }
+        let counts: Vec<(Id, RunCounts)> = batch.counts.into_iter().collect();
+        if let Err(e) = self.store.record_batch(counts, batch.events).await {
+            RunMetrics::inc(&self.metrics.sync_errors);
+            tracing::warn!(error = %e, "Läufe: Zähler/Ereignisse nicht geschrieben");
+        }
+    }
+
+    /// Startet den Abgleich im Hintergrund (sofort, dann alle `sync_interval_ms`).
+    pub fn spawn(self: &Arc<Self>) -> RunTask {
+        let me = Arc::clone(self);
+        let every = Duration::from_millis(self.settings.sync_interval_ms.max(100));
+        RunTask(Some(tokio::spawn(async move {
+            let mut tick = tokio::time::interval(every);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                me.sync().await;
+            }
+        })))
+    }
+}
+
+/// Hintergrund-Abgleich; endet beim Fallenlassen.
+#[derive(Debug)]
+pub struct RunTask(Option<tokio::task::JoinHandle<()>>);
+
+impl Drop for RunTask {
+    fn drop(&mut self) {
+        if let Some(h) = self.0.take() {
+            h.abort();
+        }
+    }
+}
+
+/// Kontext für Tool-Richtlinien aus der Anmeldung (Namen).
+pub(crate) fn tool_ctx(auth: &AuthContext) -> ToolCtx<'_> {
+    let key = auth.key.as_deref();
+    ToolCtx {
+        organization: key
+            .and_then(|k| k.organization.as_ref())
+            .map(|o| o.metadata.name.as_str()),
+        team: key
+            .and_then(|k| k.team.as_ref())
+            .map(|t| t.metadata.name.as_str()),
+        api_key: key.map(|k| k.key.metadata.name.as_str()),
+        model_group: None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// POST /v1/runs
+// ---------------------------------------------------------------------------------------------
+
+/// `POST /v1/runs`: stellt eine Laufkennung aus.
+pub(crate) async fn issue_run(
+    State(st): State<Arc<ProxyState>>,
+    Extension(rid): Extension<RequestId>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let format = ErrorFormat::OpenAi;
+    let fail = |e: ApiError| format.response(&e, Some(&rid.0));
+    let Some(runs) = &st.runs else {
+        return fail(
+            ApiError::new(
+                ErrorKind::NotFound,
+                "Lauf-Kontrolle ist ausgeschaltet (runs.enabled)",
+            )
+            .with_code("runs_disabled"),
+        );
+    };
+    let auth = match st.auth.authenticate(extract_api_key(&headers).as_ref()) {
+        Ok(a) => a,
+        Err(e) => return fail(e),
+    };
+    let body = match body {
+        Ok(b) => b,
+        Err(r) => return fail(crate::handlers::body_error(&r, st.config.max_body_bytes)),
+    };
+    let req: IssueRequest = if body.iter().all(u8::is_ascii_whitespace) {
+        IssueRequest::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(r) => r,
+            Err(e) => return fail(ApiError::invalid_request(format!("Body: {e}"))),
+        }
+    };
+    match runs.issue(&auth, req).await {
+        Ok(issued) => {
+            let mut res = Response::new(axum::body::Body::from(
+                serde_json::to_vec(&issued).unwrap_or_default(),
+            ));
+            *res.status_mut() = StatusCode::CREATED;
+            res.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            );
+            res.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            res
+        }
+        Err(e) => fail(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aigw_core::resource::{Object, ObjectMeta, Scope, ScopeLevel, new_id};
+    use aigw_core::runs::{ToolEffect as E, ToolSource};
+    use aigw_core::tools::{PolicyTarget, ToolAction, ToolPolicySpec, ToolPolicyWhen};
+
+    fn input<'a>(class: ToolClass, facts: RunFacts) -> ToolCallInput<'a> {
+        ToolCallInput {
+            ctx: ToolCtx::default(),
+            server: "gh",
+            tool: "create_issue",
+            class,
+            facts,
+            grant_requires_run: false,
+        }
+    }
+
+    fn cls(source: ToolSource, effect: E) -> ToolClass {
+        ToolClass { source, effect }
+    }
+
+    const RUN: RunFacts = RunFacts {
+        has_run: true,
+        tainted: false,
+        sensitive: false,
+    };
+
+    fn strict() -> RunSettings {
+        RunSettings::from(&RunsConfig {
+            profile: aigw_core::config::RunProfile::Strict,
+            ..RunsConfig::default()
+        })
+    }
+
+    #[test]
+    fn compat_profile_changes_nothing() {
+        let s = RunSettings::default();
+        let idx = ToolPolicyIndex::default();
+        let tainted = RunFacts {
+            tainted: true,
+            sensitive: true,
+            ..RUN
+        };
+        for f in [RunFacts::NONE, RUN, tainted] {
+            for e in [E::Read, E::Write, E::Egress] {
+                assert_eq!(
+                    decide_tool_call(&s, &idx, &input(cls(ToolSource::Untrusted, e), f)),
+                    ToolDecision::Allow
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn strict_builtin_rules() {
+        let s = strict();
+        let idx = ToolPolicyIndex::default();
+        // Ohne Lauf: Pflicht.
+        let d = decide_tool_call(&s, &idx, &input(ToolClass::default(), RunFacts::NONE));
+        assert_eq!(d.label(), "run_required");
+        // Sauberer Lauf: erlaubt.
+        let d = decide_tool_call(&s, &idx, &input(cls(ToolSource::Internal, E::Write), RUN));
+        assert_eq!(d, ToolDecision::Allow);
+        // tainted + write → Freigabe; tainted + read → erlaubt.
+        let t = RunFacts {
+            tainted: true,
+            ..RUN
+        };
+        let d = decide_tool_call(&s, &idx, &input(cls(ToolSource::Internal, E::Write), t));
+        assert!(
+            matches!(d, ToolDecision::Approval { ref rule, .. } if rule == "builtin:tainted-write")
+        );
+        let d = decide_tool_call(&s, &idx, &input(cls(ToolSource::Internal, E::Read), t));
+        assert_eq!(d, ToolDecision::Allow);
+        // sensitive + egress → gesperrt (vor Freigabe).
+        let se = RunFacts {
+            tainted: true,
+            sensitive: true,
+            ..RUN
+        };
+        let d = decide_tool_call(&s, &idx, &input(cls(ToolSource::Internal, E::Egress), se));
+        assert!(matches!(
+            d,
+            ToolDecision::Deny {
+                code: "egress_blocked",
+                ..
+            }
+        ));
+        // Grant verlangt Lauf auch im Profil compat.
+        let mut i = input(ToolClass::default(), RunFacts::NONE);
+        i.grant_requires_run = true;
+        let d = decide_tool_call(&RunSettings::default(), &idx, &i);
+        assert!(
+            matches!(d, ToolDecision::Deny { code: "run_required", ref rule, .. } if rule == "McpGrant.requireRun")
+        );
+    }
+
+    fn policy(name: &str, spec: ToolPolicySpec) -> aigw_core::tools::ToolPolicy {
+        Object {
+            id: new_id(),
+            metadata: ObjectMeta::named(name),
+            spec,
+        }
+    }
+
+    fn spec(action: ToolAction) -> ToolPolicySpec {
+        ToolPolicySpec {
+            scope: Scope {
+                level: ScopeLevel::Global,
+                target: None,
+            },
+            tools: Vec::new(),
+            servers: Vec::new(),
+            action,
+            unapproved: None,
+            locked: false,
+            enabled: true,
+            description: None,
+            when: None,
+            applies_to: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn policies_with_conditions_on_mcp() {
+        let s = RunSettings::default();
+        // Richtlinie ohne when/appliesTo: wirkt nur auf LLM (compat), im Profil strict auch MCP.
+        let legacy = policy(
+            "legacy",
+            ToolPolicySpec {
+                tools: vec!["create_*".into()],
+                ..spec(ToolAction::BlockReject)
+            },
+        );
+        // when: tainted + write → Freigabe.
+        let cond = policy(
+            "tainted-write",
+            ToolPolicySpec {
+                when: Some(ToolPolicyWhen {
+                    run_tainted: Some(true),
+                    effect: vec![E::Write],
+                    ..ToolPolicyWhen::default()
+                }),
+                ..spec(ToolAction::RequireApproval)
+            },
+        );
+        // Nur innerhalb eines Laufs.
+        let need_run = policy(
+            "need-run",
+            ToolPolicySpec {
+                servers: vec!["gh".into()],
+                when: Some(ToolPolicyWhen {
+                    require_run: Some(true),
+                    ..ToolPolicyWhen::default()
+                }),
+                ..spec(ToolAction::BlockReject)
+            },
+        );
+        let idx = ToolPolicyIndex::new([&legacy, &cond, &need_run]);
+        let w = cls(ToolSource::Internal, E::Write);
+        assert_eq!(
+            decide_tool_call(&s, &idx, &input(w, RUN)),
+            ToolDecision::Allow
+        );
+        assert!(matches!(
+            decide_tool_call(&strict(), &idx, &input(w, RUN)),
+            ToolDecision::Deny { code: "tool_blocked", ref rule, .. } if rule == "legacy"
+        ));
+        let t = RunFacts {
+            tainted: true,
+            ..RUN
+        };
+        assert!(matches!(
+            decide_tool_call(&s, &idx, &input(w, t)),
+            ToolDecision::Approval { ref rule, .. } if rule == "tainted-write"
+        ));
+        assert!(matches!(
+            decide_tool_call(&s, &idx, &input(w, RunFacts::NONE)),
+            ToolDecision::Deny { ref rule, .. } if rule == "need-run"
+        ));
+        // LLM-Pfad sieht die when-Richtlinien nicht.
+        let v = idx.decide(&ToolCtx::default(), "gh__create_issue");
+        assert_eq!(v.policy.as_deref(), Some("legacy"));
+        let v = idx.decide(&ToolCtx::default(), "gh__delete");
+        assert_eq!(v.effect, Effect::Allow);
+        // appliesTo: [mcp] ohne when wirkt auch im Profil compat.
+        let explicit = policy(
+            "explicit",
+            ToolPolicySpec {
+                applies_to: vec![PolicyTarget::Mcp],
+                ..spec(ToolAction::BlockStrip)
+            },
+        );
+        let idx = ToolPolicyIndex::new([&explicit]);
+        assert!(matches!(
+            decide_tool_call(&s, &idx, &input(w, RUN)),
+            ToolDecision::Deny {
+                code: "tool_blocked",
+                ..
+            }
+        ));
+        assert_eq!(idx.decide(&ToolCtx::default(), "x").effect, Effect::Allow);
+    }
+
+    #[test]
+    fn egress_allowlist_patterns() {
+        let s = RunSettings {
+            egress_allow: vec!["api.example.org".into(), "*.intern.example".into()],
+            ..RunSettings::default()
+        };
+        assert!(s.egress_allowed("API.example.org."));
+        assert!(s.egress_allowed("a.b.intern.example"));
+        assert!(!s.egress_allowed("intern.example"));
+        assert!(!s.egress_allowed("evil.org"));
+    }
+}

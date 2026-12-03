@@ -24,6 +24,7 @@ mod egress;
 mod healthcheck;
 mod keygen;
 mod observe;
+mod run_token;
 mod runtime;
 mod serve;
 mod server;
@@ -80,6 +81,9 @@ enum Command {
     /// enthalten (AIGW-92).
     #[command(subcommand)]
     Tokenizer(tokenizer::TokenizerCommand),
+    /// Laufkennung holen (`POST /v1/runs`, AIGW-129); Ausgabe als Header-Objekt
+    /// `{"x-aigw-run": "…"}` für Claude Codes `headersHelper`.
+    RunToken(run_token::RunTokenArgs),
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -140,6 +144,7 @@ fn main() -> ExitCode {
             }
         },
         Command::Healthcheck(args) => healthcheck::run(&args),
+        Command::RunToken(args) => run_token::run(&args),
         Command::Tokenizer(cmd) => {
             init_tracing(cli.log_format);
             tokenizer::run(cmd)
@@ -207,6 +212,8 @@ fn serve(
     // AIGW-135: Rollen der Instanz; AIGW-133: eingebaute MCP-Werkzeuge.
     config.server.roles.validate()?;
     config.mcp.builtin.validate()?;
+    // AIGW-129/131: Lauf-Kontrolle.
+    config.runs.validate()?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -332,6 +339,13 @@ fn serve(
         if let Some(v) = &workload_verifier {
             tracing::info!(verifier = ?v, "JWT-Anmeldung der Datenebene aktiv");
         }
+        // Lauf-Kontrolle (AIGW-129/131): Laufkennungen signiert mit einem aus dem Master-Key
+        // abgeleiteten Schlüssel, Zustand in der Datenbank, Ablehnungen als Webhook
+        // `run.policy_denied`.
+        let run_service = run_service(&config, &runtime_state);
+        let runs_task = run_service
+            .as_ref()
+            .map(aigw_proxy::runs::RunService::spawn);
         let state = aigw_proxy::ProxyState {
             routes: routes.clone(),
             auth: std::sync::Arc::new(
@@ -349,6 +363,7 @@ fn serve(
             cache: Some(std::sync::Arc::clone(&cache_rt.cache)),
             tools: std::sync::Arc::clone(&tools),
             config: aigw_proxy::ProxyConfig::from(&config.server.data),
+            runs: run_service.clone(),
         };
         // Egress-Proxy (AIGW-138): eigener Listener, nur mit `egress.enabled` und Rolle `egress`
         // in `server.roles` (AIGW-135). Anmeldung wie die Datenebene.
@@ -516,6 +531,7 @@ fn serve(
             tools: Some(tool_metrics),
             egress: egress_server.as_ref().map(aigw_egress::EgressServer::metrics),
             roles: Some(config.server.roles.clone()),
+            runs: run_service.as_ref().map(|r| r.metrics()),
             #[cfg(feature = "wasm")]
             wasm: wasm_rt.as_ref().map(|r| std::sync::Arc::clone(r.metrics())),
             ..runtime_state.metrics_sources()
@@ -567,10 +583,46 @@ fn serve(
         // Gepuffertes Tool-Inventar schreiben (AIGW-87).
         drop(tools_task);
         tools.flush().await;
+        // Gepufferte Lauf-Zähler und -Ereignisse schreiben.
+        drop(runs_task);
+        if let Some(r) = &run_service {
+            r.flush().await;
+        }
         runtime_state.shutdown().await;
         tracing::info!("ai-gw beendet");
         Ok(())
     })
+}
+
+/// Lauf-Kontrolle (`runs.enabled`): Signaturschlüssel aus dem Master-Key, Persistenz im Store,
+/// Ablehnungen an die Ereignis-Webhooks (`run.policy_denied`).
+fn run_service(
+    config: &aigw_core::Config,
+    rt: &runtime::Runtime,
+) -> Option<std::sync::Arc<aigw_proxy::runs::RunService>> {
+    if !config.runs.enabled {
+        return None;
+    }
+    let settings = aigw_proxy::runs::RunSettings::from(&config.runs);
+    if settings.strict {
+        tracing::info!("Lauf-Kontrolle: Profil strict (eingebaute Regeln, Laufkennung Pflicht)");
+    }
+    let signer =
+        aigw_core::runs::RunSigner::new(rt.keyring.derive(aigw_proxy::runs::SIGNING_LABEL));
+    let store: std::sync::Arc<dyn aigw_core::runs::RunStore> =
+        std::sync::Arc::new(rt.store.clone());
+    let mut svc = aigw_proxy::runs::RunService::new(settings, signer, store);
+    if let Some(events) = rt.event_dispatcher() {
+        svc = svc.with_denial_hook(std::sync::Arc::new(
+            move |d: &aigw_proxy::runs::RunDenial| {
+                events.emit(aigw_webhook::Event::new(
+                    "run.policy_denied",
+                    serde_json::to_value(d).unwrap_or_default(),
+                ));
+            },
+        ));
+    }
+    Some(std::sync::Arc::new(svc))
 }
 
 /// Tool-Inventar mit Store-Persistenz, Warmstart der bekannten Hashes und Ereignis-Webhooks.

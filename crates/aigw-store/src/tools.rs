@@ -656,6 +656,8 @@ impl Store {
                         } else {
                             "Sperren aus dem Tool-Inventar".into()
                         }),
+                        when: None,
+                        applies_to: Vec::new(),
                     },
                 )
                 .await?;

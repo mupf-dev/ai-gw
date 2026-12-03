@@ -272,6 +272,14 @@ impl Recorder {
         }
     }
 
+    /// Lauf der Anfrage (AIGW-129): Request-Log und Span-Attribut `aigw.run_id`.
+    pub(crate) fn set_run(&mut self, run_id: aigw_core::resource::Id) {
+        self.span.record("aigw.run_id", run_id.to_string());
+        if let Some(r) = self.rec() {
+            r.run_id = Some(run_id);
+        }
+    }
+
     /// Sammelstellen der Guardrail-Erkennungen und der Plugin-Modellaufrufe (nur bei
     /// Anfragen mit Plugins).
     pub(crate) fn set_plugin_sinks(&mut self, (hits, calls): (GuardrailHits, PluginCalls)) {

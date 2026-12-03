@@ -216,6 +216,8 @@ fn policy(name: &str, tools: &[&str], action: ToolAction) -> ToolPolicy {
             locked: false,
             enabled: true,
             description: None,
+            when: None,
+            applies_to: Vec::new(),
         },
     }
 }

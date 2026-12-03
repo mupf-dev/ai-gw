@@ -22,6 +22,8 @@ pub const KEY_LEN: usize = 32;
 pub struct MasterKey {
     id: String,
     key: LessSafeKey,
+    /// Grundlage abgeleiteter Schlüssel ([`Keyring::derive`]).
+    derive: aws_lc_rs::hmac::Key,
 }
 
 impl fmt::Debug for MasterKey {
@@ -49,6 +51,7 @@ impl MasterKey {
         Ok(Self {
             id,
             key: LessSafeKey::new(unbound),
+            derive: aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, bytes),
         })
     }
 
@@ -197,6 +200,27 @@ impl Keyring {
     /// ID des aktuellen Keys.
     pub fn primary_id(&self) -> &str {
         self.primary.id()
+    }
+
+    /// Leitet je Master-Key einen 32-Byte-Schlüssel für den Zweck `label` ab
+    /// (HMAC-SHA-256(Master-Key, `"aigw-derive/" || label`)), aktueller Key zuerst. Ergebnis:
+    /// (Key-ID, Schlüssel). Verwendet für die Signatur der Laufkennungen (AIGW-129) – frühere
+    /// Master-Keys prüfen nach einer Rotation noch ausgestellte Kennungen.
+    pub fn derive(&self, label: &str) -> Vec<(String, [u8; 32])> {
+        let one = |k: &MasterKey| {
+            let mut ctx = aws_lc_rs::hmac::Context::with_key(&k.derive);
+            ctx.update(b"aigw-derive/");
+            ctx.update(label.as_bytes());
+            let tag = ctx.sign();
+            let mut out = [0u8; 32];
+            out.copy_from_slice(tag.as_ref());
+            (k.id.clone(), out)
+        };
+        let mut out = vec![one(&self.primary)];
+        let mut prev: Vec<&MasterKey> = self.previous.values().collect();
+        prev.sort_by(|a, b| a.id.cmp(&b.id));
+        out.extend(prev.into_iter().map(one));
+        out
     }
 
     /// Verschlüsselt `plaintext` mit dem aktuellen Key. `aad` bindet das Chiffrat an seinen

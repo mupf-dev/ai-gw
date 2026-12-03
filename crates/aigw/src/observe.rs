@@ -98,6 +98,8 @@ pub(crate) struct MetricsSources {
     pub(crate) egress: Option<Arc<aigw_egress::EgressMetrics>>,
     /// Rollen der Instanz: `aigw_server_role{role}` (AIGW-135; llm, mcp, egress).
     pub(crate) roles: Option<aigw_core::config::ServerRoles>,
+    /// Lauf-Kontrolle: `aigw_run_*` (AIGW-129/131).
+    pub(crate) runs: Option<Arc<aigw_proxy::runs::RunMetrics>>,
     /// WASM-Plugins: `aigw_wasm_*` (AIGW-63).
     #[cfg(feature = "wasm")]
     pub(crate) wasm: Option<Arc<aigw_wasm::WasmMetrics>>,
@@ -140,6 +142,9 @@ impl MetricsSources {
         }
         if let Some(r) = &self.roles {
             render_roles(&mut out, r);
+        }
+        if let Some(r) = &self.runs {
+            r.render_prometheus(&mut out);
         }
         #[cfg(feature = "wasm")]
         if let Some(w) = &self.wasm {

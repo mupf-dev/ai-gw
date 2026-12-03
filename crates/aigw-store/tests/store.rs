@@ -366,6 +366,7 @@ async fn run(store: Store) {
                 credential: None,
                 enabled: true,
                 settings: Default::default(),
+                classification: None,
             },
         )
         .await
@@ -381,6 +382,7 @@ async fn run(store: Store) {
                     target: Some("ci-key".into()),
                 },
                 tools: vec!["search_code".into()],
+                require_run: false,
             },
         )
         .await

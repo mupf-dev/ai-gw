@@ -73,6 +73,120 @@ pub struct Config {
     pub auth: crate::workload::AuthConfig,
     /// Egress-Proxy für Agenten/Sandboxes (AIGW-138).
     pub egress: crate::egress::EgressConfig,
+    /// Lauf-Kontrolle: Laufkennung, Laufzustand, eingebaute Regeln (AIGW-129/131).
+    pub runs: RunsConfig,
+}
+
+/// Profil der Lauf-Kontrolle (`runs.profile`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RunProfile {
+    /// Wie bisher: keine eingebauten Regeln, Laufkennung freiwillig, Tool-Richtlinien ohne
+    /// `appliesTo`/`when` wirken nur auf LLM-Anfragen (Standard).
+    #[default]
+    Compat,
+    /// Eingebaute Regeln an (tainted + write → Freigabe, sensitive + egress → Sperre),
+    /// Laufkennung für `/mcp tools/call` Pflicht, Tool-Richtlinien ohne `appliesTo` wirken
+    /// auch auf `/mcp`.
+    Strict,
+}
+
+/// Eingebaute Regeln der Lauf-Kontrolle (`runs.rules`); fehlend = laut Profil.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RunRulesConfig {
+    /// Lauf `tainted` + Tool mit `effect: write` → Freigabe erforderlich.
+    pub tainted_write: Option<bool>,
+    /// Lauf `sensitive` + Tool mit `effect: egress` → gesperrt (außer Ziel in
+    /// `runs.egress_allow`).
+    pub sensitive_egress: Option<bool>,
+}
+
+/// Lauf-Kontrolle (AIGW-129/131, `docs/konzept/19-lauf-kontrolle.md`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RunsConfig {
+    /// `POST /v1/runs` anbieten und `x-aigw-run` prüfen.
+    pub enabled: bool,
+    /// Gültigkeit einer Laufkennung ohne Angabe (Sekunden; Standard 8 h).
+    pub default_ttl_secs: u64,
+    /// Höchste Gültigkeit (Sekunden; Standard 24 h).
+    pub max_ttl_secs: u64,
+    /// Abgleich der Sperren mit der Datenbank und Schreiben der Zähler (Millisekunden;
+    /// bestimmt, wie schnell eine Sperre auf allen Instanzen wirkt).
+    pub sync_interval_ms: u64,
+    /// Abgelaufene Läufe samt Ereignissen so viele Tage aufbewahren.
+    pub retention_days: u32,
+    /// Profil (`compat` | `strict`).
+    pub profile: RunProfile,
+    /// `/mcp tools/call` nur mit gültiger Laufkennung (fehlend: `strict` → ja, sonst nein;
+    /// zusätzlich je Freigabe `McpGrant.spec.requireRun`).
+    pub require_run: Option<bool>,
+    /// Eingebaute Regeln (fehlend: laut Profil).
+    pub rules: RunRulesConfig,
+    /// Erlaubte Egress-Ziele trotz `sensitive` (Host-Muster; ausgewertet von eingebauten
+    /// Egress-Werkzeugen wie `web_fetch`, AIGW-133).
+    pub egress_allow: Vec<String>,
+}
+
+impl Default for RunsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            default_ttl_secs: 8 * 3600,
+            max_ttl_secs: 24 * 3600,
+            sync_interval_ms: 1_000,
+            retention_days: 30,
+            profile: RunProfile::Compat,
+            require_run: None,
+            rules: RunRulesConfig::default(),
+            egress_allow: Vec::new(),
+        }
+    }
+}
+
+impl RunsConfig {
+    /// Prüft die Werte.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.default_ttl_secs == 0 || self.default_ttl_secs > self.max_ttl_secs {
+            return Err("runs.default_ttl_secs: 1 bis max_ttl_secs".into());
+        }
+        if self.max_ttl_secs > 7 * 24 * 3600 {
+            return Err("runs.max_ttl_secs: höchstens 7 Tage".into());
+        }
+        if !(100..=60_000).contains(&self.sync_interval_ms) {
+            return Err("runs.sync_interval_ms: 100–60000".into());
+        }
+        if self.retention_days == 0 {
+            return Err("runs.retention_days: mindestens 1".into());
+        }
+        for h in &self.egress_allow {
+            if h.is_empty() || h.len() > 253 || h.chars().any(|c| c.is_whitespace() || c == '/') {
+                return Err(format!("runs.egress_allow: ungültiges Host-Muster {h:?}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Profil `strict`?
+    pub fn strict(&self) -> bool {
+        self.profile == RunProfile::Strict
+    }
+
+    /// Laufkennung für `/mcp tools/call` Pflicht?
+    pub fn require_run(&self) -> bool {
+        self.require_run.unwrap_or(self.strict())
+    }
+
+    /// Regel tainted + write aktiv?
+    pub fn tainted_write(&self) -> bool {
+        self.rules.tainted_write.unwrap_or(self.strict())
+    }
+
+    /// Regel sensitive + egress aktiv?
+    pub fn sensitive_egress(&self) -> bool {
+        self.rules.sensitive_egress.unwrap_or(self.strict())
+    }
 }
 
 /// WASM-Plugins (AIGW-63, `docs/konzept/17-wasm-plugins.md`): Standardgrenzen je Aufruf,

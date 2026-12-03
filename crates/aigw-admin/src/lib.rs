@@ -54,6 +54,7 @@ pub mod providers;
 pub mod rbac;
 pub mod read_only;
 pub mod resources;
+pub mod runs;
 pub mod secrets;
 pub mod session;
 pub mod tools;
@@ -371,6 +372,7 @@ pub fn router_with(state: AdminState) -> Router {
         .merge(mcp::router())
         .merge(plugin_bindings::router())
         .merge(tools::router())
+        .merge(runs::router())
         .merge(plugins::router())
         .merge(guardrail_profiles::router())
         .merge(wasm_modules::router(state.wasm_max_bytes))

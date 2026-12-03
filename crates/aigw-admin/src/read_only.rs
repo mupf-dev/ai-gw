@@ -48,6 +48,8 @@ pub async fn reject_writes(req: Request, next: Next) -> Response {
         && path != APPLY_PATH
         && path != TEST_PATH
         && path != CHAT_PATH
+        // Sperren von Läufen (Not-Aus) ist Betrieb, keine Konfiguration (AIGW-129).
+        && !path.starts_with(crate::runs::RUNS_PATH)
     {
         return problem().at(path.to_owned()).into_response();
     }

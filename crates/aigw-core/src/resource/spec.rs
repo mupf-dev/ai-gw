@@ -1332,6 +1332,10 @@ pub struct McpServerSpec {
     #[serde(default, skip_serializing_if = "JsonObject::is_empty")]
     #[schema(value_type = Object)]
     pub settings: JsonObject,
+    /// Einstufung der Tools (`source`/`effect`, AIGW-130). Fehlt sie, gilt für alle Tools
+    /// konservativ `untrusted` + `write`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub classification: Option<crate::runs::ToolClassification>,
 }
 
 /// Freigabe von MCP-Tools für einen API-Key oder ein Team.
@@ -1345,6 +1349,10 @@ pub struct McpGrantSpec {
     /// Freigegebene Tools; leer = alle Tools des Servers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// Tool-Aufrufe dieses Servers nur mit gültiger Laufkennung (`x-aigw-run`, AIGW-129).
+    /// Gilt, sobald eine anwendbare Freigabe (Team oder Key) es verlangt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_run: bool,
 }
 
 #[cfg(test)]

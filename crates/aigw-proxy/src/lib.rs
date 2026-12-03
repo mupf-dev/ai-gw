@@ -56,6 +56,7 @@ mod request_id;
 pub mod roles;
 pub mod routes;
 pub mod routing;
+pub mod runs;
 mod stream;
 pub mod tools;
 mod trace;
@@ -156,6 +157,9 @@ pub struct ProxyState {
     /// Tool-Inventar (AIGW-87); die Tool-Richtlinien kommen aus dem Snapshot und wirken auch
     /// ohne Inventar.
     pub tools: Arc<tools::ToolInventory>,
+    /// Lauf-Kontrolle (AIGW-129/131): Laufkennung, Laufzustand, Regeln auf `/mcp`. `None` =
+    /// aus (`runs.enabled: false` bzw. Tests ohne Datenbank).
+    pub runs: Option<Arc<runs::RunService>>,
     /// Einstellungen.
     pub config: ProxyConfig,
 }
@@ -186,6 +190,7 @@ impl ProxyState {
             plugins: Arc::new(PluginChains::default()),
             cache: None,
             tools: Arc::default(),
+            runs: None,
             config: ProxyConfig::default(),
         }
     }
@@ -232,6 +237,10 @@ pub fn router(state: ProxyState) -> Router {
         .route(
             "/v1/audio/speech",
             post(endpoints::audio_speech).fallback(handlers::method_not_allowed),
+        )
+        .route(
+            "/v1/runs",
+            post(runs::issue_run).fallback(handlers::method_not_allowed),
         )
         .route("/v1/{*rest}", any(handlers::not_found))
         .route("/healthz", get(healthz))
