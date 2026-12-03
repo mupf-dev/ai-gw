@@ -603,7 +603,12 @@ async fn web_fetch_follows_run_state() {
         Some(json!({"agent": "t"})),
     )
     .await;
-    assert_eq!(st, StatusCode::CREATED, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(
+        st,
+        StatusCode::CREATED,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
     let issued: Value = serde_json::from_slice(&body).unwrap();
     let token = issued["token"].as_str().unwrap().to_owned();
     let run_id: aigw_core::resource::Id = issued["runId"].as_str().unwrap().parse().unwrap();

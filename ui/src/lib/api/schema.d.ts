@@ -3805,7 +3805,7 @@ export interface components {
          * @description Art eines Lauf-Ereignisses (append-only Zeitleiste).
          * @enum {string}
          */
-        RunEventKind: "issued" | "revoked" | "tainted" | "sensitive" | "denied" | "tool-call";
+        RunEventKind: "issued" | "revoked" | "tainted" | "sensitive" | "denied" | "tool-call" | "egress";
         /** @description Quelle eines Flags (Taint-Quelle). */
         RunFlagSource: {
             /** @description Zeitpunkt. */

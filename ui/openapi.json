@@ -18863,7 +18863,8 @@
           "tainted",
           "sensitive",
           "denied",
-          "tool-call"
+          "tool-call",
+          "egress"
         ]
       },
       "RunFlagSource": {
