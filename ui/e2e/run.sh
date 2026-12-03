@@ -31,6 +31,8 @@ printf 'admin:\n  ui:\n    trace_url: "https://tracing.example.org/trace/{traceI
 # AIGW-85: Preisvorschläge gegen eine lokale Fake-Retail-API (kein Internet nötig).
 RETAIL_PORT=$((PORT + 2))
 printf 'billing:\n  price_suggestions:\n    azure:\n      api_url: "http://127.0.0.1:%s/api/retail/prices"\n' "$RETAIL_PORT" >> "$RUN/aigw.yaml"
+# AIGW-132: eingebauter MCP-Server aigw (web_fetch) für Freigabeanträge über /mcp.
+printf 'mcp:\n  builtin:\n    web_fetch:\n      enabled: true\n' >> "$RUN/aigw.yaml"
 # AIGW-90: Managed Identity muss ausdrücklich freigegeben sein (AIGW-84-Tests mit Foundry-MI-Endpunkt).
 printf 'upstream:\n  entra:\n    ambient_identity: true\n' >> "$RUN/aigw.yaml"
 # AIGW-101: Signaturprüfung der WASM-Module mit einem Testschlüssel (privater Teil nur in tests/aigw101.spec.js);

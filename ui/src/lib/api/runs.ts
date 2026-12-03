@@ -62,7 +62,7 @@ export function runStatus(r: Pick<Run, 'status'>): { tone: 'success' | 'danger' 
 export interface KindStyle {
   label: string;
   tone: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | 'info';
-  group: 'run' | 'llm' | 'tool' | 'policy' | 'egress' | 'state' | 'other';
+  group: 'run' | 'llm' | 'tool' | 'policy' | 'egress' | 'state' | 'approval' | 'other';
 }
 const KINDS: Record<string, KindStyle> = {
   issued: { label: 'Ausgestellt', tone: 'accent', group: 'run' },
@@ -74,10 +74,14 @@ const KINDS: Record<string, KindStyle> = {
   mcp: { label: 'MCP-Anfrage', tone: 'info', group: 'tool' },
   llm: { label: 'LLM-Aufruf', tone: 'success', group: 'llm' },
   egress: { label: 'Egress', tone: 'neutral', group: 'egress' },
+  // AIGW-132: Freigabeanträge (Sprung zur Freigabe über data.approvalId).
+  'approval-requested': { label: 'Freigabe beantragt', tone: 'warning', group: 'approval' },
+  'approval-decided': { label: 'Freigabe entschieden', tone: 'accent', group: 'approval' },
+  'approval-executed': { label: 'Freigabe ausgeführt', tone: 'success', group: 'approval' },
 };
 export function kindStyle(kind: string): KindStyle {
   if (KINDS[kind]) return KINDS[kind];
-  if (kind.startsWith('approval')) return { label: kind, tone: 'accent', group: 'policy' };
+  if (kind.startsWith('approval')) return { label: kind, tone: 'accent', group: 'approval' };
   return { label: kind, tone: 'neutral', group: 'other' };
 }
 
@@ -89,4 +93,5 @@ export const TRACE_FILTERS: { value: string; label: string; kinds: string }[] = 
   { value: 'policy', label: 'Ablehnungen', kinds: 'denied' },
   { value: 'state', label: 'Zustand & Sperre', kinds: 'issued,tainted,sensitive,revoked' },
   { value: 'egress', label: 'Egress', kinds: 'egress' },
+  { value: 'approval', label: 'Freigaben', kinds: 'approval-requested,approval-decided,approval-executed' },
 ];

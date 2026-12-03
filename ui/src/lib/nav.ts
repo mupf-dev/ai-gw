@@ -21,6 +21,7 @@ export type PageId =
   | 'tools'
   | 'cache'
   | 'mcp'
+  | 'approvals'
   | 'costs'
   | 'logs'
   | 'runs'
@@ -72,6 +73,7 @@ export const PAGES: Record<PageId, Page> = {
   tools: { ...p('tools', '/tools', 'Tools', 'puzzle', 'Inventar der Tools, die Anwendungen mitschicken (Herkunft, MCP-Server, Client, Nutzung, geänderte oder verdächtige Beschreibungen) mit Freigeben/Sperren je Ebene und Tool-Richtlinien.', true, 'tool function mcp freigabe sperre inventar richtlinie'), needsAuth: true },
   cache: p('cache', '/cache', 'Cache', 'database', 'Exakter und semantischer Cache: Trefferquote, Ersparnis, TTL-Regeln, Vektorindex und gezieltes Leeren.', false, 'semantic vector ttl'),
   mcp: { ...p('mcp', '/mcp', 'MCP-Server', 'network', 'Angebundene MCP-Server mit Verbindungszustand (verbunden, gestört, unbenutzt, deaktiviert), Fehlern und Fehlversuchen.', true, 'tools model context protocol status'), needsAuth: true },
+  approvals: { ...p('approvals', '/approvals', 'Freigaben', 'check-circle', 'Freigabeanträge für Tool-Aufrufe von Agenten (Lauf-Kontrolle): Lauf, Agent, Auslöser, Tool, Argumente mit SHA-256; freigeben oder ablehnen im Vier-Augen-Prinzip, genau einmal ausführbar.', true, 'approval freigabe genehmigung vier-augen agent tool lauf pförtner'), needsAuth: true },
   costs: { ...p('costs', '/costs', 'Kosten', 'trend-up', 'Kostenanalyse: Verlauf gestapelt nach Team, Modell, Anbieter oder Key, Vergleich mit der Vorperiode, Kosten je Anfrage und Token, Ersparnis durch Caching, Plugin-Kosten, Budget-Prognosen und Chargeback-Export (CSV/JSON).', true, 'finops kosten chargeback budget prognose export showback ersparnis'), needsAuth: true },
   logs: { ...p('logs', '/logs', 'Logs', 'list', 'Request-Explorer: Filter nach Status, Modell, Key, Team und Zeitraum; Detailansicht mit Request, Response, Fallback-Versuchen und Zeitleiste.', true, 'requests traces explorer'), needsAuth: true },
   runs: { ...p('runs', '/runs', 'Läufe', 'activity', 'Agentenläufe mit Laufkennung: Zustand (tainted/sensitive), Ablehnungen, Sperren und Not-Aus; Zeitleiste je Lauf mit LLM- und Tool-Aufrufen, Egress und Export.', true, 'run lauf agent trace zeitleiste taint not-aus traceability'), needsAuth: true },
@@ -83,9 +85,9 @@ export const PAGES: Record<PageId, Page> = {
 
 export const NAV: NavGroup[] = [
   { items: [PAGES.overview, PAGES.playground] },
-  { label: 'Gateway', items: [PAGES.models, PAGES.providers, PAGES.secrets, PAGES.prices, PAGES.guardrails, PAGES.tools, PAGES.cache, PAGES.mcp] },
+  { label: 'Gateway', items: [PAGES.models, PAGES.providers, PAGES.secrets, PAGES.prices, PAGES.guardrails, PAGES.tools, PAGES.cache, PAGES.mcp, PAGES.runs, PAGES.approvals] },
   { label: 'Zugriff', items: [PAGES.keys, PAGES.teams, PAGES.limits, PAGES['admin-keys']] },
-  { label: 'Beobachten', items: [PAGES.costs, PAGES.logs, PAGES.runs, PAGES.audit] },
+  { label: 'Beobachten', items: [PAGES.costs, PAGES.logs, PAGES.audit] },
 ];
 
 export const NAV_FOOTER: Page[] = [PAGES.config, PAGES.settings];

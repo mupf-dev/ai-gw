@@ -54,7 +54,10 @@ use crate::auth::{AuthContext, extract_api_key};
 use crate::limits::{Admission, TokenEstimate, retry_after_secs};
 use crate::observe::Recorder;
 use crate::request_id::{RequestId as HttpRequestId, RequestStart};
-use crate::runs::{RunCtx, RunDenial, RunService, ToolCallInput, ToolDecision};
+use crate::runs::{
+    ApprovalError, ApprovalOutcome, ApprovalRequest, RunCtx, RunDenial, RunService, ToolCallInput,
+    ToolDecision,
+};
 
 /// `-32001`: nicht angemeldet.
 const UNAUTHORIZED: i64 = -32001;
@@ -601,7 +604,16 @@ async fn tool_call(
 
     // AIGW-131: Lauf-Kontrolle (Einstufung, Laufzustand, Regeln) vor der Ausführung.
     let gate = match &st.proxy.runs {
-        Some(runs) => match run_gate(runs, &caller, &target.server, &target.tool, &rid.0).await {
+        Some(runs) => match run_gate(
+            runs,
+            &caller,
+            &target.server,
+            &target.tool,
+            params.get("arguments"),
+            &rid.0,
+        )
+        .await
+        {
             Ok(g) => Some(g),
             Err(reply) => {
                 rec.set_mcp_outcome(McpOutcome::Denied, 403, Some(ErrorKind::PermissionDenied));
@@ -611,6 +623,15 @@ async fn tool_call(
         },
         None => None,
     };
+
+    // AIGW-132: freigegebener Aufruf – genau die gespeicherten (vom Menschen gesehenen)
+    // Argumente ausführen; sie sind kanonisch gleich den gesendeten.
+    let mut params = params;
+    if let Some((_, args)) = gate.as_ref().and_then(|g| g.approved.as_ref())
+        && let Some(obj) = params.as_object_mut()
+    {
+        obj.insert("arguments".into(), args.clone());
+    }
 
     // Bis zum Ergebnis gilt der Aufruf als abgebrochen (Verbindungsabbruch verwirft ihn).
     rec.set_mcp_outcome(McpOutcome::Cancelled, 499, None);
@@ -739,6 +760,8 @@ struct Gate {
     class: aigw_core::runs::ToolClass,
     /// Lauf ist `sensitive` (für eingebaute Werkzeuge, `CallCtx`).
     sensitive: bool,
+    /// Freigegebener Antrag (AIGW-132), soeben verbraucht: (Antrag, Argumente).
+    approved: Option<(aigw_core::resource::Id, Value)>,
 }
 
 impl Gate {
@@ -778,6 +801,7 @@ async fn run_gate(
     caller: &Caller,
     server: &str,
     tool: &str,
+    arguments: Option<&Value>,
     request_id: &str,
 ) -> Result<Gate, GateReply> {
     let snap = &caller.view.snap;
@@ -814,6 +838,7 @@ async fn run_gate(
         egress_target_checked: builtin,
     };
     let decision = runs.decide_tool_call(&snap.tool_index, &input);
+    let mut approved = None;
     let reply = match &decision {
         ToolDecision::Allow => None,
         ToolDecision::Deny {
@@ -825,13 +850,48 @@ async fn run_gate(
             message: message.clone(),
             data: Some(json!({"status": 403, "code": code, "rule": rule})),
         })),
-        // Andockstelle AIGW-132: Freigabe-Anfrage mit Parameter-Hash anlegen und ihre ID in
-        // `_meta.aigw.approvalId` zurückgeben.
-        ToolDecision::Approval { rule, message } => Some(GateReply::ToolError(json!({
-            "content": [{"type": "text", "text": message}],
-            "isError": true,
-            "_meta": {"aigw": {"code": "approval_required", "rule": rule, "approvalId": null}},
-        }))),
+        // AIGW-132: Freigabeantrag, gebunden an den Hash der kanonischen Argumente.
+        ToolDecision::Approval { rule, message } => {
+            let req = ApprovalRequest {
+                auth: &caller.auth,
+                run: run.as_deref(),
+                server,
+                tool,
+                class,
+                rule,
+                reason: message,
+                arguments,
+                request_id,
+            };
+            match runs.request_approval(&req).await {
+                Ok(Some(ApprovalOutcome::Execute { id, arguments })) => {
+                    approved = Some((id, arguments));
+                    None
+                }
+                Ok(Some(o)) => Some(approval_reply(rule, message, &o)),
+                // Ohne API-Key keine Bindung: nur der Hinweis.
+                Ok(None) => Some(GateReply::ToolError(json!({
+                    "content": [{"type": "text", "text": message}],
+                    "isError": true,
+                    "_meta": {"aigw": {"code": "approval_required", "rule": rule, "approvalId": null}},
+                }))),
+                Err(ApprovalError::TooLarge) => Some(GateReply::Error(RpcError::gateway(
+                    aigw_mcp::jsonrpc::FORBIDDEN,
+                    403,
+                    "approval_args_too_large",
+                    "Argumente zu groß für einen Freigabeantrag",
+                ))),
+                Err(ApprovalError::Store(e)) => {
+                    tracing::error!(error = %e, "Freigabeantrag nicht speicherbar – Aufruf abgelehnt");
+                    Some(GateReply::Error(RpcError::gateway(
+                        aigw_mcp::jsonrpc::INTERNAL_ERROR,
+                        500,
+                        "approval_unavailable",
+                        "Freigabeantrag nicht speicherbar",
+                    )))
+                }
+            }
+        }
     };
     if let Some(reply) = reply {
         let (code, rule) = match &decision {
@@ -886,7 +946,57 @@ async fn run_gate(
         run,
         class,
         sensitive: facts.sensitive,
+        approved,
     })
+}
+
+/// Antwort für einen offenen bzw. abgelehnten Freigabeantrag (Tool-Ergebnis mit `isError`,
+/// für das Modell lesbar; `_meta.aigw` für Clients).
+fn approval_reply(rule: &str, message: &str, o: &ApprovalOutcome) -> GateReply {
+    let (text, meta) = match o {
+        ApprovalOutcome::Pending {
+            id, expires_at_ms, ..
+        } => {
+            let until = rfc3339_ms(*expires_at_ms);
+            (
+                format!(
+                    "Freigabe ausstehend – {message}. Antrag {id} wartet auf die Entscheidung                      eines Menschen (gültig bis {until}). Nach der Freigabe denselben Aufruf mit                      identischen Argumenten wiederholen; geänderte Argumente brauchen einen                      neuen Antrag."
+                ),
+                json!({"code": "approval_required", "status": "pending", "rule": rule,
+                       "approvalId": id, "expiresAt": until}),
+            )
+        }
+        ApprovalOutcome::Rejected { id, by, comment } => (
+            format!(
+                "Freigabe abgelehnt – Antrag {id}{}{}. Diesen Aufruf nicht wiederholen.",
+                by.as_deref()
+                    .map(|b| format!(" von {b}"))
+                    .unwrap_or_default(),
+                comment
+                    .as_deref()
+                    .map(|c| format!(": {c}"))
+                    .unwrap_or_default(),
+            ),
+            json!({"code": "approval_rejected", "status": "rejected", "rule": rule,
+                   "approvalId": id, "comment": comment}),
+        ),
+        ApprovalOutcome::Execute { .. } => (String::new(), Value::Null),
+    };
+    GateReply::ToolError(json!({
+        "content": [{"type": "text", "text": text}],
+        "isError": true,
+        "_meta": {"aigw": meta},
+    }))
+}
+
+fn rfc3339_ms(ms: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
+        .ok()
+        .and_then(|t| {
+            t.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_default()
 }
 
 /// Feste Einstufung der eingebauten Werkzeuge (Server `aigw`, AIGW-133: `web_fetch` =

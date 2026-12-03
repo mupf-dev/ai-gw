@@ -528,6 +528,7 @@ Abschnitt `runs:` (Beispiel in `config/aigw.example.yaml`, Konzept
 | `profile` | `compat` | `strict`: eingebaute Regeln, Laufkennung Pflicht, Tool-Richtlinien auch auf `/mcp` |
 | `require_run` | nach Profil | `tools/call` nur mit Laufkennung |
 | `rules.tainted_write` / `rules.sensitive_egress` | nach Profil | eingebaute Regeln einzeln |
+| `approval_ttl_secs` | `86400` | Gültigkeit eines Freigabeantrags (AIGW-132; 60 s – 7 Tage, höchstens bis zum Ablauf des Laufs) |
 
 Die Laufkennung wird mit einem aus dem Master-Key abgeleiteten Schlüssel signiert – alle
 Instanzen brauchen denselben Master-Key (wie für die Zugangsdaten ohnehin). Für Claude Code:

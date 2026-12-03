@@ -2005,6 +2005,392 @@
         ]
       }
     },
+    "/admin/api/v1/approvals": {
+      "get": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Listet Freigabeanträge (neueste zuerst).",
+        "operationId": "list_approvals",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Seitengröße (1–500, Standard 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Fortsetzung (`nextCursor` der vorigen Seite).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Wirksamer Zustand.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ApprovalStatus"
+            }
+          },
+          {
+            "name": "open",
+            "in": "query",
+            "description": "`true`: nur offene (wartend, nicht abgelaufen); `false`: nur erledigte.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "query",
+            "description": "Lauf.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "apiKey",
+            "in": "query",
+            "description": "API-Key (Name).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "query",
+            "description": "Team (Name).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "server",
+            "in": "query",
+            "description": "MCP-Server.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tool",
+            "in": "query",
+            "description": "Tool.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Seite",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ungültige Parameter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unbekannter Key oder unbekanntes Team",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/approvals/{id}": {
+      "get": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Detail eines Antrags mit Argumenten und Hash.",
+        "operationId": "get_approval",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Antrag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Antrag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Approval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/approvals/{id}/approve": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Gibt einen offenen Antrag frei: der Agent kann den Aufruf mit identischen Argumenten\ndanach genau einmal ausführen (bis zum Ablauf).",
+        "operationId": "approve",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Antrag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Kommentar (optional)",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Freigegeben",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Approval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Keine Berechtigung oder Vier-Augen-Prinzip",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nicht mehr offen, Lauf gesperrt oder abgelaufen",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/approvals/{id}/reject": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Lehnt einen offenen Antrag ab (der Agent sieht Ablehnung und Kommentar).",
+        "operationId": "reject",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Antrag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Kommentar (optional)",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Abgelehnt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Approval"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Keine Berechtigung oder Vier-Augen-Prinzip",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Nicht mehr offen",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/admin/api/v1/audit-log": {
       "get": {
         "tags": [
@@ -13719,6 +14105,198 @@
           }
         }
       },
+      "Approval": {
+        "type": "object",
+        "description": "Ein Freigabeantrag.",
+        "required": [
+          "id",
+          "status",
+          "apiKey",
+          "server",
+          "tool",
+          "arguments",
+          "argsHash",
+          "source",
+          "effect",
+          "rule",
+          "reason",
+          "createdAt",
+          "expiresAt",
+          "canDecide"
+        ],
+        "properties": {
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Agent."
+          },
+          "apiKey": {
+            "type": "string",
+            "description": "API-Key (Name beim Antrag)."
+          },
+          "apiKeyUser": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Inhaber des Keys."
+          },
+          "argsHash": {
+            "type": "string",
+            "description": "SHA-256 der kanonischen Argumente (hex)."
+          },
+          "arguments": {
+            "type": "object",
+            "description": "Argumente (kanonisch nach RFC 8785, als JSON)."
+          },
+          "canDecide": {
+            "type": "boolean",
+            "description": "Darf die anfragende Person entscheiden? (offen, Recht im Bereich, Vier-Augen-Prinzip)"
+          },
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kommentar zur Entscheidung."
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "Angelegt."
+          },
+          "decideHint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Warum nicht (Hinweis für die UI)."
+          },
+          "decidedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Entschieden."
+          },
+          "decidedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Entschieden von."
+          },
+          "effect": {
+            "type": "string",
+            "description": "Einstufung: Wirkung."
+          },
+          "executedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ausgeführt."
+          },
+          "executedRequestId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Request-ID der Ausführung."
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "Ablauf."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Antrag."
+          },
+          "organization": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Organisation."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Begründung."
+          },
+          "requestId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Request-ID des auslösenden Aufrufs (Log-Explorer)."
+          },
+          "rule": {
+            "type": "string",
+            "description": "Regel, die die Freigabe verlangt."
+          },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Lauf (fehlt: Aufruf ohne Laufkennung, an den Key gebunden)."
+          },
+          "server": {
+            "type": "string",
+            "description": "MCP-Server."
+          },
+          "source": {
+            "type": "string",
+            "description": "Einstufung: Quelle."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApprovalStatus",
+            "description": "Wirksamer Zustand."
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Mensch, in dessen Auftrag der Lauf läuft."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Team."
+          },
+          "tool": {
+            "type": "string",
+            "description": "Tool (Name beim Upstream)."
+          },
+          "triggerRef": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Auslöser (z. B. Ticket)."
+          }
+        }
+      },
+      "ApprovalDecision": {
+        "type": "object",
+        "description": "Entscheidung (Freigeben oder Ablehnen).",
+        "properties": {
+          "comment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Kommentar (Audit, Webhook; bei Ablehnung sieht ihn der Agent)."
+          }
+        },
+        "additionalProperties": false
+      },
       "ApprovalInfo": {
         "type": "object",
         "description": "Herkunft der aktiven Version (AIGW-106).",
@@ -13745,6 +14323,40 @@
             "description": "Hochgeladen von."
           }
         }
+      },
+      "ApprovalList": {
+        "type": "object",
+        "description": "Seite der Anträge.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Approval"
+            },
+            "description": "Anträge (neueste zuerst)."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Fortsetzung."
+          }
+        }
+      },
+      "ApprovalStatus": {
+        "type": "string",
+        "description": "Zustand eines Freigabeantrags.",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected",
+          "executed",
+          "expired"
+        ]
       },
       "AttemptRow": {
         "type": "object",
@@ -19093,7 +19705,10 @@
           "sensitive",
           "denied",
           "tool-call",
-          "egress"
+          "egress",
+          "approval-requested",
+          "approval-decided",
+          "approval-executed"
         ]
       },
       "RunFlagSource": {
@@ -21456,6 +22071,10 @@
     {
       "name": "tool-policies",
       "description": "Tool-Richtlinien: Freigeben, Sperren, Beobachten von Tools, die Anwendungen mitschicken (AIGW-87)"
+    },
+    {
+      "name": "approvals",
+      "description": "Freigabeanträge für Tool-Aufrufe: gebunden an Lauf, Tool und SHA-256 der kanonischen Argumente (RFC 8785); freigeben/ablehnen im Vier-Augen-Prinzip (AIGW-132)"
     },
     {
       "name": "runs",

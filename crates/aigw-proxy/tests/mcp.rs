@@ -1342,11 +1342,28 @@ async fn run_env(
     aigw_store::Store,
     Arc<Mutex<Vec<Value>>>,
 ) {
+    let (env, runs, store, denials, _) = run_env_with(profile).await;
+    (env, runs, store, denials)
+}
+
+/// Wie [`run_env`], zusätzlich mit den Freigabe-Ereignissen (Webhook `approval.requested`).
+#[allow(clippy::type_complexity)]
+async fn run_env_with(
+    profile: aigw_core::config::RunProfile,
+) -> (
+    Env,
+    Arc<aigw_proxy::runs::RunService>,
+    aigw_store::Store,
+    Arc<Mutex<Vec<Value>>>,
+    Arc<Mutex<Vec<Value>>>,
+) {
     use aigw_core::runs::{ToolClassRule, ToolClassification, ToolEffect, ToolSource};
     let store = aigw_store::Store::connect("sqlite::memory:").await.unwrap();
     store.migrate().await.unwrap();
     let denials = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&denials);
+    let approvals = Arc::new(Mutex::new(Vec::new()));
+    let seen_approvals = Arc::clone(&approvals);
     let settings = aigw_proxy::runs::RunSettings::from(&aigw_core::config::RunsConfig {
         profile,
         ..aigw_core::config::RunsConfig::default()
@@ -1359,6 +1376,12 @@ async fn run_env(
         )
         .with_denial_hook(Arc::new(move |d: &aigw_proxy::runs::RunDenial| {
             seen.lock().unwrap().push(serde_json::to_value(d).unwrap());
+        }))
+        .with_approval_hook(Arc::new(move |name: &str, data: Value| {
+            seen_approvals
+                .lock()
+                .unwrap()
+                .push(json!({"event": name, "data": data}));
         })),
     );
     let env = start_env(
@@ -1404,7 +1427,7 @@ async fn run_env(
         },
     )
     .await;
-    (env, runs, store, denials)
+    (env, runs, store, denials, approvals)
 }
 
 fn tool_call(name: &str) -> Value {
@@ -1594,4 +1617,190 @@ async fn run_control_compat_profile_is_backwards_compatible() {
     assert_eq!(r["error"]["data"]["rule"], "McpGrant.requireRun");
     let r = c.call("tools/call", tool_call("gh__echo")).await;
     assert!(r.get("result").is_some(), "{r}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Freigabe schreibender Aufrufe (AIGW-132)
+// ---------------------------------------------------------------------------------------------
+
+fn now_ms() -> i64 {
+    i64::try_from(time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approval_bound_to_argument_hash_executes_once() {
+    let (env, runs, store, _denials, events) =
+        run_env_with(aigw_core::config::RunProfile::Strict).await;
+    // Nicht vertrauenswürdiger Auslöser → tainted; gh__fail ist internal/write → Freigabe.
+    let (st, issued) = post_json(
+        &env,
+        "/v1/runs",
+        KEY_A,
+        None,
+        json!({"agent": "claude-code", "subject": "alice", "trigger": {"kind": "ticket", "ref": "OPS-42"}}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{issued}");
+    let run_id: uuid::Uuid = issued["runId"].as_str().unwrap().parse().unwrap();
+    let mut c = McpClient::new(&env, "/mcp", Some(KEY_A));
+    c.run = Some(issued["token"].as_str().unwrap().to_owned());
+    c.initialize().await;
+    let call = |args: Value| json!({"name": "gh__fail", "arguments": args});
+    let upstream = || env.fake.calls.lock().unwrap().len();
+    let before = upstream();
+
+    // 1. Antrag: isError mit Antrags-ID, Status pending, kein Upstream-Aufruf.
+    let r = c
+        .call("tools/call", call(json!({"title": "Bug", "n": 1})))
+        .await;
+    let meta = &r["result"]["_meta"]["aigw"];
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert_eq!(meta["code"], "approval_required");
+    assert_eq!(meta["status"], "pending");
+    let id: uuid::Uuid = meta["approvalId"].as_str().unwrap().parse().unwrap();
+    assert!(
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Freigabe ausstehend")
+    );
+    assert_eq!(upstream(), before);
+    // 2. Identischer Aufruf (andere Schlüsselreihenfolge, 1.0 statt 1): derselbe Antrag.
+    let r = c
+        .call("tools/call", call(json!({"n": 1.0, "title": "Bug"})))
+        .await;
+    assert_eq!(
+        r["result"]["_meta"]["aigw"]["approvalId"],
+        id.to_string(),
+        "{r}"
+    );
+    // 3. Geänderte Argumente: neuer Antrag.
+    let r = c
+        .call("tools/call", call(json!({"title": "Bug!", "n": 1})))
+        .await;
+    let other = r["result"]["_meta"]["aigw"]["approvalId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(other, id.to_string());
+    assert_eq!(upstream(), before);
+    let row = store.get_approval(id).await.unwrap().unwrap();
+    assert_eq!(row.arguments, r#"{"n":1,"title":"Bug"}"#);
+    assert_eq!(row.run_id, Some(run_id));
+    assert_eq!(row.subject.as_deref(), Some("alice"));
+    assert_eq!(row.trigger_ref.as_deref(), Some("OPS-42"));
+    assert_eq!(row.rule, "builtin:tainted-write");
+    // Webhook `approval.requested` je neuem Antrag (nicht beim Wiedererkennen).
+    let ev = events.lock().unwrap().clone();
+    assert_eq!(ev.len(), 2, "{ev:?}");
+    assert_eq!(ev[0]["event"], "approval.requested");
+    assert_eq!(ev[0]["data"]["approvalId"], id.to_string());
+    assert_eq!(ev[0]["data"]["argsHash"], row.args_hash);
+    assert!(
+        ev[0]["data"].get("arguments").is_none(),
+        "keine Argumente im Webhook"
+    );
+
+    // 4. Freigeben → identischer Aufruf wird genau einmal ausgeführt (gespeicherte Argumente).
+    store
+        .decide_approval(id, true, "user:carol", None, now_ms())
+        .await
+        .unwrap();
+    let r = c
+        .call("tools/call", call(json!({"title": "Bug", "n": 1.0})))
+        .await;
+    assert_eq!(r["result"]["content"][0]["text"], "kaputt", "{r}");
+    assert_eq!(upstream(), before + 1);
+    assert_eq!(
+        env.fake.calls.lock().unwrap().last().unwrap()["arguments"],
+        json!({"n": 1, "title": "Bug"})
+    );
+    // 5. Nochmal: nicht erneut ausgeführt, sondern neuer Antrag.
+    let r = c
+        .call("tools/call", call(json!({"title": "Bug", "n": 1})))
+        .await;
+    assert_eq!(r["result"]["_meta"]["aigw"]["status"], "pending", "{r}");
+    assert_ne!(r["result"]["_meta"]["aigw"]["approvalId"], id.to_string());
+    assert_eq!(upstream(), before + 1);
+    let row = store.get_approval(id).await.unwrap().unwrap();
+    assert_eq!(row.status, aigw_core::approvals::ApprovalStatus::Executed);
+
+    // 6. Abgelehnt: Agent sieht Ablehnung und Kommentar, kein neuer Antrag.
+    let other: uuid::Uuid = other.parse().unwrap();
+    store
+        .decide_approval(other, false, "user:carol", Some("zu riskant"), now_ms())
+        .await
+        .unwrap();
+    let r = c
+        .call("tools/call", call(json!({"title": "Bug!", "n": 1})))
+        .await;
+    assert_eq!(r["result"]["_meta"]["aigw"]["status"], "rejected", "{r}");
+    assert_eq!(
+        r["result"]["_meta"]["aigw"]["approvalId"],
+        other.to_string()
+    );
+    assert!(
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("zu riskant")
+    );
+
+    // 7. Freigegeben, aber Lauf gesperrt → keine Ausführung.
+    let r = c
+        .call("tools/call", call(json!({"title": "gesperrt"})))
+        .await;
+    let blocked: uuid::Uuid = r["result"]["_meta"]["aigw"]["approvalId"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    store
+        .decide_approval(blocked, true, "user:carol", None, now_ms())
+        .await
+        .unwrap();
+    store
+        .revoke_run(run_id, "user:test", None, now_ms())
+        .await
+        .unwrap();
+    let r = c
+        .call("tools/call", call(json!({"title": "gesperrt"})))
+        .await;
+    assert_eq!(r["error"]["data"]["code"], "run_revoked", "{r}");
+    assert_eq!(upstream(), before + 1);
+    assert_eq!(
+        store.get_approval(blocked).await.unwrap().unwrap().status,
+        aigw_core::approvals::ApprovalStatus::Approved
+    );
+
+    // Ereignisse und Metriken.
+    runs.sync().await;
+    let kinds: Vec<_> = store
+        .run_events(run_id, 200)
+        .await
+        .unwrap()
+        .iter()
+        .map(|e| e.kind.as_str())
+        .collect();
+    for k in [
+        "approval-requested",
+        "approval-decided",
+        "approval-executed",
+    ] {
+        assert!(kinds.contains(&k), "{k} fehlt in {kinds:?}");
+    }
+    let mut out = String::new();
+    runs.metrics().render_prometheus(&mut out);
+    assert!(
+        out.contains("aigw_run_approvals_total{event=\"requested\"} 4"),
+        "{out}"
+    );
+    assert!(
+        out.contains("aigw_run_approvals_total{event=\"executed\"} 1"),
+        "{out}"
+    );
+    assert!(
+        out.contains("aigw_run_approvals_deduplicated_total 1"),
+        "{out}"
+    );
 }

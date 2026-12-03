@@ -82,6 +82,8 @@ pub struct RunSettings {
     pub tainted_write: bool,
     /// Regel sensitive + egress → gesperrt.
     pub sensitive_egress: bool,
+    /// Gültigkeit eines Freigabeantrags (Sekunden, AIGW-132).
+    pub approval_ttl_secs: u64,
 }
 
 impl From<&RunsConfig> for RunSettings {
@@ -95,6 +97,7 @@ impl From<&RunsConfig> for RunSettings {
             require_run: c.require_run(),
             tainted_write: c.tainted_write(),
             sensitive_egress: c.sensitive_egress(),
+            approval_ttl_secs: c.approval_ttl_secs,
         }
     }
 }
@@ -379,9 +382,28 @@ pub struct RunMetrics {
     pub events_dropped: AtomicU64,
     /// Gesperrte Läufe im Speicher.
     pub revoked_cached: AtomicU64,
+    /// Freigabeanträge angelegt (AIGW-132).
+    pub approvals_requested: AtomicU64,
+    /// Erneute Aufrufe zu einem offenen Antrag (kein Duplikat).
+    pub approvals_deduplicated: AtomicU64,
+    /// Anträge freigegeben (Admin-API).
+    pub approvals_approved: AtomicU64,
+    /// Anträge abgelehnt (Admin-API).
+    pub approvals_rejected: AtomicU64,
+    /// Freigegebene Aufrufe ausgeführt (genau einmal je Antrag).
+    pub approvals_executed: AtomicU64,
 }
 
 impl RunMetrics {
+    /// Zählt eine Entscheidung der Admin-API (`approved` bzw. `rejected`).
+    pub fn note_approval_decision(&self, approved: bool) {
+        Self::inc(if approved {
+            &self.approvals_approved
+        } else {
+            &self.approvals_rejected
+        });
+    }
+
     fn inc(a: &AtomicU64) {
         a.fetch_add(1, Ordering::Relaxed);
     }
@@ -418,7 +440,16 @@ impl RunMetrics {
              aigw_run_events_dropped_total {}\n\
              # HELP aigw_runs_revoked_cached Gesperrte, noch gültige Läufe im Speicher.\n\
              # TYPE aigw_runs_revoked_cached gauge\n\
-             aigw_runs_revoked_cached {}",
+             aigw_runs_revoked_cached {}\n\
+             # HELP aigw_run_approvals_total Freigabeanträge für Tool-Aufrufe (AIGW-132) je Ereignis.\n\
+             # TYPE aigw_run_approvals_total counter\n\
+             aigw_run_approvals_total{{event=\"requested\"}} {}\n\
+             aigw_run_approvals_total{{event=\"approved\"}} {}\n\
+             aigw_run_approvals_total{{event=\"rejected\"}} {}\n\
+             aigw_run_approvals_total{{event=\"executed\"}} {}\n\
+             # HELP aigw_run_approvals_deduplicated_total Erneute Aufrufe zu einem offenen Freigabeantrag.\n\
+             # TYPE aigw_run_approvals_deduplicated_total counter\n\
+             aigw_run_approvals_deduplicated_total {}",
             g(&self.issued),
             g(&self.rejected_invalid),
             g(&self.rejected_expired),
@@ -433,6 +464,11 @@ impl RunMetrics {
             g(&self.sync_errors),
             g(&self.events_dropped),
             g(&self.revoked_cached),
+            g(&self.approvals_requested),
+            g(&self.approvals_approved),
+            g(&self.approvals_rejected),
+            g(&self.approvals_executed),
+            g(&self.approvals_deduplicated),
         );
     }
 }
@@ -468,6 +504,7 @@ pub struct RunService {
     flags: DashMap<Id, u8>,
     pending: Mutex<Pending>,
     hook: Option<DenialHook>,
+    approval_hook: Option<ApprovalHook>,
     metrics: Arc<RunMetrics>,
     last_sync_ms: AtomicI64,
     last_purge_ms: AtomicI64,
@@ -541,6 +578,7 @@ impl RunService {
             flags: DashMap::new(),
             pending: Mutex::new(Pending::default()),
             hook: None,
+            approval_hook: None,
             metrics: Arc::default(),
             last_sync_ms: AtomicI64::new(i64::MIN),
             last_purge_ms: AtomicI64::new(0),
@@ -987,6 +1025,223 @@ impl RunService {
             }
         })))
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Freigabeanträge (AIGW-132)
+// ---------------------------------------------------------------------------------------------
+
+/// Empfänger von Freigabe-Ereignissen (Webhook `approval.requested`): Ereignisname, Daten.
+pub type ApprovalHook = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
+
+/// Ein Tool-Aufruf, für den eine Regel eine Freigabe verlangt.
+#[derive(Debug, Clone, Copy)]
+pub struct ApprovalRequest<'a> {
+    /// Anmeldung (Key, Team, Organisation).
+    pub auth: &'a AuthContext,
+    /// Lauf (fehlt: an den Key gebunden).
+    pub run: Option<&'a RunCtx>,
+    /// Server.
+    pub server: &'a str,
+    /// Tool (Name beim Upstream).
+    pub tool: &'a str,
+    /// Einstufung.
+    pub class: ToolClass,
+    /// Entscheidende Regel.
+    pub rule: &'a str,
+    /// Begründung der Regel.
+    pub reason: &'a str,
+    /// Argumente des Aufrufs (`params.arguments`; fehlt: `{}`).
+    pub arguments: Option<&'a serde_json::Value>,
+    /// Request-ID.
+    pub request_id: &'a str,
+}
+
+/// Ergebnis für einen Aufruf, der eine Freigabe braucht.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ApprovalOutcome {
+    /// Freigegeben und soeben verbraucht: genau einmal mit diesen (gespeicherten, vom Menschen
+    /// gesehenen) Argumenten ausführen.
+    Execute {
+        /// Antrag.
+        id: Id,
+        /// Argumente.
+        arguments: serde_json::Value,
+    },
+    /// Wartet auf Entscheidung.
+    Pending {
+        /// Antrag.
+        id: Id,
+        /// Ablauf (Unix-ms).
+        expires_at_ms: i64,
+        /// Neu angelegt (sonst: bestehender Antrag, kein Duplikat).
+        created: bool,
+    },
+    /// Abgelehnt.
+    Rejected {
+        /// Antrag.
+        id: Id,
+        /// Entschieden von.
+        by: Option<String>,
+        /// Kommentar.
+        comment: Option<String>,
+    },
+}
+
+/// Warum kein Antrag entstehen konnte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ApprovalError {
+    /// Argumente zu groß für einen Antrag.
+    TooLarge,
+    /// Datenbank (fail closed: keine Ausführung).
+    Store(String),
+}
+
+impl RunService {
+    /// Meldet Freigabe-Ereignisse zusätzlich an `hook` (Webhook `approval.requested`).
+    #[must_use]
+    pub fn with_approval_hook(mut self, hook: ApprovalHook) -> Self {
+        self.approval_hook = Some(hook);
+        self
+    }
+
+    /// Freigabeantrag zu einem Aufruf: verbraucht eine passende Freigabe (gleiche Bindung,
+    /// Server, Tool, Argument-Hash) genau einmal, meldet einen offenen bzw. abgelehnten Antrag
+    /// oder legt einen neuen an. `Ok(None)`: ohne API-Key gibt es keine Bindung (kein Antrag).
+    pub async fn request_approval(
+        &self,
+        req: &ApprovalRequest<'_>,
+    ) -> Result<Option<ApprovalOutcome>, ApprovalError> {
+        let Some(key) = req.auth.key.as_deref() else {
+            return Ok(None);
+        };
+        let empty = serde_json::Value::Object(serde_json::Map::new());
+        let canonical = aigw_core::approvals::canonical_json(req.arguments.unwrap_or(&empty));
+        if canonical.len() > aigw_core::approvals::MAX_APPROVAL_ARGS_BYTES {
+            return Err(ApprovalError::TooLarge);
+        }
+        let now = now_ms();
+        let ttl = i64::try_from(self.settings.approval_ttl_secs).unwrap_or(i64::MAX);
+        let mut expires = now.saturating_add(ttl.saturating_mul(1000));
+        if let Some(r) = req.run {
+            expires = expires.min(r.claims.expires_at.saturating_mul(1000));
+        }
+        let claims = req.run.map(|r| &r.claims);
+        let new = aigw_core::approvals::NewApproval {
+            id: uuid::Uuid::now_v7(),
+            run_id: req.run.map(RunCtx::id),
+            api_key_id: key.key.id,
+            api_key_name: key.key.metadata.name.clone(),
+            api_key_user: key.key.spec.user.clone(),
+            team_id: key.team.as_ref().map(|t| t.id),
+            team_name: key.team.as_ref().map(|t| t.metadata.name.clone()),
+            organization_id: key.organization.as_ref().map(|o| o.id),
+            organization_name: key.organization.as_ref().map(|o| o.metadata.name.clone()),
+            subject: claims.and_then(|c| c.subject.clone()),
+            agent: claims.and_then(|c| c.agent.clone()),
+            trigger_ref: claims.and_then(|c| c.trigger_ref.clone()),
+            server: req.server.to_owned(),
+            tool: req.tool.to_owned(),
+            args_hash: aigw_core::approvals::args_hash(&canonical),
+            arguments: canonical,
+            source: req.class.source.as_str().to_owned(),
+            effect: req.class.effect.as_str().to_owned(),
+            rule: req.rule.to_owned(),
+            reason: req.reason.to_owned(),
+            request_id: Some(req.request_id.to_owned()),
+            created_at_ms: now,
+            expires_at_ms: expires,
+        };
+        // Zweiter Durchgang nur, wenn eine Freigabe gleichzeitig verbraucht wurde.
+        for _ in 0..2 {
+            let m = self
+                .store
+                .open_approval(&new, now_ms())
+                .await
+                .map_err(ApprovalError::Store)?;
+            match m.status {
+                aigw_core::approvals::ApprovalStatus::Approved => {
+                    let args = self
+                        .store
+                        .consume_approval(m.id, req.request_id, now_ms())
+                        .await
+                        .map_err(ApprovalError::Store)?;
+                    let Some(args) = args else {
+                        continue;
+                    };
+                    let arguments = serde_json::from_str(&args).map_err(|e| {
+                        ApprovalError::Store(format!("gespeicherte Argumente unlesbar: {e}"))
+                    })?;
+                    RunMetrics::inc(&self.metrics.approvals_executed);
+                    tracing::info!(
+                        approval_id = %m.id, run_id = ?new.run_id, server = req.server,
+                        tool = req.tool, "Freigegebener Tool-Aufruf wird ausgeführt"
+                    );
+                    return Ok(Some(ApprovalOutcome::Execute {
+                        id: m.id,
+                        arguments,
+                    }));
+                }
+                aigw_core::approvals::ApprovalStatus::Rejected => {
+                    return Ok(Some(ApprovalOutcome::Rejected {
+                        id: m.id,
+                        by: m.decided_by,
+                        comment: m.comment,
+                    }));
+                }
+                _ => {
+                    if m.created {
+                        RunMetrics::inc(&self.metrics.approvals_requested);
+                        tracing::info!(
+                            approval_id = %m.id, run_id = ?new.run_id, server = req.server,
+                            tool = req.tool, rule = req.rule, "Freigabeantrag angelegt"
+                        );
+                        if let Some(h) = &self.approval_hook {
+                            h("approval.requested", approval_payload(&new));
+                        }
+                    } else {
+                        RunMetrics::inc(&self.metrics.approvals_deduplicated);
+                    }
+                    return Ok(Some(ApprovalOutcome::Pending {
+                        id: m.id,
+                        expires_at_ms: m.expires_at_ms,
+                        created: m.created,
+                    }));
+                }
+            }
+        }
+        Err(ApprovalError::Store(
+            "Freigabe gleichzeitig verbraucht – erneut aufrufen".into(),
+        ))
+    }
+}
+
+/// Daten des Webhooks `approval.requested` (nur Metadaten, keine Argumente – die stehen nach
+/// Anmeldung in der Admin-API/UI).
+fn approval_payload(a: &aigw_core::approvals::NewApproval) -> serde_json::Value {
+    serde_json::json!({
+        "approvalId": a.id,
+        "status": "pending",
+        "runId": a.run_id,
+        "apiKeyId": a.api_key_id,
+        "apiKey": a.api_key_name,
+        "team": a.team_name,
+        "organization": a.organization_name,
+        "subject": a.subject,
+        "agent": a.agent,
+        "triggerRef": a.trigger_ref,
+        "server": a.server,
+        "tool": a.tool,
+        "argsHash": a.args_hash,
+        "source": a.source,
+        "effect": a.effect,
+        "rule": a.rule,
+        "reason": a.reason,
+        "requestId": a.request_id,
+        "createdAtMs": a.created_at_ms,
+        "expiresAtMs": a.expires_at_ms,
+        "adminPath": format!("/admin/approvals?id={}", a.id),
+    })
 }
 
 /// Hintergrund-Abgleich; endet beim Fallenlassen.

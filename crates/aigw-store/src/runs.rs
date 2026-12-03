@@ -13,6 +13,7 @@
 
 use std::fmt::Write as _;
 
+use aigw_core::approvals::{ApprovalMatch, NewApproval};
 use aigw_core::resource::Id;
 use aigw_core::runs::{
     BoxFuture, NewRun, RunCounts, RunEvent, RunEventKind, RunFlag, RunStateRow, RunStore,
@@ -198,7 +199,7 @@ fn event_from_row(r: &DbRow) -> Result<RunEvent, StoreError> {
     })
 }
 
-fn event_query(ev: &RunEvent) -> Result<Q, StoreError> {
+pub(crate) fn event_query(ev: &RunEvent) -> Result<Q, StoreError> {
     Ok(Q::new(
         "INSERT INTO run_event (id, run_id, at, kind, server, tool, request_id, actor, data) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
@@ -371,6 +372,11 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         // SQLite ohne `PRAGMA foreign_keys` löscht nicht kaskadierend – ausdrücklich.
         Q::new("DELETE FROM run_event WHERE run_id IN (SELECT id FROM run WHERE expires_at < $1)")
+            .bind(Val::ms(before_ms))
+            .execute(&mut tx)
+            .await?;
+        // Freigabeanträge laufen spätestens mit ihrem Lauf ab (AIGW-132).
+        Q::new("DELETE FROM tool_approval WHERE expires_at < $1")
             .bind(Val::ms(before_ms))
             .execute(&mut tx)
             .await?;
@@ -819,5 +825,30 @@ impl RunStore for Store {
 
     fn purge_runs(&self, before_ms: i64) -> BoxFuture<'_, Result<u64, String>> {
         Box::pin(async move { Store::purge_runs(self, before_ms).await.map_err(err) })
+    }
+
+    fn open_approval<'a>(
+        &'a self,
+        approval: &'a NewApproval,
+        now_ms: i64,
+    ) -> BoxFuture<'a, Result<ApprovalMatch, String>> {
+        Box::pin(async move {
+            Store::open_approval(self, approval, now_ms)
+                .await
+                .map_err(err)
+        })
+    }
+
+    fn consume_approval<'a>(
+        &'a self,
+        id: Id,
+        request_id: &'a str,
+        now_ms: i64,
+    ) -> BoxFuture<'a, Result<Option<String>, String>> {
+        Box::pin(async move {
+            Store::consume_approval(self, id, request_id, now_ms)
+                .await
+                .map_err(err)
+        })
     }
 }

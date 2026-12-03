@@ -21,7 +21,8 @@ base64.workspace = true
 bytes.workspace = true
 http.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# Exakte Zahlen beim Parsen (RFC-8785-Kanonisierung der Freigabeanträge, AIGW-132).
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 serde-saphyr.workspace = true
 thiserror.workspace = true
 time.workspace = true

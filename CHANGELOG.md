@@ -52,6 +52,22 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   Egress- und Sperr-Spans als Kinder; `observe.otlp.traces.per_run`). Admin-UI: Seite **„Läufe“**
   (Filter, Flags, Sperren, Not-Aus) und Lauf-Detail mit Zeitleiste; Log-Explorer-Suche nach Lauf.
   Migration 0017 (`run_event` append-only per Trigger, Indizes).
+- **Freigabe schreibender Tool-Aufrufe, gebunden an den Parameter-Hash** (AIGW-132): Verlangt
+  eine Regel auf `/mcp tools/call` eine Freigabe, entsteht ein Antrag (Lauf/Key, Server, Tool,
+  Argumente kanonisch nach RFC 8785 + SHA-256, Einstufung, Regel, Ablauf `runs.approval_ttl_secs`,
+  Standard 24 h). Der Agent erhält `isError` „Freigabe ausstehend“ mit
+  `_meta.aigw.approvalId`; identische Wiederholungen erzeugen keinen zweiten Antrag. Nach der
+  Freigabe führt der identische Aufruf **genau einmal** aus (atomar über Instanzen), geänderte
+  Argumente brauchen einen neuen Antrag, gesperrte/abgelaufene Läufe führen nie aus.
+  Admin-API `/admin/api/v1/approvals` (Liste, Detail, `approve`/`reject` mit Kommentar),
+  Vier-Augen-Prinzip (nicht Subjekt des Laufs, nicht Inhaber des Keys), Audit `kind: approval`,
+  Webhooks `approval.requested`/`approval.decided`, Metriken `aigw_run_approvals_total{event}`,
+  `aigw_run_approvals_deduplicated_total`, Lauf-Ereignisse `approval-requested`,
+  `approval-decided`, `approval-executed`. Migration 0018.
+- **Admin-UI „Freigaben“** (AIGW-136): offene Anträge mit Lauf, Agent, Auslöser, Tool,
+  lesbaren Argumenten, Hash und Ablauf; freigeben/ablehnen mit Kommentar; erledigte filterbar.
+  **Einstufung im MCP-Server-Formular** (Quelle/Wirkung als Standard und Regeln je
+  Tool-Muster), Transport `builtin` wählbar, Einstufung im Tool-Inventar.
 
 ### Geändert
 

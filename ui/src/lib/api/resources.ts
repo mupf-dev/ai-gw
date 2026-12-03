@@ -323,3 +323,25 @@ export const priceSuggestions = {
   list: (refresh = false) => unwrap<PriceSuggestionReport>(api.GET('/admin/api/v1/price-suggestions', { params: { query: refresh ? { refresh: true } : {} } })),
   accept: (body: S['PriceSuggestionAccept']) => unwrap<S['PriceSuggestionAcceptResult']>(api.POST('/admin/api/v1/price-suggestions:accept', { body })),
 };
+
+// ------------------------------------------------------------------ AIGW-132: Freigabeanträge (Tool-Aufrufe)
+
+export type Approval = S['Approval'];
+export type ApprovalStatus = S['ApprovalStatus'];
+const approvalAt = (id: string) => ({ params: { path: { id } } });
+/** Freigabeanträge: Liste über `listPage(approvals.path, …)`; Entscheidung im Vier-Augen-Prinzip (Server prüft, 403). */
+export const approvals = {
+  path: '/admin/api/v1/approvals',
+  get: (id: string) => unwrap<Approval>(api.GET('/admin/api/v1/approvals/{id}', approvalAt(id))),
+  approve: (id: string, comment?: string) =>
+    unwrap<Approval>(api.POST('/admin/api/v1/approvals/{id}/approve', { ...approvalAt(id), body: { comment: comment?.trim() || null } })),
+  reject: (id: string, comment?: string) =>
+    unwrap<Approval>(api.POST('/admin/api/v1/approvals/{id}/reject', { ...approvalAt(id), body: { comment: comment?.trim() || null } })),
+};
+export const APPROVAL_STATUS: Record<ApprovalStatus, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' | 'info' }> = {
+  pending: { label: 'wartet auf Freigabe', tone: 'warning' },
+  approved: { label: 'freigegeben', tone: 'info' },
+  executed: { label: 'ausgeführt', tone: 'success' },
+  rejected: { label: 'abgelehnt', tone: 'danger' },
+  expired: { label: 'abgelaufen', tone: 'neutral' },
+};

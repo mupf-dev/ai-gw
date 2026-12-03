@@ -7,6 +7,7 @@
 //! Die Konfiguration liegt zur Laufzeit vollständig im RAM (E4); dieses Crate enthält nur das
 //! Datenmodell und das Laden aus einer Datei, keinen Zugriff auf Persistenz.
 
+pub mod approvals;
 pub mod config;
 pub mod egress;
 pub mod error;

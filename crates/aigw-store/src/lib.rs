@@ -14,6 +14,7 @@
 
 pub mod admin_auth;
 pub mod analytics;
+pub mod approvals;
 pub mod budget;
 pub mod cache;
 pub mod crypto;
@@ -240,6 +241,11 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         "run_trace",
         include_str!("../migrations/sqlite/0017_run_trace.sql"),
     ),
+    (
+        18,
+        "tool_approval",
+        include_str!("../migrations/sqlite/0018_tool_approval.sql"),
+    ),
 ];
 
 /// Migrationssatz für Postgres (`migrations/postgres/`), gleiche Versionen wie SQLite.
@@ -328,6 +334,11 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         17,
         "run_trace",
         include_str!("../migrations/postgres/0017_run_trace.sql"),
+    ),
+    (
+        18,
+        "tool_approval",
+        include_str!("../migrations/postgres/0018_tool_approval.sql"),
     ),
 ];
 

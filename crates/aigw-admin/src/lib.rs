@@ -33,6 +33,7 @@
 pub mod admin_keys;
 pub mod analytics;
 pub mod api;
+pub mod approvals;
 pub mod audit;
 pub mod auth;
 pub mod bounds;
@@ -119,6 +120,29 @@ pub struct AdminState {
     pub(crate) wasm_four_eyes: bool,
     /// Namen der JWT-Aussteller der Datenebene (`auth.jwt.issuers`, AIGW-115; nur Anzeige).
     pub(crate) workload_issuers: Arc<[String]>,
+    /// Freigabeanträge (AIGW-132): Metriken und Webhook `approval.decided`.
+    pub(crate) approvals: ApprovalHooks,
+}
+
+/// Empfänger von Ereignissen (Webhook): Ereignisname, Daten.
+pub type EventEmitter = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
+
+/// Anbindung der Freigabeanträge an Metriken und Webhooks (AIGW-132).
+#[derive(Clone, Default)]
+pub struct ApprovalHooks {
+    /// Zähler der Lauf-Kontrolle (`aigw_run_approvals_total`).
+    pub metrics: Option<Arc<aigw_proxy::runs::RunMetrics>>,
+    /// Webhook `approval.decided`.
+    pub emit: Option<EventEmitter>,
+}
+
+impl fmt::Debug for ApprovalHooks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ApprovalHooks")
+            .field("metrics", &self.metrics.is_some())
+            .field("emit", &self.emit.is_some())
+            .finish()
+    }
 }
 
 /// Einstellungen der Anmeldung (aus `admin.auth`).
@@ -165,6 +189,7 @@ impl AdminState {
             wasm_trust: Arc::default(),
             wasm_four_eyes: false,
             workload_issuers: Arc::from(Vec::new()),
+            approvals: ApprovalHooks::default(),
         }
     }
 
@@ -235,6 +260,13 @@ impl AdminState {
     /// Uploads warten auf die Freigabe durch einen anderen globalen `admin`.
     pub fn with_wasm_four_eyes(mut self, on: bool) -> Self {
         self.wasm_four_eyes = on;
+        self
+    }
+
+    /// Freigabeanträge (AIGW-132): Metriken der Lauf-Kontrolle und Webhook `approval.decided`.
+    #[must_use]
+    pub fn with_approval_hooks(mut self, hooks: ApprovalHooks) -> Self {
+        self.approvals = hooks;
         self
     }
 
@@ -310,6 +342,7 @@ impl AdminState {
             wasm_trust: Arc::default(),
             wasm_four_eyes: false,
             workload_issuers: Arc::from(Vec::new()),
+            approvals: ApprovalHooks::default(),
         })
     }
 
@@ -373,6 +406,7 @@ pub fn router_with(state: AdminState) -> Router {
         .merge(plugin_bindings::router())
         .merge(tools::router())
         .merge(runs::router())
+        .merge(approvals::router())
         .merge(plugins::router())
         .merge(guardrail_profiles::router())
         .merge(wasm_modules::router(state.wasm_max_bytes))

@@ -359,3 +359,4 @@ runs:
   rules:
     tainted_write: null            # tainted + effect write → Freigabe erforderlich (null = nach profile)
     sensitive_egress: null         # sensitive + effect egress → gesperrt (null = nach profile)
+  approval_ttl_secs: 86400         # Gültigkeit eines Freigabeantrags (AIGW-132; 60 s – 7 Tage, nie länger als der Lauf)

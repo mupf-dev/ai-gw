@@ -204,6 +204,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Listet Freigabeanträge (neueste zuerst). */
+        get: operations["list_approvals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/approvals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail eines Antrags mit Argumenten und Hash. */
+        get: operations["get_approval"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/approvals/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Gibt einen offenen Antrag frei: der Agent kann den Aufruf mit identischen Argumenten
+         *     danach genau einmal ausführen (bis zum Ablauf).
+         */
+        post: operations["approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/approvals/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lehnt einen offenen Antrag ab (der Agent sieht Ablehnung und Kommentar). */
+        post: operations["reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/audit-log": {
         parameters: {
             query?: never;
@@ -1648,6 +1719,76 @@ export interface components {
             /** @description Plan (bei `applied` genau das, was geschrieben wurde). */
             plan: components["schemas"]["Plan"];
         };
+        /** @description Ein Freigabeantrag. */
+        Approval: {
+            /** @description Agent. */
+            agent?: string | null;
+            /** @description API-Key (Name beim Antrag). */
+            apiKey: string;
+            /** @description Inhaber des Keys. */
+            apiKeyUser?: string | null;
+            /** @description SHA-256 der kanonischen Argumente (hex). */
+            argsHash: string;
+            /** @description Argumente (kanonisch nach RFC 8785, als JSON). */
+            arguments: Record<string, never>;
+            /** @description Darf die anfragende Person entscheiden? (offen, Recht im Bereich, Vier-Augen-Prinzip) */
+            canDecide: boolean;
+            /** @description Kommentar zur Entscheidung. */
+            comment?: string | null;
+            /** @description Angelegt. */
+            createdAt: string;
+            /** @description Warum nicht (Hinweis für die UI). */
+            decideHint?: string | null;
+            /** @description Entschieden. */
+            decidedAt?: string | null;
+            /** @description Entschieden von. */
+            decidedBy?: string | null;
+            /** @description Einstufung: Wirkung. */
+            effect: string;
+            /** @description Ausgeführt. */
+            executedAt?: string | null;
+            /** @description Request-ID der Ausführung. */
+            executedRequestId?: string | null;
+            /** @description Ablauf. */
+            expiresAt: string;
+            /**
+             * Format: uuid
+             * @description Antrag.
+             */
+            id: string;
+            /** @description Organisation. */
+            organization?: string | null;
+            /** @description Begründung. */
+            reason: string;
+            /** @description Request-ID des auslösenden Aufrufs (Log-Explorer). */
+            requestId?: string | null;
+            /** @description Regel, die die Freigabe verlangt. */
+            rule: string;
+            /**
+             * Format: uuid
+             * @description Lauf (fehlt: Aufruf ohne Laufkennung, an den Key gebunden).
+             */
+            runId?: string | null;
+            /** @description MCP-Server. */
+            server: string;
+            /** @description Einstufung: Quelle. */
+            source: string;
+            /** @description Wirksamer Zustand. */
+            status: components["schemas"]["ApprovalStatus"];
+            /** @description Mensch, in dessen Auftrag der Lauf läuft. */
+            subject?: string | null;
+            /** @description Team. */
+            team?: string | null;
+            /** @description Tool (Name beim Upstream). */
+            tool: string;
+            /** @description Auslöser (z. B. Ticket). */
+            triggerRef?: string | null;
+        };
+        /** @description Entscheidung (Freigeben oder Ablehnen). */
+        ApprovalDecision: {
+            /** @description Kommentar (Audit, Webhook; bei Ablehnung sieht ihn der Agent). */
+            comment?: string | null;
+        };
         /** @description Herkunft der aktiven Version (AIGW-106). */
         ApprovalInfo: {
             /** @description Freigegeben am (RFC 3339). */
@@ -1657,6 +1798,18 @@ export interface components {
             /** @description Hochgeladen von. */
             uploadedBy: string;
         };
+        /** @description Seite der Anträge. */
+        ApprovalList: {
+            /** @description Anträge (neueste zuerst). */
+            items: components["schemas"]["Approval"][];
+            /** @description Fortsetzung. */
+            nextCursor?: string | null;
+        };
+        /**
+         * @description Zustand eines Freigabeantrags.
+         * @enum {string}
+         */
+        ApprovalStatus: "pending" | "approved" | "rejected" | "executed" | "expired";
         /** @description Ein Upstream-Versuch einer Anfrage (Spalte `request_log.attempts`, JSON-Array; AIGW-46). */
         AttemptRow: {
             /** @description Name des Deployments. */
@@ -3844,7 +3997,7 @@ export interface components {
          * @description Art eines Lauf-Ereignisses (append-only Zeitleiste).
          * @enum {string}
          */
-        RunEventKind: "issued" | "revoked" | "tainted" | "sensitive" | "denied" | "tool-call" | "egress";
+        RunEventKind: "issued" | "revoked" | "tainted" | "sensitive" | "denied" | "tool-call" | "egress" | "approval-requested" | "approval-decided" | "approval-executed";
         /** @description Quelle eines Flags (Taint-Quelle). */
         RunFlagSource: {
             /** @description Zeitpunkt. */
@@ -5957,6 +6110,241 @@ export interface operations {
             };
             /** @description If-Match fehlt (F38) */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_approvals: {
+        parameters: {
+            query?: {
+                /** @description Seitengröße (1–500, Standard 50). */
+                limit?: number;
+                /** @description Fortsetzung (`nextCursor` der vorigen Seite). */
+                cursor?: string;
+                /** @description Wirksamer Zustand. */
+                status?: components["schemas"]["ApprovalStatus"];
+                /** @description `true`: nur offene (wartend, nicht abgelaufen); `false`: nur erledigte. */
+                open?: boolean;
+                /** @description Lauf. */
+                runId?: string;
+                /** @description API-Key (Name). */
+                apiKey?: string;
+                /** @description Team (Name). */
+                team?: string;
+                /** @description MCP-Server. */
+                server?: string;
+                /** @description Tool. */
+                tool?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Seite */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalList"];
+                };
+            };
+            /** @description Ungültige Parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unbekannter Key oder unbekanntes Team */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_approval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Antrag */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Antrag */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Approval"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Antrag */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description Kommentar (optional) */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalDecision"];
+            };
+        };
+        responses: {
+            /** @description Freigegeben */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Approval"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung oder Vier-Augen-Prinzip */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht mehr offen, Lauf gesperrt oder abgelaufen */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Antrag */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description Kommentar (optional) */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalDecision"];
+            };
+        };
+        responses: {
+            /** @description Abgelehnt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Approval"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung oder Vier-Augen-Prinzip */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht mehr offen */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

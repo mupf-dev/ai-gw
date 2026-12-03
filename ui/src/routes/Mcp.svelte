@@ -40,7 +40,31 @@
     { value: 'streamable-http', label: 'Streamable HTTP' },
     { value: 'sse', label: 'SSE (älter)' },
     { value: 'stdio', label: 'stdio (lokales Programm)' },
+    { value: 'builtin', label: 'eingebaut (Server aigw: web_fetch)' },
   ];
+  // AIGW-130/136: Einstufung der Tools (Lauf-Kontrolle). Leer = Standard untrusted + write (konservativ).
+  const SOURCES: { value: '' | S['ToolSource']; label: string }[] = [
+    { value: '', label: 'Standard (untrusted)' },
+    { value: 'untrusted', label: 'untrusted – fremde Inhalte (setzt tainted)' },
+    { value: 'internal', label: 'internal – vertrauenswürdig' },
+    { value: 'sensitive', label: 'sensitive – vertraulich (setzt sensitive)' },
+  ];
+  const EFFECTS: { value: '' | S['ToolEffect']; label: string }[] = [
+    { value: '', label: 'Standard (write)' },
+    { value: 'read', label: 'read – nur lesen' },
+    { value: 'write', label: 'write – ändert Zielsysteme' },
+    { value: 'egress', label: 'egress – sendet nach außen' },
+  ];
+  type RuleRow = { tools: string; source: '' | S['ToolSource']; effect: '' | S['ToolEffect'] };
+  const ruleSources = () => SOURCES.map((x) => (x.value ? x : { value: '', label: 'Server-Standard' }));
+  const ruleEffects = () => EFFECTS.map((x) => (x.value ? x : { value: '', label: 'Server-Standard' }));
+  function onTransport(v: string) {
+    if (v !== 'builtin') return;
+    // Der eingebaute Server heißt fest „aigw“ mit URL builtin:aigw, ohne Anmeldung (AIGW-133).
+    if (!sEdit) sf.name = 'aigw';
+    sf.url = 'builtin:aigw';
+    sf.auth = '';
+  }
   const canServers = () => canWrite({ kind: 'catalog' });
 
   function reload() {
@@ -95,6 +119,9 @@
     args: '',
     env: '',
     credentialEnv: '',
+    cSource: '' as '' | S['ToolSource'],
+    cEffect: '' as '' | S['ToolEffect'],
+    cRules: [] as RuleRow[],
   });
   let sf = $state(blankServer());
   let sOpen = $state(false);
@@ -138,6 +165,9 @@
         args: ((st.args as string[]) ?? []).join('\n'),
         env: toPairs(st.env as Record<string, string>, '='),
         credentialEnv: String(st.credentialEnv ?? ''),
+        cSource: s.classification?.source ?? '',
+        cEffect: s.classification?.effect ?? '',
+        cRules: (s.classification?.rules ?? []).map((r) => ({ tools: r.tools.join('\n'), source: r.source ?? '', effect: r.effect ?? '' })),
       };
     } catch (e) {
       handleError(e, { action: 'MCP-Server laden' });
@@ -147,11 +177,11 @@
     }
   }
 
-  const SERVER_FIELDS: Record<string, string> = { 'metadata.name': 'name', url: 'url', transport: 'transport', secret: 'secret', credential: 'credential' };
+  const SERVER_FIELDS: Record<string, string> = { 'metadata.name': 'name', url: 'url', transport: 'transport', secret: 'secret', credential: 'credential', classification: 'classification' };
   function serverField(field: string, message: string): boolean {
-    const k = SERVER_FIELDS[field] ?? (field.startsWith('settings.headers') ? 'headers' : field.startsWith('settings.') ? field.slice(9) : field === 'settings' ? 'settings' : null);
+    const k = SERVER_FIELDS[field] ?? (field.startsWith('classification') ? 'classification' : field.startsWith('settings.headers') ? 'headers' : field.startsWith('settings.') ? field.slice(9) : field === 'settings' ? 'settings' : null);
     if (!k) return false;
-    sErr = { ...sErr, [k in sf ? k : 'headers']: message };
+    sErr = { ...sErr, [k in sf || k === 'classification' ? k : 'headers']: message };
     return true;
   }
 
@@ -159,7 +189,15 @@
     const e: Record<string, string> = {};
     if (!sEdit && !NAME_RE.test(sf.name)) e.name = 'Ungültiger Name.';
     if (!sEdit && sf.name.includes('__')) e.name = '„__“ ist der Trenner im Tool-Namensraum.';
-    if (!sf.url.trim()) e.url = sf.transport === 'stdio' ? 'Absoluten Pfad des Programms angeben.' : 'URL angeben.';
+    const builtin = sf.transport === 'builtin';
+    if (builtin) {
+      sf.url = 'builtin:aigw';
+      sf.auth = '';
+      if ((sEdit ?? sf.name) !== 'aigw') e.name = 'Der eingebaute Server heißt fest „aigw“.';
+    } else if ((sEdit ?? sf.name) === 'aigw') e.name = '„aigw“ ist für den eingebauten Server reserviert.';
+    if (builtin) {
+      // URL fest.
+    } else if (!sf.url.trim()) e.url = sf.transport === 'stdio' ? 'Absoluten Pfad des Programms angeben.' : 'URL angeben.';
     else if (sf.transport === 'stdio' && !sf.url.startsWith('/')) e.url = 'Absoluter Pfad (Argumente unten).';
     else if (sf.transport !== 'stdio' && !/^https?:\/\//.test(sf.url.trim())) e.url = 'http(s)-URL angeben.';
     if (sf.auth === 'secret' && !sf.secret) e.secret = 'Secret wählen.';
@@ -170,6 +208,11 @@
     if (!headers) e.headers = 'Je Zeile „Header: Wert“.';
     const env = fromPairs(sf.env, '=');
     if (!env) e.env = 'Je Zeile „NAME=Wert“.';
+    const rules = sf.cRules.map((r) => ({ tools: splitList(r.tools), source: r.source || null, effect: r.effect || null }));
+    if (rules.some((r) => !r.tools.length || (!r.source && !r.effect))) e.classification = 'Je Regel mindestens ein Muster und Quelle oder Wirkung.';
+    else if (rules.some((r) => r.tools.some((t) => t.slice(1).includes('!')))) e.classification = '„!“ nur am Anfang eines Musters.';
+    const classification: S['ToolClassification'] | null =
+      builtin || (!sf.cSource && !sf.cEffect && !rules.length) ? null : { source: sf.cSource || null, effect: sf.cEffect || null, rules };
     sErr = e;
     sError = null;
     if (Object.keys(e).length) return;
@@ -195,6 +238,7 @@
       secret: sf.auth === 'secret' ? sf.secret : null,
       credential: sf.auth === 'credential' ? sf.credential : null,
       settings: settings as Record<string, never>,
+      classification,
     };
     sBusy = true;
     try {
@@ -309,6 +353,7 @@
     { id: 'state', label: 'Zustand', cell: stateCell },
     { id: 'transport', label: 'Transport', cell: transportCell, from: 'md' },
     { id: 'auth', label: 'Anmeldung', cell: authCell, from: 'lg' },
+    { id: 'class', label: 'Einstufung', cell: classCell, from: 'xl' },
     { id: 'actions', label: 'Aktionen', cell: serverActions, srOnlyLabel: true, align: 'right', class: 'w-10' },
   ];
   const grantColumns: Column<McpGrant>[] = [
@@ -333,6 +378,16 @@
   {:else}<span class="text-sm text-fg-subtle">–</span>{/if}
 {/snippet}
 {#snippet transportCell(m: McpServer)}<Badge mono>{m.spec.transport ?? 'streamable-http'}</Badge>{/snippet}
+{#snippet classCell(m: McpServer)}
+  {#if m.spec.transport === 'builtin'}<span class="text-xs text-fg-muted">fest je Werkzeug</span>
+  {:else}
+    {@const c = m.spec.classification}
+    <span class="flex flex-wrap items-center gap-1" data-testid="mcp-classification">
+      <Badge mono tone="outline">{c?.source ?? 'untrusted'}</Badge><Badge mono tone={(c?.effect ?? 'write') === 'read' ? 'outline' : 'warning'}>{c?.effect ?? 'write'}</Badge>
+      {#if c?.rules?.length}<span class="text-xs text-fg-muted">+{c.rules.length} {c.rules.length === 1 ? 'Regel' : 'Regeln'}</span>{/if}
+    </span>
+  {/if}
+{/snippet}
 {#snippet authCell(m: McpServer)}<span class="font-mono text-xs text-fg-muted">{m.spec.secret ? `Secret ${m.spec.secret}` : m.spec.credential ? `Zugangsdaten ${m.spec.credential}` : 'ohne'}</span>{/snippet}
 {#snippet menu(label: string, onedit: () => void, ondelete: () => void, extra: { text: string; run: () => void } | null = null)}
   <DropdownMenu.Root>
@@ -430,14 +485,22 @@
     </Field>
   {/if}
   <Field label="Transport" error={sErr.transport}>
-    {#snippet children({ id })}<Select {id} bind:value={sf.transport} items={TRANSPORTS} />{/snippet}
+    {#snippet children({ id })}<Select {id} bind:value={sf.transport} items={TRANSPORTS} onchange={onTransport} />{/snippet}
   </Field>
+  {#if sf.transport === 'builtin'}
+    <p class="rounded-md border border-info-fg/30 bg-info-bg px-3 py-2 text-sm text-info-fg sm:col-span-2" data-testid="mcp-builtin-hint">
+      Eingebauter Server <span class="font-mono">aigw</span> (URL <span class="font-mono">builtin:aigw</span>): Werkzeug <span class="font-mono">web_fetch</span>, nur wenn der Betreiber es in der Startkonfiguration einschaltet (<span class="font-mono">mcp.builtin.web_fetch.enabled</span>). Einstufung fest: untrusted + egress.
+    </p>
+  {/if}
+  {#if sf.transport !== 'builtin'}
   <Field label={sf.transport === 'stdio' ? 'Programm (absoluter Pfad)' : 'URL'} required error={sErr.url} hint={sf.transport === 'stdio' ? 'Argumente unten' : 'SSRF-Regeln wie Deployments (https, keine privaten Ziele)'} class="sm:col-span-2">
     {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={sf.url} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" placeholder={sf.transport === 'stdio' ? '/usr/local/bin/mcp-fs' : 'https://mcp.example.org/mcp'} />{/snippet}
   </Field>
   <Field label="Aktiv">
     {#snippet children({ id })}<Select {id} value={sf.enabled ? 'true' : 'false'} onchange={(v) => (sf.enabled = v === 'true')} items={[{ value: 'true', label: 'an' }, { value: 'false', label: 'aus' }]} />{/snippet}
   </Field>
+  {/if}
+  {#if sf.transport !== 'builtin'}
   <Field label="Anmeldung" hint="nur als Verweis – Werte bleiben verschlüsselt (F149)">
     {#snippet children({ id })}<Select {id} bind:value={sf.auth} items={[{ value: '', label: 'ohne' }, { value: 'secret', label: 'Secret (empfohlen)' }, { value: 'credential', label: 'Anbieter-Zugangsdaten' }]} />{/snippet}
   </Field>
@@ -464,6 +527,7 @@
       </Field>
     {/if}
   {/if}
+  {/if}
   <Field label="Zeitlimit je Anfrage (ms)" optional error={sErr.timeoutMs} hint="Standard mcp.call_timeout_secs">
     {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={sf.timeoutMs} inputmode="numeric" aria-describedby={describedby} aria-invalid={invalid || undefined} placeholder="Standard" />{/snippet}
   </Field>
@@ -474,10 +538,42 @@
     <Field label="Umgebung" optional hint="NAME=Wert je Zeile – nicht geheim; Geheimes über die Anmeldung" error={sErr.env} class="sm:col-span-2">
       {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-16 font-mono']} bind:value={sf.env} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false"></textarea>{/snippet}
     </Field>
-  {:else}
+  {:else if sf.transport !== 'builtin'}
     <Field label="Weitere Header" optional hint="„Header: Wert“ je Zeile – nicht geheim; Token über die Anmeldung" error={sErr.headers} class="sm:col-span-2">
       {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-16 font-mono']} bind:value={sf.headers} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false" data-testid="mcp-headers"></textarea>{/snippet}
     </Field>
+  {/if}
+  {#if sf.transport !== 'builtin'}
+    <fieldset class="flex flex-col gap-3 rounded-md border border-line p-3 sm:col-span-2" data-testid="mcp-classification-editor">
+      <legend class="px-1 text-sm font-medium">Einstufung der Tools (Lauf-Kontrolle)</legend>
+      <p class="text-xs text-fg-muted">Regeln der Lauf-Kontrolle entscheiden nach Quelle und Wirkung. Ohne Angabe gilt konservativ <span class="font-mono">untrusted</span> + <span class="font-mono">write</span>. Die erste passende Regel gilt.</p>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <Field label="Quelle (Standard)">
+          {#snippet children({ id })}<Select {id} bind:value={sf.cSource} items={SOURCES} />{/snippet}
+        </Field>
+        <Field label="Wirkung (Standard)">
+          {#snippet children({ id })}<Select {id} bind:value={sf.cEffect} items={EFFECTS} />{/snippet}
+        </Field>
+      </div>
+      {#each sf.cRules as r, i (i)}
+        <div class="grid gap-2 rounded-md bg-surface-2 p-2 sm:grid-cols-[1fr_auto_auto_auto] sm:items-end" data-testid="mcp-class-rule">
+          <Field label={`Regel ${i + 1}: Tool-Muster`} hint="Glob je Zeile, „!muster“ schließt aus">
+            {#snippet children({ id })}<textarea {id} class={[textarea, 'min-h-10 font-mono']} bind:value={r.tools} spellcheck="false" placeholder={'get_*\nlist_*'} data-testid="mcp-class-rule-tools"></textarea>{/snippet}
+          </Field>
+          <Field label="Quelle">
+            {#snippet children({ id })}<Select {id} bind:value={r.source} items={ruleSources()} />{/snippet}
+          </Field>
+          <Field label="Wirkung">
+            {#snippet children({ id })}<Select {id} bind:value={r.effect} items={ruleEffects()} />{/snippet}
+          </Field>
+          <Button variant="ghost" size="sm" icon="trash" aria-label={`Regel ${i + 1} entfernen`} onclick={() => (sf.cRules = sf.cRules.filter((_, j) => j !== i))}></Button>
+        </div>
+      {/each}
+      <div class="flex items-center justify-between gap-2">
+        {#if sErr.classification}<span class="text-sm text-danger-fg" role="alert">{sErr.classification}</span>{:else}<span></span>{/if}
+        <Button size="sm" icon="plus" onclick={() => (sf.cRules = [...sf.cRules, { tools: '', source: '', effect: '' }])} data-testid="mcp-class-add-rule">Regel hinzufügen</Button>
+      </div>
+    </fieldset>
   {/if}
 </FormDialog>
 

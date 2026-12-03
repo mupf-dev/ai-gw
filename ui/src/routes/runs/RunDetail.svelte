@@ -109,6 +109,9 @@
       .slice(0, 12);
   }
 
+  /** Antrag eines Freigabe-Ereignisses (AIGW-132). */
+  const approvalOf = (e: RunTraceEntry) => (e.kind.startsWith('approval') ? (e.data as { approvalId?: string } | undefined)?.approvalId : undefined);
+
   function headline(e: RunTraceEntry): string {
     const r = e.request;
     switch (e.kind) {
@@ -127,6 +130,14 @@
         return `${e.server ?? ''} / ${e.tool ?? ''}`;
       case 'egress':
         return `Egress ${e.tool ?? ''}`;
+      case 'approval-requested':
+        return `Freigabe beantragt: ${e.server ?? ''}__${e.tool ?? ''}`;
+      case 'approval-decided': {
+        const d = (e.data as { decision?: string } | undefined)?.decision;
+        return `${d === 'rejected' ? 'Abgelehnt' : 'Freigegeben'}${e.actor ? ` von ${e.actor}` : ''}: ${e.server ?? ''}__${e.tool ?? ''}`;
+      }
+      case 'approval-executed':
+        return `Freigegebener Aufruf ausgeführt: ${e.server ?? ''}__${e.tool ?? ''}`;
       case 'llm':
         return r?.modelGroup ?? r?.modelRequested ?? 'LLM-Aufruf';
       case 'mcp':
@@ -182,7 +193,8 @@
                     {@const ks = kindStyle(e.kind)}
                     {@const r = e.request}
                     {@const flag = e.kind === 'tainted' || e.kind === 'sensitive'}
-                    <li class={['flex gap-3 px-3 py-2.5', (flag || isTaintSource(e)) && 'bg-warning-bg/40', e.kind === 'denied' && 'bg-danger-bg/30']} data-testid="run-event" data-kind={e.kind}>
+                    {@const approvalId = approvalOf(e)}
+                    <li class={['flex gap-3 px-3 py-2.5', (flag || isTaintSource(e)) && 'bg-warning-bg/40', e.kind === 'denied' && 'bg-danger-bg/30', e.kind === 'approval-requested' && 'bg-accent-soft/40']} data-testid="run-event" data-kind={e.kind}>
                       <div class="w-20 shrink-0 text-right">
                         <span class="num block text-sm">{clockTime(Date.parse(e.at))}</span>
                         <span class="block text-xs text-fg-subtle">{new Date(e.at).toLocaleDateString('de-DE')}</span>
@@ -214,6 +226,9 @@
                           {/each}
                         </div>
                       </div>
+                      {#if approvalId}
+                        <a class="shrink-0 self-center text-sm text-accent-text hover:underline" href={href(`/approvals?id=${approvalId}`)} data-testid="run-event-approval">Freigabe</a>
+                      {/if}
                       {#if e.requestId}
                         <a class="shrink-0 self-center text-sm text-accent-text hover:underline" href={href(`/logs?requestId=${e.requestId}`)} data-testid="run-event-log">Log-Detail</a>
                       {/if}

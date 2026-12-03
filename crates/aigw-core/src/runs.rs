@@ -529,6 +529,12 @@ pub enum RunEventKind {
     ToolCall,
     /// Verbindung über den Egress-Proxy (Ziel, Entscheidung, Bytes – AIGW-138).
     Egress,
+    /// Freigabeantrag angelegt (AIGW-132: Antrag, Server, Tool, Hash, Regel).
+    ApprovalRequested,
+    /// Freigabeantrag entschieden (freigegeben/abgelehnt, von wem).
+    ApprovalDecided,
+    /// Freigegebener Aufruf ausgeführt (genau einmal, Verweis aufs Request-Log).
+    ApprovalExecuted,
 }
 
 impl RunEventKind {
@@ -542,6 +548,9 @@ impl RunEventKind {
             Self::Denied => "denied",
             Self::ToolCall => "tool-call",
             Self::Egress => "egress",
+            Self::ApprovalRequested => "approval-requested",
+            Self::ApprovalDecided => "approval-decided",
+            Self::ApprovalExecuted => "approval-executed",
         }
     }
 
@@ -555,6 +564,9 @@ impl RunEventKind {
             "denied" => Self::Denied,
             "tool-call" => Self::ToolCall,
             "egress" => Self::Egress,
+            "approval-requested" => Self::ApprovalRequested,
+            "approval-decided" => Self::ApprovalDecided,
+            "approval-executed" => Self::ApprovalExecuted,
             _ => return None,
         })
     }
@@ -646,6 +658,26 @@ pub trait RunStore: Send + Sync + fmt::Debug + 'static {
 
     /// Löscht Läufe (samt Ereignissen), die vor `before_ms` abgelaufen sind.
     fn purge_runs(&self, before_ms: i64) -> BoxFuture<'_, Result<u64, String>>;
+
+    /// Freigabeantrag zu einem Aufruf (AIGW-132): liefert einen gültigen Antrag mit gleicher
+    /// Bindung, Server, Tool und Hash (`pending`, `approved` oder `rejected`), sonst legt er
+    /// `approval` an (`created: true`, Ereignis `approval-requested`). Atomar über Instanzen
+    /// (eindeutiger Index auf offene Anträge).
+    fn open_approval<'a>(
+        &'a self,
+        approval: &'a crate::approvals::NewApproval,
+        now_ms: i64,
+    ) -> BoxFuture<'a, Result<crate::approvals::ApprovalMatch, String>>;
+
+    /// Verbraucht einen freigegebenen Antrag atomar (`approved` → `executed`, nur vor Ablauf)
+    /// und schreibt das Ereignis `approval-executed`. Liefert die gespeicherten kanonischen
+    /// Argumente bzw. `None`, wenn er nicht (mehr) verbrauchbar ist.
+    fn consume_approval<'a>(
+        &'a self,
+        id: Id,
+        request_id: &'a str,
+        now_ms: i64,
+    ) -> BoxFuture<'a, Result<Option<String>, String>>;
 }
 
 #[cfg(test)]

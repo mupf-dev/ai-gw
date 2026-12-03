@@ -20,12 +20,12 @@ umstimmen. Standards sind konservativ (ohne Einstufung: `untrusted` + `write`).
 | AIGW-129 | Laufkennung: ausstellen, prüfen, sperren | §2 |
 | AIGW-130 | Einstufung der Werkzeuge (`source`/`effect`) | §3 |
 | AIGW-131 | Laufzustand und Regeln auf `/mcp tools/call` | §4, §5 |
-| AIGW-132 | Freigabe schreibender Aufrufe, gebunden an Parameter-Hash | §7 (Platzhalter) |
+| AIGW-132 | Freigabe schreibender Aufrufe, gebunden an Parameter-Hash | §7 |
 | AIGW-133 | Eingebautes Egress-Werkzeug `web_fetch` (Server `aigw`) | §8 |
 | AIGW-138 | Egress-Proxy für Agenten/Sandboxes | §8a |
 | AIGW-134 | Guardrails auf Tool-Argumente und -Ergebnisse | §9 (Platzhalter) |
 | AIGW-135 | Getrennter Betrieb: Rolle nur Tool-Gateway | §10 |
-| AIGW-136 | UI: Läufe, Freigaben, Einstufung | §11 (Platzhalter) |
+| AIGW-136 | UI: Läufe, Freigaben, Einstufung | §11 |
 | AIGW-137 | Claude-Code-Anbindung (Rezept, `headersHelper`, e2e) | §2.4 (Grundlage) |
 | AIGW-139 | Traceability: ein Lauf lückenlos in einer Sicht (Zeitleiste, Export, OTel) | §14 |
 
@@ -56,6 +56,10 @@ Agent ──POST /v1/runs (API-Key/JWT)──▶ Laufkennung (signiert, kurzlebi
 | `aigw-observe/src/otel/trace.rs` | ein OTel-Trace je Lauf (`otel.run_id`, AIGW-139) |
 | `ui/src/routes/Runs.svelte`, `ui/src/routes/runs/RunDetail.svelte` | Seite „Läufe“, Lauf-Detail mit Zeitleiste |
 | Migration `0017_run_trace` | `run_event` append-only (Trigger), Indizes für Suche und Zeitleiste |
+| `aigw-core/src/approvals.rs` | Freigabeanträge: RFC-8785-Kanonisierung, SHA-256, Zustände (AIGW-132) |
+| `aigw-store/src/approvals.rs` | Tabelle `tool_approval`: wiedererkennen/anlegen, verbrauchen, entscheiden, Liste |
+| `aigw-admin/src/approvals.rs` | Admin-API `/admin/api/v1/approvals` |
+| Migration `0018_tool_approval` | `tool_approval` |
 | Migration `0016_run_control` | `run`, `run_event`, `mcp_server.classification`, `mcp_grant.require_run`, `tool_policy.when_cond/applies_to`, `request_log.run_id` |
 
 ## 2. Laufkennung (AIGW-129)
@@ -261,9 +265,10 @@ Setup wie bisher – einzige Ausnahme: `x-aigw-run` mit ungültigem Inhalt wird 
 ### 5.3 Antworten
 
 - **Gesperrt / ohne Laufkennung:** JSON-RPC-Fehler `-32003`, `data = {status: 403, code, rule}`.
-- **Freigabe erforderlich:** Tool-Ergebnis mit `isError: true`, Text „Freigabe erforderlich …“
-  (für das Modell lesbar), `_meta.aigw = {code: "approval_required", rule, approvalId: null}`.
-  Der Upstream wird nicht aufgerufen.
+- **Freigabe erforderlich:** Tool-Ergebnis mit `isError: true`, Text „Freigabe ausstehend –
+  Freigabe erforderlich …“ (für das Modell lesbar), `_meta.aigw = {code: "approval_required",
+  status: "pending", rule, approvalId, expiresAt}` (§7). Der Upstream wird nicht aufgerufen.
+  Nur ohne API-Key (keine Bindung möglich) bleibt `approvalId: null`.
 
 ### 5.4 Sicherheitsereignis
 
@@ -313,11 +318,115 @@ Weitere Metriken: `aigw_run_tokens_issued_total`,
 Rechte: lesen jede Rolle im Bereich des Laufs (Team bzw. Organisation des Keys, Filter in SQL);
 sperren wer Keys dieses Bereichs ändern darf (`admin`, `org-admin`, `team-admin`).
 
-## 7. Freigabe schreibender Aufrufe (AIGW-132) – Platzhalter
+## 7. Freigabe schreibender Aufrufe (AIGW-132)
 
-Andockstelle: `ToolDecision::Approval` in `aigw-proxy/src/runs.rs` bzw. `run_gate` in
-`aigw-proxy/src/mcp.rs`. Dort entsteht die Freigabe-Anfrage, gebunden an den Hash der
-Parameter; ihre ID geht in `_meta.aigw.approvalId`. Ereignis: `run_event` (neue Arten).
+Verlangt eine Regel auf `/mcp tools/call` eine Freigabe (Tool-Richtlinie `require-approval`,
+eingebaut `tainted` + `write`), entsteht ein **Freigabeantrag**. Ein Mensch entscheidet; nach
+der Freigabe führt **genau der identische** Aufruf **genau einmal** aus.
+
+### 7.1 Bindung und Parameter-Hash
+
+- Bindung: Lauf (`run_id`) – ohne Laufkennung der API-Key –, Server, Tool und
+  `argsHash = SHA-256(JCS(arguments))` mit JCS = JSON Canonicalization Scheme (RFC 8785:
+  Schlüssel nach UTF-16 sortiert, keine Leerzeichen, minimale Maskierung, Zahlen wie
+  ECMAScript). `{"n":1.0,"title":"Bug"}` und `{ "title": "Bug", "n": 1 }` ergeben denselben
+  Hash. Abweichung von RFC 8785: Ganzzahlen jenseits ±2^53 bleiben exakt (sonst fielen
+  verschiedene große Zahlen zusammen). Fehlt `arguments`, gilt `{}`; höchstens 256 KiB.
+- Der Antrag speichert die **kanonischen Argumente**; ausgeführt werden genau diese (die der
+  Mensch gesehen hat), mit den Upstream-Zugangsdaten des Gateways.
+- Höchstens **ein offener Antrag** je Bindung, Server, Tool und Hash (eindeutiger Teilindex in
+  der Datenbank) – gleichzeitige Aufrufe auf mehreren Instanzen ergeben einen Antrag.
+
+### 7.2 Ablauf
+
+```text
+Agent tools/call ──▶ Regel: Freigabe nötig ──▶ Antrag (bestehend?) ──┬─ pending  → isError „Freigabe ausstehend“ (approvalId)
+                                                                    ├─ rejected → isError „Freigabe abgelehnt“ (+ Kommentar)
+                                                                    └─ approved → UPDATE … SET status='executed'
+                                                                                  WHERE status='approved' AND expires_at > now
+                                                                                  ├─ 1 Zeile → Ausführung (genau einmal)
+                                                                                  └─ 0 Zeilen → neuer Antrag
+Mensch (Admin-UI/-API) ──▶ approve/reject {comment} ──▶ Audit, Webhook approval.decided, Lauf-Ereignis
+```
+
+| Zustand | Bedeutung |
+|---|---|
+| `pending` | wartet; der identische Aufruf liefert denselben Antrag (kein Duplikat) |
+| `approved` | freigegeben, noch nicht ausgeführt |
+| `executed` | einmal ausgeführt; ein weiterer identischer Aufruf erzeugt einen **neuen** Antrag |
+| `rejected` | abgelehnt; bis zum Ablauf wiedererkannt (Agent sieht Ablehnung und Kommentar) |
+| `expired` | `expires_at` überschritten (offen oder freigegeben, aber nicht ausgeführt) |
+
+- **Ablauf:** `runs.approval_ttl_secs` (Standard 24 h, 60 s – 7 Tage), nie länger als der Lauf.
+- **Geänderte Argumente** → anderer Hash → neuer Antrag.
+- **Gesperrter oder abgelaufener Lauf:** keine Ausführung – `/mcp` liest den Laufzustand je
+  Aufruf aus der Datenbank (`run_revoked`), abgelaufene Kennungen werden vorher abgewiesen. Die
+  Admin-API lehnt das Freigeben dann mit `409` ab.
+- **Antwort an den Agenten** (Tool-Ergebnis, `isError: true`):
+  `_meta.aigw = {code: "approval_required", status: "pending", rule, approvalId, expiresAt}` bzw.
+  `{code: "approval_rejected", status: "rejected", rule, approvalId, comment}`. Der Text sagt dem
+  Modell, dass es nach der Freigabe denselben Aufruf mit identischen Argumenten wiederholen
+  soll. Die Status-Abfrage ist genau diese Wiederholung (kein Long-Poll, kein eigenes Werkzeug).
+- Speicherfehler → JSON-RPC-Fehler `approval_unavailable` (fail closed, keine Ausführung);
+  zu große Argumente → `approval_args_too_large`.
+- Die Ablehnung bleibt ein Sicherheitsereignis wie bisher (§5.4: Metrik
+  `aigw_run_policy_denials_total{decision="approval_required"}`, Webhook `run.policy_denied`,
+  Lauf-Ereignis `denied`); die Ausführung nach Freigabe nicht.
+
+### 7.3 Entscheiden (Vier-Augen-Prinzip)
+
+- Recht: wer Keys im Bereich des Antrags ändern darf (`admin`, `org-admin` der Organisation,
+  `team-admin` des Teams) – wie das Sperren von Läufen.
+- **Nicht** das Subjekt des Laufs (`subject`) und **nicht** der Inhaber des Keys
+  (`ApiKeySpec.user`); verglichen ohne Groß-/Kleinschreibung mit Nutzername
+  (`user:<name>`), Kennung und E-Mail der anfragenden Person. Admin-API-Keys zählen als die
+  Person, die sie angelegt hat (rekursiv, wie AIGW-106).
+- `canDecide`/`decideHint` in Liste und Detail zeigen der UI vorab, ob die Person entscheiden
+  darf; der Server prüft trotzdem (`403`).
+- Entscheiden ist Betrieb, keine Konfiguration: auch im Modus „nur YAML“ erlaubt.
+
+### 7.4 Admin-API
+
+| Methode | Pfad | Zweck |
+|---|---|---|
+| GET | `/admin/api/v1/approvals` | Liste (neueste zuerst): `open` (`true` offen, `false` erledigt), `status`, `runId`, `apiKey`, `team`, `server`, `tool`, Cursor |
+| GET | `/admin/api/v1/approvals/{id}` | Detail mit `arguments` (kanonisch), `argsHash`, Lauf, Agent, Subjekt, Auslöser, Einstufung, Regel, Ablauf, Entscheidung, Ausführung |
+| POST | `/admin/api/v1/approvals/{id}/approve` | freigeben `{comment?}` |
+| POST | `/admin/api/v1/approvals/{id}/reject` | ablehnen `{comment?}` |
+
+Lesen: jede Rolle im Bereich (Team bzw. Organisation des Keys, Filter in SQL). Audit:
+`kind: approval`, `action: approve|reject` mit Hash und Kommentar (nie Argumente).
+
+### 7.5 Benachrichtigung, Metriken, Zeitleiste
+
+- **Webhooks** (`events.webhooks`, z. B. für Teams- oder Jira-Anbindung):
+  `approval.requested` (`approvalId`, `status`, `runId`, `apiKeyId`, `apiKey`, `team`,
+  `organization`, `subject`, `agent`, `triggerRef`, `server`, `tool`, `argsHash`, `source`,
+  `effect`, `rule`, `reason`, `requestId`, `createdAtMs`, `expiresAtMs`, `adminPath`) und
+  `approval.decided` (`approvalId`, `status`, `decision`, `decidedBy`, `comment`, Lauf-/Key-
+  Angaben, `server`, `tool`, `argsHash`). **Ohne Argumente** – die sieht nur, wer in der
+  Admin-API/UI angemeldet ist (`adminPath` = `/admin/approvals?id=…`).
+- **Metriken:** `aigw_run_approvals_total{event="requested|approved|rejected|executed"}`,
+  `aigw_run_approvals_deduplicated_total` (identische Wiederholung eines offenen Antrags).
+- **Lauf-Ereignisse** (`run_event`, gleiche Transaktion wie der Zustandswechsel):
+
+| Art | Wann | `data` |
+|---|---|---|
+| `approval-requested` | Antrag angelegt | `approvalId`, `argsHash`, `rule`, `source`, `effect`, `expiresAt`; `request_id` = auslösender Aufruf |
+| `approval-decided` | freigegeben/abgelehnt | `approvalId`, `decision` (`approved`/`rejected`), `argsHash`; `actor` = Entscheider |
+| `approval-executed` | genau einmal ausgeführt | `approvalId`, `argsHash`; `request_id` = ausführender Aufruf (Request-Log) |
+
+Danach folgt wie bei jedem Aufruf das Ereignis `tool-call` mit Ergebnisklasse.
+
+### 7.6 Datenmodell (Migration 0018)
+
+`tool_approval`: `id`, `binding` (`run:<id>` bzw. `key:<id>`), Lauf, Key (ID, Name, Inhaber),
+Team, Organisation, Subjekt, Agent, Auslöser, Server, Tool, `arguments` (kanonisch),
+`args_hash`, Einstufung, Regel, Begründung, auslösende Request-ID, `status`, `created_at`,
+`expires_at`, Entscheidung (`decided_at`, `decided_by`, `decision_comment`), Ausführung
+(`executed_at`, `executed_request_id`). Eindeutiger Teilindex
+`(binding, server, tool, args_hash) WHERE status = 'pending'`. Aufgeräumt mit den Läufen
+(`runs.retention_days`).
 
 ## 8. Eingebautes Egress-Werkzeug `web_fetch` (AIGW-133)
 
@@ -434,8 +543,8 @@ anhand der Einstufung.
   Text kann im Ergebnis landen. Das ist kein Sicherheitsmangel: Der Inhalt gilt ohnehin als
   `untrusted`.
 - Keine Zeichensatzerkennung aus `<meta charset>`; ohne Angabe im Header gilt UTF-8.
-- Admin-UI: Transport `builtin` ist noch nicht im Formular wählbar (Anlage per API/GitOps;
-  Ausbau mit AIGW-136).
+- Admin-UI: Transport `builtin` ist im MCP-Server-Formular wählbar (Name `aigw` und URL
+  `builtin:aigw` werden gesetzt, keine Anmeldung, Einstufung fest; AIGW-136).
 
 ## 8a. Egress-Proxy (AIGW-138)
 
@@ -605,11 +714,28 @@ Betrieb, Updates, GitOps und Beobachtung einheitlich. Für kleine Installationen
 gemeinsame Betrieb (Standard) zulässig. Betriebsrezept: `docs/betrieb/installation.md`
 Abschnitt „Getrennter Betrieb“.
 
-## 11. UI: Läufe, Freigaben, Einstufung (AIGW-136) – Platzhalter
+## 11. UI: Läufe, Freigaben, Einstufung (AIGW-136)
 
-Admin-API und OpenAPI-Typen (`Run`, `RunDetail`, `RunEventInfo`, `ToolClassification`) stehen.
-Seite **„Läufe“** und Lauf-Detail mit Zeitleiste kamen mit AIGW-139 (§14.5); offen sind die
-Freigaben-Seite und die Einstufung im MCP-Server-Formular.
+Admin-API und OpenAPI-Typen (`Run`, `RunDetail`, `RunEventInfo`, `ToolClassification`,
+`Approval`, `ApprovalList`, `ApprovalDecision`) stehen. Seite **„Läufe“** und Lauf-Detail mit
+Zeitleiste kamen mit AIGW-139 (§14.5).
+
+
+- **Freigaben** (`/admin/approvals`, Navigation „Gateway“): Reiter „Offen“ mit einer Karte je
+  Antrag – Tool (`server__tool`), Lauf (Link zum Lauf-Detail `/admin/runs/{id}`), Agent, Subjekt, Auslöser, Key/
+  Team/Inhaber, Regel, Einstufung, SHA-256 (kopierbar), Ablauf, Argumente lesbar (JSON);
+  „Freigeben …“/„Ablehnen …“ mit Kommentar (Dialog zeigt Argumente und Hash noch einmal). Darf
+  die angemeldete Person nicht entscheiden (Vier-Augen-Prinzip, fehlendes Recht), steht statt
+  der Buttons der Grund (`decideHint`). Reiter „Erledigt“ als Tabelle, filterbar nach Zustand,
+  Detail im Seitenblatt. Direktlink `?id=…` (aus dem Webhook).
+- **Einstufung im MCP-Server-Formular:** Quelle und Wirkung als Server-Standard (leer =
+  `untrusted` + `write`) und Regeln je Tool-Muster (Glob je Zeile, `!muster`, Quelle und/oder
+  Wirkung; erste passende Regel gilt). Tabelle: Spalte „Einstufung“. Transport `builtin`
+  wählbar (siehe §8).
+- **Tool-Inventar:** Einstufung (`classification`) als Abzeichen bei Gateway-MCP-Tools.
+- **Zeitleiste im Lauf-Detail:** Freigabe-Ereignisse (`approval-requested`, `approval-decided`,
+  `approval-executed`) mit eigener Farbe und Bezeichnung, Hash/Entscheidung und Sprung zur
+  Freigabe (`/admin/approvals?id=…`).
 
 ## 12. Offene Punkte
 
@@ -618,7 +744,9 @@ Freigaben-Seite und die Einstufung im MCP-Server-Formular.
   `tainted`).
 - Kurzes Zeitfenster zwischen Not-Aus und gleichzeitig ausgestellter Kennung (Ausstellung
   wenige Millisekunden vor dem Not-Aus, Eintrag danach) – Gegenmittel: Key sperren.
-- Läufe in GitOps sind bewusst kein Ressourcentyp (Laufzeitdaten).
+- Läufe in GitOps sind bewusst kein Ressourcentyp (Laufzeitdaten); Freigabeanträge ebenso.
+- Freigaben: Long-Poll/Status-Werkzeug für Agenten (heute: identischen Aufruf wiederholen),
+  Argumente optional im Webhook (heute bewusst nicht), mehrstufige Freigaben (zwei Personen).
 
 ## 13. Tests
 
@@ -631,6 +759,22 @@ Freigaben-Seite und die Einstufung im MCP-Server-Formular.
   `requireRun` an der Freigabe.
 - `aigw-store/tests/runs.rs` (SQLite, Postgres): Anlegen, Flags, Ereignisse, Zähler,
   Sperren, Not-Aus, Liste/Bereiche/Cursor, Aufräumen, neue Spalten an Ressourcen.
+- `aigw-core` (Unit): RFC-8785-Kanonisierung (Beispiele aus dem RFC, UTF-16-Sortierung,
+  ECMAScript-Zahlen), SHA-256, Zustände.
+- `aigw-store/tests/approvals.rs` (SQLite, Postgres): Wiedererkennen statt Duplikat (auch
+  gleichzeitig), Entscheidung nur einmal, Verbrauch genau einmal bei 8 gleichzeitigen Versuchen,
+  neuer Antrag danach, Ablehnung wiedererkannt, Ablauf, Ereignisse, Liste/Bereiche/Cursor,
+  Aufräumen.
+- `aigw-proxy/tests/mcp.rs` (`approval_bound_to_argument_hash_executes_once`): Antrag über
+  `/mcp`, gleiche Argumente anders geschrieben → derselbe Antrag, geänderte → neuer, Webhook
+  ohne Argumente, Freigabe → genau eine Ausführung mit den gespeicherten Argumenten, danach
+  neuer Antrag, Ablehnung mit Kommentar, gesperrter Lauf führt nicht aus, Metriken.
+- `aigw-admin/tests/approvals_api.rs` (SQLite, Postgres): Liste/Filter/Cursor, Detail,
+  Kommentar-Prüfung, Vier-Augen-Prinzip (Subjekt, Inhaber, Admin-Key als zweite Person),
+  `409` bei Doppelentscheidung und gesperrtem Lauf, Audit, Webhook, Metrik.
+- `ui/e2e/tests/aigw132.spec.js`: Antrag über `/mcp` (eingebautes `web_fetch`), Seite
+  „Freigaben“ mit Hash und Vier-Augen-Hinweis, Freigabe mit Kommentar, genau einmal
+  ausgeführt, „Erledigt“-Filter; Einstufung im MCP-Server-Formular.
 - `aigw-admin/tests/runs_api.rs` (SQLite, Postgres): Liste, Detail, Sperren, Audit,
   Prüfungen von `classification`/`when`/`appliesTo`.
 - `aigw-store/tests/run_trace.rs` (SQLite-Datei, Postgres): Zeitleiste gemischt und sortiert,

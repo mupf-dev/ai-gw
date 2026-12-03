@@ -469,7 +469,16 @@ fn serve(
                 .with_currency(&config.billing.currency)
                 .with_workload_issuers(
                     config.auth.jwt.issuers.iter().map(|i| i.name.clone()).collect(),
-                ),
+                )
+                // AIGW-132: Entscheidungen über Freigabeanträge (Metrik, `approval.decided`).
+                .with_approval_hooks(aigw_admin::ApprovalHooks {
+                    metrics: run_service.as_ref().map(|r| r.metrics()),
+                    emit: runtime_state.event_dispatcher().map(|events| {
+                        std::sync::Arc::new(move |name: &str, data: serde_json::Value| {
+                            events.emit(aigw_webhook::Event::new(name, data));
+                        }) as aigw_admin::EventEmitter
+                    }),
+                }),
         )
         .merge(aigw_admin::gitops::router(
             aigw_admin::gitops::GitopsState {
@@ -619,14 +628,22 @@ fn run_service(
         std::sync::Arc::new(rt.store.clone());
     let mut svc = aigw_proxy::runs::RunService::new(settings, signer, store);
     if let Some(events) = rt.event_dispatcher() {
-        svc = svc.with_denial_hook(std::sync::Arc::new(
-            move |d: &aigw_proxy::runs::RunDenial| {
-                events.emit(aigw_webhook::Event::new(
-                    "run.policy_denied",
-                    serde_json::to_value(d).unwrap_or_default(),
-                ));
-            },
-        ));
+        let approvals = events.clone();
+        svc = svc
+            .with_denial_hook(std::sync::Arc::new(
+                move |d: &aigw_proxy::runs::RunDenial| {
+                    events.emit(aigw_webhook::Event::new(
+                        "run.policy_denied",
+                        serde_json::to_value(d).unwrap_or_default(),
+                    ));
+                },
+            ))
+            // AIGW-132: `approval.requested` (Teams/Jira-Anbindung über Webhooks).
+            .with_approval_hook(std::sync::Arc::new(
+                move |name: &str, data: serde_json::Value| {
+                    approvals.emit(aigw_webhook::Event::new(name, data));
+                },
+            ));
     }
     Some(std::sync::Arc::new(svc))
 }

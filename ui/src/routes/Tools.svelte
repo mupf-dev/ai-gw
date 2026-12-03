@@ -293,6 +293,7 @@
       <Badge mono tone="outline">{t.kind}</Badge>
       <Badge mono tone={t.origin === 'client' ? 'neutral' : 'accent'}>{t.origin === 'client' ? 'Client' : `MCP ${t.origin}`}</Badge>
       {#if t.gatewayMcp}<Badge tone="info">Gateway-MCP</Badge>{/if}
+      {#if t.classification}<span data-testid="tool-classification" class="contents"><Badge mono tone="outline">{t.classification.source}</Badge><Badge mono tone={t.classification.effect === 'read' ? 'outline' : 'warning'}>{t.classification.effect}</Badge></span>{/if}
       {#if t.changed}<Badge tone="warning" icon="alert">geändert</Badge>{/if}
       {#if t.suspicious.length}<Badge tone="danger" icon="alert">verdächtig</Badge>{/if}
     </span>
@@ -439,6 +440,7 @@
         {#if t.changed}<Badge tone="warning" icon="alert">geändert {ts(t.changedAt)}</Badge>{/if}
         {#if t.suspicious.length}<Badge tone="danger" icon="alert">verdächtig: {t.suspicious.join(', ')}</Badge>{/if}
         {#if t.gatewayMcp}<Badge tone="info">Gateway-MCP</Badge>{/if}
+        {#if t.classification}<Badge mono tone="outline">Quelle {t.classification.source}</Badge><Badge mono tone={t.classification.effect === 'read' ? 'outline' : 'warning'}>Wirkung {t.classification.effect}</Badge>{/if}
       </div>
       {#if t.changed && writable(t)}
         <div><Button size="sm" icon="check" onclick={() => acknowledge(t)} data-testid="tool-acknowledge">Änderung bestätigen</Button></div>

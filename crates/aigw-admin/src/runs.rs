@@ -393,7 +393,7 @@ fn parse_id(id: &str) -> Result<Id, Problem> {
 }
 
 /// Geltungsbereiche einer eingeschränkten Rolle (`None`: alles lesbar).
-fn scopes(p: &Principal) -> Option<Vec<RunScope>> {
+pub(crate) fn scopes(p: &Principal) -> Option<Vec<RunScope>> {
     if p.can(Permission::Read, &Target::Global) {
         return None;
     }

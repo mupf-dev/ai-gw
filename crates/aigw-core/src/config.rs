@@ -126,6 +126,9 @@ pub struct RunsConfig {
     pub require_run: Option<bool>,
     /// Eingebaute Regeln (fehlend: laut Profil).
     pub rules: RunRulesConfig,
+    /// Gültigkeit eines Freigabeantrags in Sekunden (AIGW-132; Standard 24 h, höchstens 7
+    /// Tage; nie länger als der Lauf). Bis dahin muss entschieden und ausgeführt sein.
+    pub approval_ttl_secs: u64,
 }
 
 impl Default for RunsConfig {
@@ -139,6 +142,7 @@ impl Default for RunsConfig {
             profile: RunProfile::Compat,
             require_run: None,
             rules: RunRulesConfig::default(),
+            approval_ttl_secs: 24 * 3600,
         }
     }
 }
@@ -154,6 +158,9 @@ impl RunsConfig {
         }
         if !(100..=60_000).contains(&self.sync_interval_ms) {
             return Err("runs.sync_interval_ms: 100–60000".into());
+        }
+        if !(60..=7 * 24 * 3600).contains(&self.approval_ttl_secs) {
+            return Err("runs.approval_ttl_secs: 60 Sekunden bis 7 Tage".into());
         }
         Ok(())
     }

@@ -391,7 +391,7 @@ fn pending_view(
 /// die sie angelegt hat (rekursiv bis zu einem Nutzer). Keys, die der Bootstrap-Admin bzw. die
 /// Startkonfiguration angelegt hat, gelten als eigene Person (sie werden in der Einrichtung an
 /// verschiedene Halter ausgegeben; der Bootstrap-Zugang endet mit dem ersten Admin-Key).
-async fn person_of(st: &AdminState, p: &Principal) -> Result<String, Problem> {
+pub(crate) async fn person_of(st: &AdminState, p: &Principal) -> Result<String, Problem> {
     let mut subject = p.subject.clone();
     for _ in 0..8 {
         let Some(name) = subject.strip_prefix("admin-key:") else {
