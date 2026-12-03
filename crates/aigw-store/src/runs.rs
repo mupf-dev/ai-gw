@@ -410,12 +410,14 @@ impl Store {
         if let Some(r) = &q.trigger_ref {
             match r.strip_suffix('*') {
                 Some(prefix) => {
-                    // Präfix ohne LIKE-Sonderzeichen (Bereichsabfrage, nutzt den Index).
+                    // Präfix ohne LIKE-Sonderzeichen und unabhängig von der Sortierfolge.
+                    // Länge als Literal (Zahl aus dem Code; Postgres kennt kein
+                    // substr(text, int, bigint)).
+                    let n = prefix.chars().count();
                     let _ = write!(
                         sql,
-                        " AND trigger_ref >= {} AND trigger_ref < {}",
-                        query.arg(Val::text(prefix)),
-                        query.arg(Val::text(format!("{prefix}\u{10FFFF}")))
+                        " AND substr(trigger_ref, 1, {n}) = {}",
+                        query.arg(Val::text(prefix))
                     );
                 }
                 None => {
