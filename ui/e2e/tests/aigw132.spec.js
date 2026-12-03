@@ -44,13 +44,20 @@ async function mcpSession(request, key, run) {
 }
 
 async function issueRun(request, key, subject) {
-  const r = await request.fetch('/v1/runs', {
-    method: 'POST',
-    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    data: JSON.stringify({ agent: 'claude-code', subject, trigger: { kind: 'ticket', ref: `OPS-${RUN}` } }),
-  });
-  expect(r.status(), await r.text()).toBe(201);
-  return r.json();
+  // Neue Keys gelten erst nach dem Hot Reload – bis dahin 401.
+  let body;
+  await expect
+    .poll(async () => {
+      const r = await request.fetch('/v1/runs', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+        data: JSON.stringify({ agent: 'claude-code', subject, trigger: { kind: 'ticket', ref: `OPS-${RUN}` } }),
+      });
+      if (r.status() === 201) body = await r.json();
+      return r.status();
+    }, { timeout: 15_000 })
+    .toBe(201);
+  return body;
 }
 
 test('Freigaben: Antrag über /mcp, Vier-Augen-Hinweis, freigeben mit Kommentar, genau einmal ausgeführt', async ({ page, request }) => {
