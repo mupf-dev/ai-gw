@@ -904,7 +904,7 @@ impl Directory {
 
     /// Ziel einer Anfrage für die Rechteprüfung: das Team, ohne Team die Organisation (nur
     /// an sie gebundene Rollen, F146), ganz ohne Key global.
-    fn target_of(&self, team_id: Option<&str>, org_id: Option<&str>) -> Target {
+    pub(crate) fn target_of(&self, team_id: Option<&str>, org_id: Option<&str>) -> Target {
         if let Some(t) = team_id.and_then(|id| self.teams.get(id)) {
             return Target::in_team(t.organization.clone(), t.name.clone());
         }
@@ -1670,14 +1670,19 @@ pub(crate) async fn top(
 
 /// Darf `p` die Client-Adresse dieser Anfrage sehen? Wie Payloads nur `admin`/`auditor`
 /// (F147).
-fn may_see_ip(p: &Principal, row: &RequestLogRow, dir: &Directory) -> bool {
+pub(crate) fn may_see_ip(p: &Principal, row: &RequestLogRow, dir: &Directory) -> bool {
     p.can(
         Permission::ReadPayload,
         &dir.target_of(row.team_id.as_deref(), row.organization_id.as_deref()),
     )
 }
 
-fn item(row: RequestLogRow, has_payload: bool, dir: &Directory, show_ip: bool) -> RequestLogItem {
+pub(crate) fn item(
+    row: RequestLogRow,
+    has_payload: bool,
+    dir: &Directory,
+    show_ip: bool,
+) -> RequestLogItem {
     let name = |m: Option<&String>, f: &dyn Fn(&str) -> Option<String>| m.and_then(|id| f(id));
     RequestLogItem {
         api_key: name(row.api_key_id.as_ref(), &|id| {

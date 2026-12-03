@@ -23,6 +23,7 @@ export type PageId =
   | 'mcp'
   | 'costs'
   | 'logs'
+  | 'runs'
   | 'audit'
   | 'settings'
   | 'config'
@@ -73,6 +74,7 @@ export const PAGES: Record<PageId, Page> = {
   mcp: { ...p('mcp', '/mcp', 'MCP-Server', 'network', 'Angebundene MCP-Server mit Verbindungszustand (verbunden, gestört, unbenutzt, deaktiviert), Fehlern und Fehlversuchen.', true, 'tools model context protocol status'), needsAuth: true },
   costs: { ...p('costs', '/costs', 'Kosten', 'trend-up', 'Kostenanalyse: Verlauf gestapelt nach Team, Modell, Anbieter oder Key, Vergleich mit der Vorperiode, Kosten je Anfrage und Token, Ersparnis durch Caching, Plugin-Kosten, Budget-Prognosen und Chargeback-Export (CSV/JSON).', true, 'finops kosten chargeback budget prognose export showback ersparnis'), needsAuth: true },
   logs: { ...p('logs', '/logs', 'Logs', 'list', 'Request-Explorer: Filter nach Status, Modell, Key, Team und Zeitraum; Detailansicht mit Request, Response, Fallback-Versuchen und Zeitleiste.', true, 'requests traces explorer'), needsAuth: true },
+  runs: { ...p('runs', '/runs', 'Läufe', 'activity', 'Agentenläufe mit Laufkennung: Zustand (tainted/sensitive), Ablehnungen, Sperren und Not-Aus; Zeitleiste je Lauf mit LLM- und Tool-Aufrufen, Egress und Export.', true, 'run lauf agent trace zeitleiste taint not-aus traceability'), needsAuth: true },
   audit: { ...p('audit', '/audit', 'Audit', 'clipboard', 'Änderungsprotokoll der Steuerungsebene: wer hat wann was geändert (Vorher/Nachher), Filter, Export als JSON Lines.', true, 'änderungen protokoll compliance siem'), needsAuth: true },
   settings: p('settings', '/settings', 'Einstellungen', 'settings', 'Anmeldung und Rollen, Darstellung, Datenquelle (Mock-Modus), Hinweis auf GitOps (YAML-Import/-Export).', true, 'theme darstellung mock'),
   config: { ...p('config', '/config', 'YAML-Import/-Export', 'file-text', 'Ressourcen als YAML-Manifeste exportieren (gesamt, je Art, Organisation, Team oder Ressource) und mit Trockenlauf, Diff und Bestätigung importieren.', true, 'gitops yaml export import apply diff manifest'), needsAuth: true },
@@ -83,7 +85,7 @@ export const NAV: NavGroup[] = [
   { items: [PAGES.overview, PAGES.playground] },
   { label: 'Gateway', items: [PAGES.models, PAGES.providers, PAGES.secrets, PAGES.prices, PAGES.guardrails, PAGES.tools, PAGES.cache, PAGES.mcp] },
   { label: 'Zugriff', items: [PAGES.keys, PAGES.teams, PAGES.limits, PAGES['admin-keys']] },
-  { label: 'Beobachten', items: [PAGES.costs, PAGES.logs, PAGES.audit] },
+  { label: 'Beobachten', items: [PAGES.costs, PAGES.logs, PAGES.runs, PAGES.audit] },
 ];
 
 export const NAV_FOOTER: Page[] = [PAGES.config, PAGES.settings];
@@ -92,18 +94,19 @@ export const NAV_FOOTER: Page[] = [PAGES.config, PAGES.settings];
  * Detailseiten (D8/F136): Pfad → Bereichsseite (Navigation, Titel, Anmeldung) und Art des Objekts.
  * Der Name steht URL-kodiert im letzten Segment.
  */
-export type DetailKind = 'key' | 'team' | 'organization' | 'model-group' | 'deployment';
+export type DetailKind = 'key' | 'team' | 'organization' | 'model-group' | 'deployment' | 'run';
 export const DETAIL_ROUTES: { re: RegExp; page: PageId; kind: DetailKind }[] = [
   { re: /^\/keys\/([^/]+)$/, page: 'keys', kind: 'key' },
   { re: /^\/teams\/([^/]+)$/, page: 'teams', kind: 'team' },
   { re: /^\/organizations\/([^/]+)$/, page: 'teams', kind: 'organization' },
   { re: /^\/models\/([^/]+)$/, page: 'models', kind: 'model-group' },
   { re: /^\/deployments\/([^/]+)$/, page: 'models', kind: 'deployment' },
+  { re: /^\/runs\/([^/]+)$/, page: 'runs', kind: 'run' },
 ];
 
 /** Pfad einer Detailseite. */
 export function detailPath(kind: DetailKind, name: string): string {
-  const base = { key: '/keys', team: '/teams', organization: '/organizations', 'model-group': '/models', deployment: '/deployments' }[kind];
+  const base = { key: '/keys', team: '/teams', organization: '/organizations', 'model-group': '/models', deployment: '/deployments', run: '/runs' }[kind];
   return `${base}/${encodeURIComponent(name)}`;
 }
 

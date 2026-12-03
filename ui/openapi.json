@@ -8819,6 +8819,33 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Ausgestellt ab (RFC 3339, einschließlich).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ausgestellt vor (RFC 3339, ausschließlich).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "denied",
+            "in": "query",
+            "description": "Nur Läufe mit (`true`) bzw. ohne (`false`) Ablehnungen.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -8985,6 +9012,203 @@
           },
           "403": {
             "description": "Keine Berechtigung",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/runs/{id}/trace": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Zeitleiste eines Laufs: Lauf-Ereignisse und Request-Log (LLM- und MCP-Aufrufe) gemeinsam,\nälteste zuerst, paginiert.",
+        "operationId": "get_run_trace",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Lauf-ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Seitengröße (1–1000, Standard 200).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Fortsetzung (`nextCursor` der vorigen Seite).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Arten, Komma-getrennt (z. B. `llm,tool-call,denied`); ohne Angabe alle.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Seite der Zeitleiste",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunTrace"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ungültige Parameter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/runs/{id}/trace/export": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Export der Zeitleiste (JSON oder NDJSON, höchstens 100 000 Einträge) – auditiert.",
+        "operationId": "export_run_trace",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Lauf-ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "description": "`json` oder `ndjson` (Standard).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Format des Exports.",
+              "enum": [
+                "json",
+                "ndjson"
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Arten, Komma-getrennt; ohne Angabe alle.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Zeitleiste als Datei (`format=json`: `{run, items}`; `format=ndjson`: je Zeile ein RunTraceEntry, erste Zeile `kind: run`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunTrace"
+                }
+              },
+              "application/x-ndjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunTraceEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ungültige Parameter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -18634,7 +18858,8 @@
           "sensitive",
           "toolCalls",
           "llmCalls",
-          "denied"
+          "denied",
+          "traceId"
         ],
         "properties": {
           "agent": {
@@ -18755,6 +18980,10 @@
             "type": "integer",
             "format": "int64",
             "description": "Tool-Aufrufe über `/mcp`."
+          },
+          "traceId": {
+            "type": "string",
+            "description": "OpenTelemetry-Trace des Laufs (32 Hex-Zeichen = `run_id` ohne Bindestriche, AIGW-139)."
           },
           "trigger": {
             "$ref": "#/components/schemas/RunTriggerInfo",
@@ -18934,6 +19163,119 @@
           "active",
           "revoked",
           "expired"
+        ]
+      },
+      "RunTrace": {
+        "type": "object",
+        "description": "Seite der Zeitleiste.",
+        "required": [
+          "run",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunTraceEntry"
+            },
+            "description": "Einträge (älteste zuerst)."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Fortsetzung."
+          },
+          "run": {
+            "$ref": "#/components/schemas/Run",
+            "description": "Lauf."
+          }
+        }
+      },
+      "RunTraceEntry": {
+        "type": "object",
+        "description": "Eintrag der Zeitleiste eines Laufs.",
+        "required": [
+          "id",
+          "runId",
+          "at",
+          "kind",
+          "source"
+        ],
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Akteur (Sperren)."
+          },
+          "at": {
+            "type": "string",
+            "description": "Zeitpunkt."
+          },
+          "data": {
+            "type": "object",
+            "description": "Metadaten des Ereignisses (Einstufung, Entscheidung, Regel, Quelle, Bytes …; nie Inhalte)."
+          },
+          "id": {
+            "type": "string",
+            "description": "Ereignis- bzw. Request-ID (UUIDv7, zeitlich sortierbar)."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Art: Ereignisart (`issued`, `revoked`, `tainted`, `sensitive`, `denied`, `tool-call`,\n`egress`, Arten neuerer Versionen z. B. Freigaben) bzw. `llm`/`mcp` (Request-Log).\nUnbekannte Arten sind generisch darzustellen."
+          },
+          "request": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RequestLogItem",
+                "description": "Zugehörige Anfrage (Modell, Tokens, Kosten, Guardrail-Treffer, Status, Dauer) – bei\n`llm`/`mcp` und bei Ereignissen mit `requestId`, sofern noch im Request-Log und lesbar.\n`hasPayload` wird hier nicht ermittelt (immer `false`; Detail im Log-Explorer)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requestId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Request-ID (Sprung in den Log-Explorer)."
+          },
+          "runId": {
+            "type": "string",
+            "description": "Lauf."
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "MCP-Server (bei `egress`: `egress`)."
+          },
+          "source": {
+            "$ref": "#/components/schemas/RunTraceSource",
+            "description": "Herkunft."
+          },
+          "tool": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Tool (bei `egress`: Ziel `host:port`)."
+          }
+        }
+      },
+      "RunTraceSource": {
+        "type": "string",
+        "description": "Herkunft eines Zeitleisten-Eintrags.",
+        "enum": [
+          "event",
+          "request-log",
+          "run"
         ]
       },
       "RunTriggerInfo": {

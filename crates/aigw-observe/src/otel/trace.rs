@@ -7,6 +7,12 @@
 //!   W3C-`traceparent` aus dem Feld `otel.traceparent` (Trace-ID, Eltern-Span, ggf.
 //!   Sampling-Flag) oder beginnt einen neuen Trace. Die Sampling-Entscheidung fällt einmal
 //!   hier (Kopf-Sampling) und gilt für alle Kind-Spans.
+//! - **Lauf-Trace** (AIGW-139, `observe.otlp.traces.per_run`): Trägt ein Wurzel-Span das Feld
+//!   `otel.run_id` (geprüfte Laufkennung), gehört er zum Trace des Laufs – Trace-ID = `run_id`,
+//!   Eltern-Span = Lauf-Span ([`aigw_core::runs::run_span_id`]); `otel.run_root = true` ist der
+//!   Lauf-Span selbst (bei der Ausstellung). Ein eingehender `traceparent` steht dann nur als
+//!   Attribut `aigw.client.traceparent` am Span. Sampling deterministisch nach Trace-ID, also für
+//!   alle Spans eines Laufs auf allen Instanzen gleich.
 //! - **Nicht gesampelte** Spans tragen nur ihren Kontext (für die Weitergabe von
 //!   `traceparent` mit Flag `00`), sammeln keine Attribute und werden nicht exportiert.
 //! - **Fertige Spans** gehen per `try_send` in einen begrenzten Kanal; voll → verwerfen und
@@ -141,6 +147,13 @@ pub(crate) fn parse_traceparent(s: &str) -> Option<TraceParent> {
     })
 }
 
+/// `run_id` aus `otel.run_id` (UUID mit oder ohne Bindestriche).
+fn parse_run_id(s: &str) -> Option<aigw_core::resource::Id> {
+    aigw_core::resource::Id::parse_str(s.trim())
+        .ok()
+        .filter(|u| !u.is_nil())
+}
+
 /// Kontext eines Spans (auch nicht gesampelter) in den Extensions der Registry.
 #[derive(Debug, Clone, Copy)]
 struct SpanCtx {
@@ -169,6 +182,8 @@ struct Fields {
     status: Option<StatusCode>,
     status_message: Option<String>,
     traceparent: Option<String>,
+    run_id: Option<String>,
+    run_root: bool,
     message: Option<String>,
     attrs: Vec<KeyValue>,
 }
@@ -198,6 +213,7 @@ impl Visit for Fields {
             }
             "otel.status_message" => self.status_message = Some(value.to_owned()),
             "otel.traceparent" => self.traceparent = Some(value.to_owned()),
+            "otel.run_id" => self.run_id = Some(value.to_owned()),
             "message" => self.message = Some(value.to_owned()),
             name => self.set(name, AnyValue::Str(value.to_owned())),
         }
@@ -219,6 +235,10 @@ impl Visit for Fields {
     }
 
     fn record_bool(&mut self, field: &Field, value: bool) {
+        if field.name() == "otel.run_root" {
+            self.run_root = value;
+            return;
+        }
         self.set(field.name(), AnyValue::Bool(value));
     }
 
@@ -243,6 +263,7 @@ struct Tracer {
     parent_based: bool,
     accept_traceparent: bool,
     propagate: bool,
+    per_run: bool,
     tx: mpsc::Sender<SpanData>,
     metrics: Arc<OtlpMetrics>,
 }
@@ -395,6 +416,7 @@ impl TraceActivator {
             parent_based: t.parent_based,
             accept_traceparent: t.accept_traceparent,
             propagate: t.propagate,
+            per_run: t.per_run,
             tx,
             metrics: Arc::clone(&metrics),
         });
@@ -461,6 +483,7 @@ where
             .parent()
             .and_then(|p| p.extensions().get::<SpanCtx>().copied());
         let mut fields = Fields::default();
+        let mut own_span_id = None;
         let (trace_id, parent_span_id, sampled) = match parent {
             Some(p) => {
                 if p.sampled {
@@ -470,23 +493,46 @@ where
             }
             None => {
                 attrs.record(&mut fields);
-                let incoming = if tracer.accept_traceparent {
-                    fields.traceparent.as_deref().and_then(parse_traceparent)
+                let run = if tracer.per_run {
+                    fields.run_id.as_deref().and_then(parse_run_id)
                 } else {
                     None
                 };
-                match incoming {
-                    Some(tp) => {
-                        let sampled = if tracer.parent_based {
-                            tp.sampled
-                        } else {
-                            tracer.sample(&tp.trace_id)
-                        };
-                        (tp.trace_id, Some(tp.parent_id), sampled)
+                if let Some(run) = run {
+                    // Ein Trace je Lauf: eingehender Kontext nur als Attribut.
+                    if let Some(tp) = fields.traceparent.take()
+                        && parse_traceparent(&tp).is_some()
+                    {
+                        fields.set("aigw.client.traceparent", AnyValue::Str(tp));
                     }
-                    None => {
-                        let trace_id = new_trace_id();
-                        (trace_id, None, tracer.sample(&trace_id))
+                    let trace_id = aigw_core::runs::run_trace_id(run);
+                    let run_span = aigw_core::runs::run_span_id(run);
+                    let sampled = tracer.sample(&trace_id);
+                    if fields.run_root {
+                        own_span_id = Some(run_span);
+                        (trace_id, None, sampled)
+                    } else {
+                        (trace_id, Some(run_span), sampled)
+                    }
+                } else {
+                    let incoming = if tracer.accept_traceparent {
+                        fields.traceparent.as_deref().and_then(parse_traceparent)
+                    } else {
+                        None
+                    };
+                    match incoming {
+                        Some(tp) => {
+                            let sampled = if tracer.parent_based {
+                                tp.sampled
+                            } else {
+                                tracer.sample(&tp.trace_id)
+                            };
+                            (tp.trace_id, Some(tp.parent_id), sampled)
+                        }
+                        None => {
+                            let trace_id = new_trace_id();
+                            (trace_id, None, tracer.sample(&trace_id))
+                        }
                     }
                 }
             }
@@ -494,7 +540,7 @@ where
         let mut ext = span.extensions_mut();
         ext.insert(SpanCtx {
             trace_id,
-            span_id: new_span_id(),
+            span_id: own_span_id.unwrap_or_else(new_span_id),
             sampled,
             propagate: tracer.propagate,
         });
@@ -670,6 +716,81 @@ mod tests {
         );
     }
 
+    /// AIGW-139: Spans mit `otel.run_id` gehören zum Trace des Laufs (Trace-ID = run_id, Eltern =
+    /// Lauf-Span); der Lauf-Span selbst (`otel.run_root`) hat die abgeleitete Span-ID; ein
+    /// eingehender `traceparent` wird nur Attribut; Spans ohne Lauf bleiben eigene Traces.
+    #[test]
+    fn run_spans_share_one_trace_per_run() {
+        let shared: Shared = Arc::new(OnceLock::new());
+        let (tx, mut rx) = mpsc::channel(16);
+        shared
+            .set(Arc::new(Tracer {
+                ratio: 1.0,
+                parent_based: true,
+                accept_traceparent: true,
+                propagate: true,
+                per_run: true,
+                tx,
+                metrics: Arc::default(),
+            }))
+            .unwrap();
+        let layer = OtelLayer {
+            shared: Arc::clone(&shared),
+        }
+        .with_filter(OtelFilter {
+            shared: Arc::clone(&shared),
+        });
+        let sub = Registry::default().with(layer);
+        let run = aigw_core::resource::new_id();
+        let run_hex = run.simple().to_string();
+        tracing::subscriber::with_default(sub, || {
+            drop(tracing::info_span!(
+                target: TRACE_TARGET,
+                "run",
+                otel.run_id = run_hex.as_str(),
+                otel.run_root = true
+            ));
+            let req = tracing::info_span!(
+                target: TRACE_TARGET,
+                "request",
+                otel.run_id = run_hex.as_str(),
+                otel.traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+            );
+            req.in_scope(|| drop(tracing::info_span!(target: TRACE_TARGET, "auth")));
+            drop(req);
+            drop(tracing::info_span!(target: TRACE_TARGET, "plain"));
+        });
+        let mut spans = Vec::new();
+        while let Ok(s) = rx.try_recv() {
+            spans.push(s);
+        }
+        let by = |n: &str| spans.iter().find(|s| s.name == n).unwrap();
+        let trace = aigw_core::runs::run_trace_id(run);
+        let run_span = aigw_core::runs::run_span_id(run);
+        let root = by("run");
+        assert_eq!(root.trace_id, trace);
+        assert_eq!(root.span_id, run_span);
+        assert_eq!(root.parent_span_id, None);
+        assert!(
+            root.attributes
+                .iter()
+                .all(|kv| !kv.key.starts_with("otel."))
+        );
+        let req = by("request");
+        assert_eq!(req.trace_id, trace);
+        assert_eq!(req.parent_span_id, Some(run_span));
+        assert!(
+            req.attributes
+                .iter()
+                .any(|kv| kv.key == "aigw.client.traceparent")
+        );
+        let auth = by("auth");
+        assert_eq!(auth.trace_id, trace);
+        assert_eq!(auth.parent_span_id, Some(req.span_id));
+        assert_ne!(by("plain").trace_id, trace);
+        assert_eq!(hex(&trace), run_hex);
+    }
+
     #[test]
     fn ratio_sampling_is_deterministic_and_roughly_proportional() {
         let (tx, _rx) = mpsc::channel(1);
@@ -678,6 +799,7 @@ mod tests {
             parent_based: true,
             accept_traceparent: true,
             propagate: true,
+            per_run: true,
             tx,
             metrics: Arc::default(),
         };

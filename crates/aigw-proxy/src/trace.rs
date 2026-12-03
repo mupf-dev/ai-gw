@@ -33,9 +33,15 @@ fn ingress_name(f: WireFormat) -> &'static str {
     }
 }
 
-/// Wurzel-Span einer Chat-Anfrage.
-pub(crate) fn request_span(request_id: &str, ingress: WireFormat, headers: &HeaderMap) -> Span {
-    request_span_op(request_id, ingress, headers, "chat")
+/// Wurzel-Span einer Chat-Anfrage. `run`: Lauf mit gültig signierter Laufkennung – die
+/// Anfrage gehört dann zum Trace des Laufs (AIGW-139, `observe.otlp.traces.per_run`).
+pub(crate) fn request_span(
+    request_id: &str,
+    ingress: WireFormat,
+    headers: &HeaderMap,
+    run: Option<aigw_core::resource::Id>,
+) -> Span {
+    request_span_op(request_id, ingress, headers, "chat", run)
 }
 
 /// Wurzel-Span einer Anfrage mit GenAI-Operation `operation` (`chat`, `embeddings`,
@@ -45,7 +51,9 @@ pub(crate) fn request_span_op(
     ingress: WireFormat,
     headers: &HeaderMap,
     operation: &'static str,
+    run: Option<aigw_core::resource::Id>,
 ) -> Span {
+    let run = run.map(|r| r.simple().to_string());
     let traceparent = headers
         .get(TRACEPARENT)
         .and_then(|v| v.to_str().ok())
@@ -56,6 +64,7 @@ pub(crate) fn request_span_op(
         otel.name = operation,
         otel.kind = "server",
         otel.traceparent = traceparent,
+        otel.run_id = run.as_deref(),
         otel.status_code = Empty,
         gen_ai.operation.name = operation,
         gen_ai.system = Empty,
@@ -82,6 +91,31 @@ pub(crate) fn request_span_op(
         aigw.cache = Empty,
         aigw.guardrail_hits = Empty,
         aigw.run_id = Empty,
+    )
+}
+
+/// Lauf-Span (AIGW-139): Wurzel des Traces eines Laufs, bei der Ausstellung der Laufkennung
+/// erzeugt (Trace-ID = `run_id`, Span-ID = [`aigw_core::runs::run_span_id`]). Alle LLM- und
+/// MCP-Anfragen mit dieser Laufkennung hängen als Kinder daran.
+pub(crate) fn run_span(claims: &aigw_core::runs::RunClaims) -> Span {
+    let run = claims.run_id.simple().to_string();
+    let team = claims.team_id.map(|t| t.to_string());
+    tracing::info_span!(
+        target: TRACE_TARGET,
+        "run",
+        otel.name = "run",
+        otel.kind = "internal",
+        otel.run_id = run.as_str(),
+        otel.run_root = true,
+        aigw.run_id = %claims.run_id,
+        aigw.api_key_id = %claims.api_key_id,
+        aigw.team_id = team.as_deref(),
+        aigw.run.agent = claims.agent.as_deref(),
+        aigw.run.subject = claims.subject.as_deref(),
+        aigw.run.trigger.kind = claims.trigger_kind.as_str(),
+        aigw.run.trigger.ref = claims.trigger_ref.as_deref(),
+        aigw.run.trigger.trusted = claims.trusted,
+        aigw.run.expires_at = claims.expires_at,
     )
 }
 

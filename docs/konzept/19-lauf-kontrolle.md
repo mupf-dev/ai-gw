@@ -27,6 +27,7 @@ umstimmen. Standards sind konservativ (ohne Einstufung: `untrusted` + `write`).
 | AIGW-135 | Getrennter Betrieb: Rolle nur Tool-Gateway | §10 |
 | AIGW-136 | UI: Läufe, Freigaben, Einstufung | §11 (Platzhalter) |
 | AIGW-137 | Claude-Code-Anbindung (Rezept, `headersHelper`, e2e) | §2.4 (Grundlage) |
+| AIGW-139 | Traceability: ein Lauf lückenlos in einer Sicht (Zeitleiste, Export, OTel) | §14 |
 
 ## 1. Überblick
 
@@ -50,6 +51,11 @@ Agent ──POST /v1/runs (API-Key/JWT)──▶ Laufkennung (signiert, kurzlebi
 | `aigw-store/src/runs.rs` | Tabellen `run`, `run_event`; Abfragen und Sperren |
 | `aigw-admin/src/runs.rs` | Admin-API `/admin/api/v1/runs` |
 | `aigw/src/run_token.rs` | CLI `aigw run-token` |
+| `aigw-store/src/runs.rs` (`run_trace`) | Zeitleiste aus `run_event` + Request-Log (AIGW-139) |
+| `aigw-admin/src/runs.rs` (`/trace`, `/trace/export`) | Zeitleiste und Export (AIGW-139) |
+| `aigw-observe/src/otel/trace.rs` | ein OTel-Trace je Lauf (`otel.run_id`, AIGW-139) |
+| `ui/src/routes/Runs.svelte`, `ui/src/routes/runs/RunDetail.svelte` | Seite „Läufe“, Lauf-Detail mit Zeitleiste |
+| Migration `0017_run_trace` | `run_event` append-only (Trigger), Indizes für Suche und Zeitleiste |
 | Migration `0016_run_control` | `run`, `run_event`, `mcp_server.classification`, `mcp_grant.require_run`, `tool_policy.when_cond/applies_to`, `request_log.run_id` |
 
 ## 2. Laufkennung (AIGW-129)
@@ -289,14 +295,18 @@ Weitere Metriken: `aigw_run_tokens_issued_total`,
 - Zähler und `tool-call`/`denied`-Ereignisse werden gepuffert und mit dem Abgleich geschrieben
   (höchstens 100 000 im Puffer); Ausstellung, Sperre und Zustandswechsel synchron.
 - Aufräumen: Läufe, die vor mehr als `runs.retention_days` (30) abgelaufen sind, samt
-  Ereignissen (stündlich).
+  Ereignissen (stündlich); `0` = unbegrenzt aufbewahren (wie `observe.retention`).
+- **Append-only** (Migration 0017): Ein Trigger lehnt jedes `UPDATE` auf `run_event` ab
+  (SQLite `RAISE(ABORT)`, Postgres `RAISE EXCEPTION`); gelöscht wird nur über die Aufbewahrung.
 
 ### 6.1 Admin-API
 
 | Methode | Pfad | Zweck |
 |---|---|---|
-| GET | `/admin/api/v1/runs` | Liste: `apiKey`, `team`, `status` (`active|revoked|expired`), `tainted`, `sensitive`, `triggerRef` (Präfix mit `*`), `agent`, `subject`, Cursor |
+| GET | `/admin/api/v1/runs` | Liste: `apiKey`, `team`, `status` (`active|revoked|expired`), `tainted`, `sensitive`, `denied` (mit/ohne Ablehnungen), `triggerRef` (Präfix mit `*`), `agent`, `subject`, `from`/`to` (Ausstellung), Cursor |
 | GET | `/admin/api/v1/runs/{id}` | Detail: Flags, `flagSources` (Taint-Quellen), Zähler, `events` (≤ 1000) |
+| GET | `/admin/api/v1/runs/{id}/trace` | Zeitleiste (§14): `kind`, `limit` (≤ 1000), Cursor |
+| GET | `/admin/api/v1/runs/{id}/trace/export` | Export `format=json|ndjson`, `kind` – auditiert |
 | POST | `/admin/api/v1/runs/{id}/revoke` | sperren `{reason?}` |
 | POST | `/admin/api/v1/runs:revoke-all` | Not-Aus `{apiKey | team, reason?}` |
 
@@ -598,6 +608,8 @@ Abschnitt „Getrennter Betrieb“.
 ## 11. UI: Läufe, Freigaben, Einstufung (AIGW-136) – Platzhalter
 
 Admin-API und OpenAPI-Typen (`Run`, `RunDetail`, `RunEventInfo`, `ToolClassification`) stehen.
+Seite **„Läufe“** und Lauf-Detail mit Zeitleiste kamen mit AIGW-139 (§14.5); offen sind die
+Freigaben-Seite und die Einstufung im MCP-Server-Formular.
 
 ## 12. Offene Punkte
 
@@ -621,3 +633,99 @@ Admin-API und OpenAPI-Typen (`Run`, `RunDetail`, `RunEventInfo`, `ToolClassifica
   Sperren, Not-Aus, Liste/Bereiche/Cursor, Aufräumen, neue Spalten an Ressourcen.
 - `aigw-admin/tests/runs_api.rs` (SQLite, Postgres): Liste, Detail, Sperren, Audit,
   Prüfungen von `classification`/`when`/`appliesTo`.
+- `aigw-store/tests/run_trace.rs` (SQLite-Datei, Postgres): Zeitleiste gemischt und sortiert,
+  Anfragen mit Ereignis am Ereignis, unbekannte Ereignisart, Pagination, Filter, `UPDATE` auf
+  `run_event` scheitert, Suche nach Zeitraum/Ablehnungen/Agent/Subjekt.
+- `aigw-admin/tests/runs_api.rs`: `/trace` (Arten, Request-Details mit Guardrails, Cursor,
+  ungültige Art), Export NDJSON/JSON mit Audit, Suche, Rechte (fremdes Team: 404, eigenes Team: lesbar).
+- `aigw-observe` (Unit): Lauf-Span, Anfrage-Span und Kind-Span im Trace des Laufs, eingehender
+  `traceparent` nur Attribut, Spans ohne Lauf unberührt.
+- `ui/e2e/tests/aigw139.spec.js`: Liste mit Suche und Flags, Detail mit Zeitleiste/Filter/Export/
+  Log-Sprung/Trace-ID, Sperren (Wirkung 403) und Not-Aus je Key.
+
+## 14. Traceability (AIGW-139)
+
+Ziel: Ein Agentenlauf ist in **einer** Sicht lückenlos nachvollziehbar – vom Auslöser über jeden
+LLM- und Tool-Aufruf bis zur Sperre –, verknüpft über `run_id`. Herkunft: Kundenanforderung
+„alle Teile je Lauf verknüpft“.
+
+### 14.1 Datenquellen
+
+| Quelle | Inhalt | Verknüpfung |
+|---|---|---|
+| `run_event` (append-only) | `issued` (Auslöser), `revoked` (Akteur, Grund, Bereich), `tainted`/`sensitive` (Quelle: Server/Tool, `trigger`, `egress`), `denied` (Entscheidung, Regel, Einstufung, Zustand), `tool-call` (Einstufung, Ergebnis), `egress` (Ziel, Entscheidung, Bytes, Dauer), künftige Arten (Freigaben AIGW-132) | `run_id`; `request_id` → Request-Log |
+| Request-Log | LLM-Aufrufe: Modell, Anbieter, Tokens, Kosten, Guardrail-Treffer, Status, Dauer; MCP-Aufrufe: Status, Dauer, Fehlerklasse | `request_log.run_id` |
+| Egress-Proxy | je Verbindung ein `egress`-Ereignis (seit AIGW-138, über `RunControl::record`) | `run_id` aus der Laufkennung im `Proxy-Authorization` |
+
+Die Zeitleiste mischt beide Tabellen nach (Zeit, ID) – beide IDs sind UUIDv7. Eine Anfrage, auf die
+ein Ereignis verweist (`tool-call`, `denied`, Zustandswechsel), erscheint **nicht** einzeln,
+sondern hängt als `request` am Ereignis (so steht ein Tool-Aufruf mit Einstufung, Ergebnis **und**
+Dauer in einer Zeile). Übrige Anfragen erscheinen als Art `llm` bzw. `mcp` (MCP-Anfrage ohne
+Tool-Ereignis, z. B. unbekanntes Tool oder Limit).
+
+**Unbekannte Arten:** Die Zeitleiste liest die Art als Text. Arten, die eine neuere Version
+schreibt (z. B. Freigaben), erscheinen unverändert mit ihren Metadaten (`data`) und werden in der
+UI generisch dargestellt (Art als Badge, Metadaten als Schlüssel/Wert). Das bisherige Detail
+`GET /runs/{id}` überspringt sie (Typ `RunEventKind`).
+
+### 14.2 Admin-API
+
+- `GET /admin/api/v1/runs/{id}/trace?kind=&limit=&cursor=` → `{run, items, nextCursor}`.
+  `run` enthält `traceId`. `items[]` (`RunTraceEntry`): `id`, `runId`, `at`, `kind`, `source`
+  (`event` | `request-log`), `server`, `tool`, `requestId`, `actor`, `data`, `request`
+  (`RequestLogItem` wie im Log-Explorer; Client-Adresse nur für `admin`/`auditor`).
+  `kind`: Komma-Liste der Ereignisarten sowie `llm`, `mcp`; ohne Angabe alle.
+- `GET /admin/api/v1/runs/{id}/trace/export?format=ndjson|json&kind=` – Datei
+  (`Content-Disposition: attachment`), höchstens 100 000 Einträge (`truncated`). NDJSON: erste
+  Zeile `kind: run` mit dem Lauf in `data.run`, dann je Zeile ein Eintrag – jede Zeile trägt
+  `runId` (für SIEM). Jeder Export steht im Audit-Log (`kind: run`, `action: export`, Format,
+  Arten, Anzahl).
+- Suche der Läufe (`GET /runs`): zusätzlich `from`/`to` (Ausstellung) und `denied`;
+  „alle Läufe zu Story X“ = `triggerRef=OPS-1234` bzw. Präfix `triggerRef=OPS-*`.
+- **Rechte wie Logs:** Lesen darf jede Rolle im Bereich des Laufs (Team bzw. Organisation des
+  Keys); fremde Läufe sind `404`. Anfragen im Request-Log werden zusätzlich je Zeile gegen den
+  Bereich geprüft. Export = Leserecht (auditiert).
+
+### 14.3 OpenTelemetry: ein Trace je Lauf
+
+- **Trace-ID = `run_id`** (16 Byte, 32 Hex-Zeichen ohne Bindestriche,
+  `aigw_core::runs::run_trace_id`). Jede Instanz bildet denselben Trace ohne Abstimmung; ein
+  SIEM oder das Audit-Log eines Zielsystems findet den Lauf über die `run_id` direkt als Trace.
+- **Lauf-Span** (Wurzel, Name `run`): bei der Ausstellung (`POST /v1/runs`), Span-ID = untere
+  8 Byte der `run_id` (`run_span_id`), Attribute `aigw.run_id`, `aigw.api_key_id`,
+  `aigw.team_id`, `aigw.run.agent`, `aigw.run.subject`, `aigw.run.trigger.*`,
+  `aigw.run.expires_at`.
+- **Kinder:** Wurzel-Span jeder LLM-Anfrage (`chat`, `embeddings` …) und jedes
+  `/mcp tools/call` mit gültig signierter Laufkennung, Span `egress` je Proxy-Verbindung, Span
+  `run.revoke` je Sperre (Admin-API). Darunter wie bisher `auth`, `route`, Upstream-Versuche.
+  Alle tragen `aigw.run_id`.
+- Der Wurzel-Span entsteht vor der Schlüsselprüfung; deshalb entscheidet die **Signatur und
+  Gültigkeit** der Kennung (ohne Datenbank) über die Zuordnung. Eine danach abgewiesene Anfrage
+  (gesperrt, fremder Key) erscheint mit Fehlerstatus im Lauf-Trace – als Nachweis des Versuchs.
+- Ein eingehender `traceparent` gilt mit Laufkennung nicht als Eltern-Kontext, sondern steht als
+  Attribut `aigw.client.traceparent` am Span (Abgleich mit dem Trace des Clients).
+- Sampling nach Trace-ID (`sampling_ratio`) – für alle Spans eines Laufs auf allen Instanzen
+  gleich (ganz oder gar nicht).
+- Schalter `observe.otlp.traces.per_run` (Standard `true`); `false` = bisheriges Verhalten, nur
+  das Attribut `aigw.run_id`.
+- Grenze: Der Lauf-Span ist kurz (Ausstellung); seine Kinder liegen über die ganze Laufzeit
+  verteilt. Tracing-Backends zeigen den Lauf trotzdem als einen Trace.
+
+### 14.4 Aufbewahrung und Unveränderlichkeit
+
+`run_event` ist append-only (§6, Trigger). Aufbewahrung über `runs.retention_days` (Standard 30
+Tage nach Ablauf, `0` = unbegrenzt); das Request-Log hat seine eigene Frist
+(`observe.retention.request_log_days`) – ist eine Anfrage schon gelöscht, bleibt das Ereignis
+ohne `request` in der Zeitleiste.
+
+### 14.5 UI
+
+- **Läufe** (`/runs`, Navigation „Beobachten“): Liste mit Suche (Auslöser-Bezug mit Präfix `*`,
+  Agent, Subjekt, Key), Filter Zustand, Flags (`tainted`, `sensitive`, mit Ablehnungen),
+  Zeitraum; Team aus dem Kontext. Zustand aktiv/gesperrt/abgelaufen und Flags als Badges.
+  Sperren je Lauf und **Not-Aus** je Key/Team mit Bestätigung (nur mit Schreibrecht).
+- **Lauf-Detail** (`/runs/{id}`): Reiter Zeitleiste (Einträge farbig nach Art, Filter, Sprung
+  zum Log-Detail, Taint-Quellen und Ablehnungen hervorgehoben, „Weitere laden“, Export NDJSON/
+  JSON) und Übersicht (IDs, Trace-ID zum Kopieren, Auslöser, Zustand mit Taint-Quellen).
+- Log-Explorer: Suchfeld „Lauf“ (`runId`).
+

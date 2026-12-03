@@ -235,6 +235,11 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         "run_control",
         include_str!("../migrations/sqlite/0016_run_control.sql"),
     ),
+    (
+        17,
+        "run_trace",
+        include_str!("../migrations/sqlite/0017_run_trace.sql"),
+    ),
 ];
 
 /// Migrationssatz für Postgres (`migrations/postgres/`), gleiche Versionen wie SQLite.
@@ -318,6 +323,11 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         16,
         "run_control",
         include_str!("../migrations/postgres/0016_run_control.sql"),
+    ),
+    (
+        17,
+        "run_trace",
+        include_str!("../migrations/postgres/0017_run_trace.sql"),
     ),
 ];
 

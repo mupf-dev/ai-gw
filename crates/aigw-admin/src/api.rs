@@ -72,7 +72,7 @@ use crate::{admin_keys as ak, session as s};
         crate::audit::verify_audit_log,
         crate::mcp_status::mcp_status,
         crate::runs::list_runs, crate::runs::get_run, crate::runs::revoke_run,
-        crate::runs::revoke_all_runs,
+        crate::runs::revoke_all_runs, crate::runs::get_run_trace, crate::runs::export_run_trace,
         crate::providers::provider_overview,
         crate::analytics::timeseries, crate::analytics::summary, crate::analytics::top,
         crate::analytics::list_request_logs, crate::analytics::get_request_log,

@@ -627,6 +627,8 @@ impl RunService {
             self.flags.insert(claims.run_id, FLAG_TAINTED);
         }
         RunMetrics::inc(&self.metrics.issued);
+        // Wurzel des Lauf-Traces (AIGW-139); sofort geschlossen.
+        drop(crate::trace::run_span(&claims));
         tracing::info!(
             run_id = %claims.run_id,
             api_key = %key.key.metadata.name,
@@ -689,6 +691,18 @@ impl RunService {
             return Err(RunReject::KeyMismatch);
         }
         Ok(Arc::new(RunCtx { claims }))
+    }
+
+    /// Lauf für den Trace (AIGW-139): `run_id` einer Kennung mit gültiger Signatur, die nicht
+    /// abgelaufen ist – noch vor der Schlüsselprüfung, damit schon der Wurzel-Span zum Trace des
+    /// Laufs gehört. Die eigentliche Prüfung (Sperre, Key) folgt in [`Self::verify`]; eine dort
+    /// abgewiesene Anfrage erscheint mit Fehlerstatus im Lauf-Trace (Nachweis des Versuchs).
+    pub fn trace_hint(&self, headers: &HeaderMap) -> Option<Id> {
+        let raw = headers.get(RUN_HEADER)?.to_str().ok()?;
+        self.signer
+            .verify(raw.trim(), OffsetDateTime::now_utc().unix_timestamp())
+            .ok()
+            .map(|c| c.run_id)
     }
 
     /// Prüft eine Laufkennung ohne Bezug auf einen angemeldeten Key (Signatur, Ablauf,
@@ -923,11 +937,14 @@ impl RunService {
         self.flush().await;
         if now.saturating_sub(self.last_purge_ms.load(Ordering::Relaxed)) >= PURGE_EVERY_MS {
             self.last_purge_ms.store(now, Ordering::Relaxed);
-            let keep = i64::from(self.settings.retention_days) * 86_400_000;
-            match self.store.purge_runs(now.saturating_sub(keep)).await {
-                Ok(n) if n > 0 => tracing::info!(runs = n, "Abgelaufene Läufe aufgeräumt"),
-                Ok(_) => {}
-                Err(e) => tracing::warn!(error = %e, "Läufe: Aufräumen fehlgeschlagen"),
+            // `runs.retention_days: 0` = unbegrenzt aufbewahren (AIGW-139).
+            if self.settings.retention_days > 0 {
+                let keep = i64::from(self.settings.retention_days) * 86_400_000;
+                match self.store.purge_runs(now.saturating_sub(keep)).await {
+                    Ok(n) if n > 0 => tracing::info!(runs = n, "Abgelaufene Läufe aufgeräumt"),
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(error = %e, "Läufe: Aufräumen fehlgeschlagen"),
+                }
             }
             // Flags abgelaufener Läufe vergessen (Speicher begrenzen).
             self.flags.retain(|id, _| {

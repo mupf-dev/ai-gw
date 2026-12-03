@@ -132,6 +132,25 @@ impl aigw_egress::RunControl for RunServiceEgress {
         };
         let now = i64::try_from(time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000)
             .unwrap_or(i64::MAX);
+        // Span im Trace des Laufs (AIGW-139); Dauer als Attribut, da erst am Ende gemeldet.
+        let run: aigw_core::resource::Id = id;
+        let r = run.simple().to_string();
+        drop(tracing::info_span!(
+            target: aigw_core::observe::TRACE_TARGET,
+            "egress",
+            otel.name = "egress",
+            otel.kind = "client",
+            otel.run_id = r.as_str(),
+            aigw.run_id = %run,
+            server.address = ev.host.as_str(),
+            server.port = u64::from(ev.port),
+            http.request.method = ev.method.as_str(),
+            aigw.egress.decision = ev.decision,
+            aigw.egress.internal = ev.internal,
+            aigw.egress.bytes_up = ev.bytes_up,
+            aigw.egress.bytes_down = ev.bytes_down,
+            aigw.egress.duration_ms = ev.duration_ms,
+        ));
         let mut e = aigw_core::runs::RunEvent::new(id, aigw_core::runs::RunEventKind::Egress, now);
         e.server = Some("egress".into());
         e.tool = Some(format!("{}:{}", ev.host, ev.port));

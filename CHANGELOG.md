@@ -43,9 +43,22 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   eingebauten Regeln (tainted + write → Freigabe erforderlich, sensitive + egress → gesperrt).
   Ablehnungen: Log, Metrik `aigw_run_policy_denials_total`, Webhook `run.policy_denied`.
   Append-only Ereignisse je Lauf (`run_event`). Migration 0016.
+- **Traceability je Lauf** (AIGW-139): Zeitleiste `GET /admin/api/v1/runs/{id}/trace` aus
+  Lauf-Ereignissen und Request-Log (LLM-Aufrufe mit Modell, Tokens, Kosten, Guardrail-Treffern;
+  Tool-Aufrufe mit Einstufung, Entscheidung, Dauer; Egress; Ablehnungen; Zustandswechsel mit
+  Quelle; unbekannte Arten generisch), paginiert und nach Art filterbar; Export JSON/NDJSON
+  (`/trace/export`, auditiert); Suche der Läufe zusätzlich nach Zeitraum und Ablehnungen.
+  **Ein OTel-Trace je Lauf** (Trace-ID = `run_id`, Lauf-Span bei der Ausstellung, LLM-, MCP-,
+  Egress- und Sperr-Spans als Kinder; `observe.otlp.traces.per_run`). Admin-UI: Seite **„Läufe“**
+  (Filter, Flags, Sperren, Not-Aus) und Lauf-Detail mit Zeitleiste; Log-Explorer-Suche nach Lauf.
+  Migration 0017 (`run_event` append-only per Trigger, Indizes).
 
 ### Geändert
 
+- `runs.retention_days: 0` bewahrt Läufe samt Zeitleiste unbegrenzt auf (bisher Fehler).
+- Mit gültiger Laufkennung gehören Anfragen zum OTel-Trace des Laufs; ein eingehender
+  `traceparent` steht dann nur als Attribut `aigw.client.traceparent` (abschaltbar mit
+  `observe.otlp.traces.per_run: false`).
 - Der MCP-Server-Name `aigw` ist für den eingebauten Server reserviert (andere Transporte →
   `422`).
 - Ein gesetzter, aber ungültiger Header `x-aigw-run` (falsch, abgelaufen, gesperrt, fremder Key)

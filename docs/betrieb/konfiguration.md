@@ -524,7 +524,7 @@ Abschnitt `runs:` (Beispiel in `config/aigw.example.yaml`, Konzept
 | `enabled` | `true` | `POST /v1/runs` anbieten, `x-aigw-run` prüfen, Regeln auf `/mcp` |
 | `default_ttl_secs` / `max_ttl_secs` | `28800` / `86400` | Gültigkeit der Laufkennung |
 | `sync_interval_ms` | `1000` | Abgleich der Sperren und Zähler mit der Datenbank |
-| `retention_days` | `30` | Aufbewahrung abgelaufener Läufe |
+| `retention_days` | `30` | Aufbewahrung abgelaufener Läufe samt Zeitleiste (`run_event`); `0` = unbegrenzt (AIGW-139) |
 | `profile` | `compat` | `strict`: eingebaute Regeln, Laufkennung Pflicht, Tool-Richtlinien auch auf `/mcp` |
 | `require_run` | nach Profil | `tools/call` nur mit Laufkennung |
 | `rules.tainted_write` / `rules.sensitive_egress` | nach Profil | eingebaute Regeln einzeln |

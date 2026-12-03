@@ -546,7 +546,12 @@ async fn tool_call(
         started,
         WireFormat::Mcp,
     );
-    let span = crate::trace::request_span(&rid.0, WireFormat::Mcp, headers);
+    let span = crate::trace::request_span(
+        &rid.0,
+        WireFormat::Mcp,
+        headers,
+        caller.run.as_ref().map(|r| r.id()),
+    );
     rec.set_span(span.clone());
     rec.set_key(&caller.auth);
     if let Some(r) = &caller.run {

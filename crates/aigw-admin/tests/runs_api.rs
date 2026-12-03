@@ -33,12 +33,45 @@ struct Env {
 
 impl Env {
     async fn call(&self, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let token = self.token.clone();
+        self.call_as(&token, method, path, body).await
+    }
+
+    /// GET als Text (Export): Status, Content-Type, Content-Disposition, Body.
+    async fn text(&self, path: &str) -> (StatusCode, String, String, String) {
+        let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+        let req = Request::builder()
+            .uri(format!("http://{}/admin/api/v1{path}", self.addr))
+            .header("authorization", format!("Bearer {}", self.token))
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let res = client.request(req).await.unwrap();
+        let h = |n: &str| {
+            res.headers()
+                .get(n)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_owned()
+        };
+        let (ct, cd) = (h("content-type"), h("content-disposition"));
+        let status = res.status();
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        (status, ct, cd, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    async fn call_as(
+        &self,
+        token: &str,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
         let write = matches!(method, Method::PUT | Method::PATCH | Method::DELETE);
         let mut req = Request::builder()
             .method(method)
             .uri(format!("http://{}/admin/api/v1{path}", self.addr))
-            .header("authorization", format!("Bearer {}", self.token));
+            .header("authorization", format!("Bearer {token}"));
         if write {
             req = req.header("if-match", "*");
         }
@@ -182,6 +215,8 @@ async fn scenario(store: Store) {
     let (s, _) = env.call(Method::GET, "/runs/kein-uuid", None).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 
+    trace_section(&env, &store, a.claims.run_id, key_id, team_id).await;
+
     // Sperre einzeln (mit und ohne Body), Not-Aus je Team.
     let (s, v) = env
         .call(
@@ -288,6 +323,172 @@ async fn scenario(store: Store) {
         )
         .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+}
+
+/// AIGW-139: Zeitleiste (Ereignisse + Request-Log), Filter, Pagination, Export mit Audit,
+/// Suche nach Zeitraum/Ablehnungen, Rechte (fremdes Team sieht den Lauf nicht).
+async fn trace_section(
+    env: &Env,
+    store: &Store,
+    run: aigw_core::resource::Id,
+    key: aigw_core::resource::Id,
+    team: aigw_core::resource::Id,
+) {
+    use aigw_store::observe::{GuardrailRow, RequestLogRow};
+    let t0 = (now_s() + 10) * 1000;
+    let row = |at: i64, endpoint: &str| RequestLogRow {
+        id: new_id().to_string(),
+        at,
+        endpoint: endpoint.into(),
+        api_key_id: Some(key.to_string()),
+        team_id: Some(team.to_string()),
+        model_group: (endpoint != "mcp").then(|| "gpt".into()),
+        status: 200,
+        input_tokens: 100,
+        output_tokens: 20,
+        cost: 2_500_000,
+        latency_ms: 321,
+        run_id: Some(run.to_string()),
+        ..RequestLogRow::default()
+    };
+    let mut llm = row(t0, "openai-chat");
+    llm.guardrails = vec![GuardrailRow {
+        plugin: "pii".into(),
+        category: "email".into(),
+        action: "mask".into(),
+        count: 2,
+    }];
+    let mcp = row(t0 + 10, "mcp");
+    store
+        .write_request_batch(&[&llm, &mcp], &[], &[])
+        .await
+        .unwrap();
+    let mut call = RunEvent::new(run, RunEventKind::ToolCall, t0 + 11);
+    call.server = Some("gh".into());
+    call.tool = Some("create_issue".into());
+    call.request_id = Some(mcp.id.clone());
+    call.data = Some(json!({"source": "internal", "effect": "write", "outcome": "ok"}));
+    store.record_run_batch(&[], &[call]).await.unwrap();
+
+    let path = format!("/runs/{run}/trace");
+    let (s, v) = env.call(Method::GET, &path, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let kinds: Vec<&str> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["issued", "tainted", "llm", "tool-call"], "{v}");
+    assert_eq!(v["run"]["traceId"], run.simple().to_string());
+    let llm_e = &v["items"][2];
+    assert_eq!(llm_e["source"], "request-log");
+    assert_eq!(llm_e["request"]["modelGroup"], "gpt");
+    assert_eq!(llm_e["request"]["guardrails"][0]["count"], 2);
+    assert_eq!(llm_e["request"]["apiKey"], "k1");
+    let call_e = &v["items"][3];
+    assert_eq!(call_e["source"], "event");
+    assert_eq!(call_e["request"]["latencyMs"], 321);
+    assert_eq!(call_e["data"]["effect"], "write");
+    // Filter und Pagination.
+    let (_, v) = env
+        .call(Method::GET, &format!("{path}?kind=llm,tool-call"), None)
+        .await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 2);
+    let (_, v) = env
+        .call(Method::GET, &format!("{path}?limit=3"), None)
+        .await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 3);
+    let c = v["nextCursor"].as_str().unwrap().to_owned();
+    let (_, v) = env
+        .call(Method::GET, &format!("{path}?limit=3&cursor={c}"), None)
+        .await;
+    assert_eq!(v["items"][0]["kind"], "tool-call");
+    assert!(v.get("nextCursor").is_none());
+    let (s, _) = env
+        .call(Method::GET, &format!("{path}?kind=Kaputt!"), None)
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Export NDJSON (Standard) und JSON, jeweils auditiert.
+    let (s, ct, cd, body) = env.text(&format!("{path}/export")).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert!(ct.starts_with("application/x-ndjson"), "{ct}");
+    assert!(cd.contains(&format!("run-{run}.ndjson")), "{cd}");
+    let lines: Vec<Value> = body
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 5);
+    assert_eq!(lines[0]["kind"], "run");
+    assert_eq!(lines[0]["data"]["run"]["id"], run.to_string());
+    assert!(lines.iter().all(|l| l["runId"] == run.to_string()));
+    let (s, ct, _, body) = env
+        .text(&format!("{path}/export?format=json&kind=llm"))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(ct.starts_with("application/json"));
+    let doc: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(doc["items"].as_array().unwrap().len(), 1);
+    let (_, v) = env
+        .call(Method::GET, "/audit-log?kind=run&action=export", None)
+        .await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 2, "{v}");
+
+    // Suche: Zeitraum, Ablehnungen.
+    let (_, v) = env
+        .call(
+            Method::GET,
+            "/runs?from=2000-01-01T00:00:00Z&denied=false",
+            None,
+        )
+        .await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 2, "{v}");
+    let (_, v) = env
+        .call(Method::GET, "/runs?to=2000-01-01T00:00:00Z", None)
+        .await;
+    assert!(v["items"].as_array().unwrap().is_empty());
+    let (_, v) = env.call(Method::GET, "/runs?denied=true", None).await;
+    assert!(v["items"].as_array().unwrap().is_empty());
+
+    // Rechte wie Logs: Betrachter eines fremden Teams sieht weder Lauf noch Zeitleiste;
+    // Betrachter des eigenen Teams schon.
+    for (path, body) in [(
+        "/teams",
+        json!({"metadata": {"name": "other"}, "spec": {"organization": "o"}}),
+    )] {
+        let (s, v) = env.call(Method::POST, path, Some(body)).await;
+        assert_eq!(s, StatusCode::CREATED, "{v}");
+    }
+    let key_for = |name: &str, team: &str| json!({"name": name, "roles": [{"role": "viewer", "organization": "o", "team": team}]});
+    let (s, other) = env
+        .call(
+            Method::POST,
+            "/admin-api-keys",
+            Some(key_for("v-other", "other")),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{other}");
+    let (_, own) = env
+        .call(
+            Method::POST,
+            "/admin-api-keys",
+            Some(key_for("v-own", "platform")),
+        )
+        .await;
+    let other = other["secret"].as_str().unwrap();
+    let own = own["secret"].as_str().unwrap();
+    let (s, _) = env.call_as(other, Method::GET, &path, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = env
+        .call_as(other, Method::GET, &format!("{path}/export"), None)
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, v) = env.call_as(other, Method::GET, "/runs", None).await;
+    assert!(v["items"].as_array().unwrap().is_empty(), "{v}");
+    let (s, v) = env.call_as(own, Method::GET, &path, None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["items"].as_array().unwrap().len(), 4);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

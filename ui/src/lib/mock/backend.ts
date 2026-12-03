@@ -827,6 +827,13 @@ export async function mockFetch(req: Request): Promise<Response> {
     if (parts[0] === 'config:apply') return json(200, applyPlan(text, url.searchParams));
     store();
     if (parts[0] === 'playground') return playground(parts[1], text, url.searchParams);
+    if (parts[0] === 'runs' || parts[0] === 'runs:revoke-all') {
+      const { runsMock } = await import('./runs');
+      const r = runsMock(req.method, parts, url.searchParams, text);
+      if (r.text !== undefined) return new Response(r.text, { status: r.status, headers: { 'Content-Type': r.type ?? 'text/plain' } });
+      if (r.status >= 400) return new Response(JSON.stringify(r.body ?? {}), { status: r.status, headers: { 'Content-Type': 'application/problem+json' } });
+      return json(r.status, r.body ?? null);
+    }
     const x = extra(req.method, parts, url.searchParams);
     if (x) return x;
     const body: Obj = text && parts[0] !== 'config:apply' ? JSON.parse(text) : {};

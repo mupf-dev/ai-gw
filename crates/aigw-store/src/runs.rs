@@ -119,6 +119,12 @@ pub struct RunListQuery {
     pub agent: Option<String>,
     /// Subjekt (genau).
     pub subject: Option<String>,
+    /// Ausgestellt ab (Unix-ms, einschließlich).
+    pub from_ms: Option<i64>,
+    /// Ausgestellt vor (Unix-ms, ausschließlich).
+    pub to_ms: Option<i64>,
+    /// Nur Läufe mit (`true`) bzw. ohne (`false`) Ablehnungen.
+    pub denied: Option<bool>,
     /// Eingeschränkte Rolle: nur diese Bereiche (`None` = alle).
     pub scopes: Option<Vec<RunScope>>,
     /// Cursor: (created_at, id) des letzten Eintrags der vorigen Seite.
@@ -438,6 +444,17 @@ impl Store {
         if let Some(s) = &q.subject {
             let _ = write!(sql, " AND subject = {}", query.arg(Val::text(s.clone())));
         }
+        if let Some(f) = q.from_ms {
+            let _ = write!(sql, " AND created_at >= {}", query.arg(Val::ms(f)));
+        }
+        if let Some(t) = q.to_ms {
+            let _ = write!(sql, " AND created_at < {}", query.arg(Val::ms(t)));
+        }
+        match q.denied {
+            Some(true) => sql.push_str(" AND denied > 0"),
+            Some(false) => sql.push_str(" AND denied = 0"),
+            None => {}
+        }
         if let Some(scopes) = &q.scopes {
             if scopes.is_empty() {
                 return Ok(Vec::new());
@@ -505,7 +522,12 @@ impl Store {
         .fetch_all(&self.pool)
         .await?
         .iter()
-        .map(event_from_row)
+        .filter_map(|r| match event_from_row(r) {
+            // Arten neuerer Versionen (z. B. Freigaben) zeigt nur die Zeitleiste
+            // ([`Store::run_trace`]) – hier überspringen statt den Lauf unlesbar zu machen.
+            Err(StoreError::Corrupt(m)) if m.starts_with("run_event.kind") => None,
+            other => Some(other),
+        })
         .collect()
     }
 
@@ -586,6 +608,178 @@ impl Store {
         }
         tx.commit().await?;
         Ok(ids)
+    }
+}
+
+/// Ereignis der Zeitleiste (AIGW-139) mit der Art als Text – auch Arten, die diese Version
+/// nicht kennt (z. B. Freigaben einer neueren Version), bleiben lesbar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraceEventRow {
+    /// Ereignis-ID (UUIDv7).
+    pub id: Id,
+    /// Zeitpunkt (Unix-ms).
+    pub at_ms: i64,
+    /// Art (`issued`, `tool-call`, … oder unbekannt).
+    pub kind: String,
+    /// MCP-Server bzw. `egress`.
+    pub server: Option<String>,
+    /// Tool bzw. Ziel.
+    pub tool: Option<String>,
+    /// Request-ID (Verweis aufs Request-Log).
+    pub request_id: Option<String>,
+    /// Akteur.
+    pub actor: Option<String>,
+    /// Metadaten.
+    pub data: Option<serde_json::Value>,
+}
+
+/// Abfrage der Zeitleiste eines Laufs: `run_event` und Request-Log (`request_log.run_id`),
+/// gemeinsam nach (Zeit, ID) aufsteigend sortiert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TraceQuery {
+    /// Lauf.
+    pub run_id: Id,
+    /// Ereignisarten aus `run_event` (`None` = alle, leer = keine).
+    pub event_kinds: Option<Vec<String>>,
+    /// LLM-Aufrufe (Request-Log, Eingang nicht `mcp`).
+    pub llm: bool,
+    /// MCP-Aufrufe aus dem Request-Log, auf die kein Ereignis verweist (z. B. unbekanntes Tool,
+    /// Limit); Aufrufe mit Ereignis hängen an diesem.
+    pub mcp: bool,
+    /// Fortsetzung: (Zeit, ID) des letzten Eintrags der vorigen Seite.
+    pub after: Option<(i64, Id)>,
+    /// Höchstzahl Einträge.
+    pub limit: u32,
+}
+
+/// Eintrag der Zeitleiste.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TraceItem {
+    /// Lauf-Ereignis.
+    Event(TraceEventRow),
+    /// Anfrage aus dem Request-Log ohne zugehöriges Ereignis.
+    Request(Box<crate::observe::RequestLogRow>),
+}
+
+impl TraceItem {
+    /// Sortierschlüssel (Zeit, ID).
+    pub fn key(&self) -> (i64, Id) {
+        match self {
+            Self::Event(e) => (e.at_ms, e.id),
+            Self::Request(r) => (r.at, Uuid::parse_str(&r.id).unwrap_or_default()),
+        }
+    }
+}
+
+/// Seite der Zeitleiste.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TracePage {
+    /// Einträge (aufsteigend nach Zeit, ID).
+    pub items: Vec<TraceItem>,
+    /// Anfragen, auf die Ereignisse dieser Seite verweisen (Request-ID → Anfrage).
+    pub requests: std::collections::HashMap<String, crate::observe::RequestLogRow>,
+}
+
+fn trace_event_from_row(r: &DbRow) -> Result<TraceEventRow, StoreError> {
+    Ok(TraceEventRow {
+        id: r.uuid("id")?,
+        at_ms: r.ms("at")?,
+        kind: r.text("kind")?,
+        server: r.opt_text("server")?,
+        tool: r.opt_text("tool")?,
+        request_id: r.opt_uuid_text("request_id")?,
+        actor: r.opt_text("actor")?,
+        data: r.opt_json_value("data")?.filter(|v| !v.is_null()),
+    })
+}
+
+fn after_sql(q: &mut Q, sql: &mut String, after: Option<(i64, Id)>) {
+    if let Some((at, id)) = after {
+        let a = q.arg(Val::ms(at));
+        let b = q.arg(Val::ms(at));
+        let i = q.arg(Val::uuid(id));
+        let _ = write!(sql, " AND (at > {a} OR (at = {b} AND id > {i}))");
+    }
+}
+
+impl Store {
+    /// Zeitleiste eines Laufs (AIGW-139): Ereignisse und Anfragen des Request-Logs gemeinsam
+    /// sortiert, Keyset-Pagination über (Zeit, ID). Anfragen, auf die ein Ereignis verweist
+    /// (`tool-call`, `denied`, Zustandswechsel), erscheinen nicht einzeln, sondern in
+    /// [`TracePage::requests`].
+    pub async fn run_trace(&self, q: &TraceQuery) -> Result<TracePage, StoreError> {
+        let limit = q.limit.clamp(1, 10_000);
+        let mut items: Vec<TraceItem> = Vec::new();
+        if q.event_kinds.as_ref().is_none_or(|k| !k.is_empty()) {
+            let mut query = Q::default();
+            let mut sql = format!(
+                "SELECT id, run_id, at, kind, server, tool, request_id, actor, data FROM run_event \
+                 WHERE run_id = {}",
+                query.arg(Val::uuid(q.run_id))
+            );
+            if let Some(kinds) = &q.event_kinds {
+                let l = query.list(kinds.iter().map(|k| Val::text(k.clone())));
+                let _ = write!(sql, " AND kind IN ({l})");
+            }
+            after_sql(&mut query, &mut sql, q.after);
+            let _ = write!(sql, " ORDER BY at, id LIMIT {limit}");
+            query.sql = sql;
+            for r in query.fetch_all(&self.pool).await? {
+                items.push(TraceItem::Event(trace_event_from_row(&r)?));
+            }
+        }
+        if q.llm || q.mcp {
+            let mut query = Q::default();
+            let run = query.arg(Val::uuid(q.run_id));
+            let run2 = query.arg(Val::uuid(q.run_id));
+            let mut sql = format!(
+                "SELECT {} FROM request_log WHERE run_id = {run} AND NOT EXISTS (SELECT 1 FROM \
+                 run_event e WHERE e.run_id = {run2} AND e.request_id = request_log.id)",
+                crate::observe::REQUEST_LOG_COLUMNS.join(", ")
+            );
+            if !q.llm {
+                sql.push_str(" AND endpoint = 'mcp'");
+            } else if !q.mcp {
+                sql.push_str(" AND endpoint <> 'mcp'");
+            }
+            after_sql(&mut query, &mut sql, q.after);
+            let _ = write!(sql, " ORDER BY at, id LIMIT {limit}");
+            query.sql = sql;
+            for r in query.fetch_all(&self.pool).await? {
+                items.push(TraceItem::Request(Box::new(
+                    crate::observe::request_log_from_row(&r)?,
+                )));
+            }
+        }
+        items.sort_by_key(TraceItem::key);
+        items.truncate(limit as usize);
+        let ids: Vec<Uuid> = {
+            let mut v: Vec<Uuid> = items
+                .iter()
+                .filter_map(|i| match i {
+                    TraceItem::Event(e) => e.request_id.as_deref(),
+                    TraceItem::Request(_) => None,
+                })
+                .filter_map(|s| Uuid::parse_str(s).ok())
+                .collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
+        let mut requests = std::collections::HashMap::new();
+        for chunk in ids.chunks(500) {
+            let mut query = Q::default();
+            let l = query.list(chunk.iter().map(|u| Val::uuid(*u)));
+            query.sql = format!(
+                "SELECT {} FROM request_log WHERE id IN ({l})",
+                crate::observe::REQUEST_LOG_COLUMNS.join(", ")
+            );
+            for r in query.fetch_all(&self.pool).await? {
+                let row = crate::observe::request_log_from_row(&r)?;
+                requests.insert(row.id.clone(), row);
+            }
+        }
+        Ok(TracePage { items, requests })
     }
 }
 

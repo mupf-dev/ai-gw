@@ -910,6 +910,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/runs/{id}/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Zeitleiste eines Laufs: Lauf-Ereignisse und Request-Log (LLM- und MCP-Aufrufe) gemeinsam,
+         *     älteste zuerst, paginiert.
+         */
+        get: operations["get_run_trace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/runs/{id}/trace/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export der Zeitleiste (JSON oder NDJSON, höchstens 100 000 Einträge) – auditiert. */
+        get: operations["export_run_trace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/runs:revoke-all": {
         parameters: {
             query?: never;
@@ -3767,6 +3804,8 @@ export interface components {
              * @description Tool-Aufrufe über `/mcp`.
              */
             toolCalls: number;
+            /** @description OpenTelemetry-Trace des Laufs (32 Hex-Zeichen = `run_id` ohne Bindestriche, AIGW-139). */
+            traceId: string;
             /** @description Auslöser. */
             trigger: components["schemas"]["RunTriggerInfo"];
             /** @description Workload-Identität (falls mit Access-Token ausgestellt). */
@@ -3831,6 +3870,48 @@ export interface components {
          * @enum {string}
          */
         RunStatus: "active" | "revoked" | "expired";
+        /** @description Seite der Zeitleiste. */
+        RunTrace: {
+            /** @description Einträge (älteste zuerst). */
+            items: components["schemas"]["RunTraceEntry"][];
+            /** @description Fortsetzung. */
+            nextCursor?: string | null;
+            /** @description Lauf. */
+            run: components["schemas"]["Run"];
+        };
+        /** @description Eintrag der Zeitleiste eines Laufs. */
+        RunTraceEntry: {
+            /** @description Akteur (Sperren). */
+            actor?: string | null;
+            /** @description Zeitpunkt. */
+            at: string;
+            /** @description Metadaten des Ereignisses (Einstufung, Entscheidung, Regel, Quelle, Bytes …; nie Inhalte). */
+            data?: Record<string, never>;
+            /** @description Ereignis- bzw. Request-ID (UUIDv7, zeitlich sortierbar). */
+            id: string;
+            /**
+             * @description Art: Ereignisart (`issued`, `revoked`, `tainted`, `sensitive`, `denied`, `tool-call`,
+             *     `egress`, Arten neuerer Versionen z. B. Freigaben) bzw. `llm`/`mcp` (Request-Log).
+             *     Unbekannte Arten sind generisch darzustellen.
+             */
+            kind: string;
+            request?: components["schemas"]["RequestLogItem"] | null;
+            /** @description Request-ID (Sprung in den Log-Explorer). */
+            requestId?: string | null;
+            /** @description Lauf. */
+            runId: string;
+            /** @description MCP-Server (bei `egress`: `egress`). */
+            server?: string | null;
+            /** @description Herkunft. */
+            source: components["schemas"]["RunTraceSource"];
+            /** @description Tool (bei `egress`: Ziel `host:port`). */
+            tool?: string | null;
+        };
+        /**
+         * @description Herkunft eines Zeitleisten-Eintrags.
+         * @enum {string}
+         */
+        RunTraceSource: "event" | "request-log" | "run";
         /** @description Auslöser eines Laufs. */
         RunTriggerInfo: {
             /** @description Art. */
@@ -10260,6 +10341,12 @@ export interface operations {
                 agent?: string;
                 /** @description Subjekt. */
                 subject?: string;
+                /** @description Ausgestellt ab (RFC 3339, einschließlich). */
+                from?: string;
+                /** @description Ausgestellt vor (RFC 3339, ausschließlich). */
+                to?: string;
+                /** @description Nur Läufe mit (`true`) bzw. ohne (`false`) Ablehnungen. */
+                denied?: boolean;
             };
             header?: never;
             path?: never;
@@ -10383,6 +10470,119 @@ export interface operations {
             };
             /** @description Keine Berechtigung */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_run_trace: {
+        parameters: {
+            query?: {
+                /** @description Seitengröße (1–1000, Standard 200). */
+                limit?: number;
+                /** @description Fortsetzung (`nextCursor` der vorigen Seite). */
+                cursor?: string;
+                /** @description Arten, Komma-getrennt (z. B. `llm,tool-call,denied`); ohne Angabe alle. */
+                kind?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Lauf-ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Seite der Zeitleiste */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunTrace"];
+                };
+            };
+            /** @description Ungültige Parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    export_run_trace: {
+        parameters: {
+            query?: {
+                /** @description `json` oder `ndjson` (Standard). */
+                format?: "json" | "ndjson";
+                /** @description Arten, Komma-getrennt; ohne Angabe alle. */
+                kind?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Lauf-ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Zeitleiste als Datei (`format=json`: `{run, items}`; `format=ndjson`: je Zeile ein RunTraceEntry, erste Zeile `kind: run`) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunTrace"];
+                    "application/x-ndjson": components["schemas"]["RunTraceEntry"];
+                };
+            };
+            /** @description Ungültige Parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

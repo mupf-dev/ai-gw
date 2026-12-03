@@ -432,6 +432,7 @@ und Chargeback-Export. Filter, Zeitraum, Gruppierung und Schritt stehen in der U
 | Cache | `/cache` | Exakt/semantisch, Trefferquote, Ersparnis, TTL-Regeln, Vektorindex, gezieltes Leeren | geplant |
 | MCP-Server | `/mcp` | MCP-Server registrieren/bearbeiten (Anmeldung per Secret-Verweis), Verbindungszustand, Freigaben je Team/Key mit Tool-Mustern | **echt** (AIGW-52) |
 | Logs | `/logs` | Request-Explorer mit Filtern, Detail-Sheet (Versuche, Guardrails, Trace-Link, Payload) | **echt** (AIGW-77) |
+| Läufe | `/runs`, `/runs/{id}` | Agentenläufe: Suche (Auslöser-Bezug, Agent, Subjekt, Key), Filter Zustand/Flags/Zeitraum, Flags als Badges, Sperren und Not-Aus mit Bestätigung; Detail mit Zeitleiste (farbig nach Art, Filter, Sprung zum Log-Detail, Taint-Quellen, Export NDJSON/JSON) – Mock-Daten in `lib/mock/runs.ts` | **echt** (AIGW-139) |
 | Audit | `/audit` | Änderungsprotokoll mit Diff, Filter, NDJSON-Export, Kettenprüfung | **echt** (AIGW-77) |
 | YAML-Import/-Export | `/config` | Export gesamt/je Art/Organisation/Team/Ressource mit Vorschau und Download, Import mit Editor, Trockenlauf (Diff), Fehlern mit Zeilenbezug und Bestätigung; „YAML“-Link auf Detailseiten | **echt** (AIGW-55) |
 | Einstellungen | `/settings` | Anmeldung/Rollen, Nur-YAML-Hinweis, Verweis auf YAML-Import/-Export, Datenquelle, Darstellung, Über | **echt** |

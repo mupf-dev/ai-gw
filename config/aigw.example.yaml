@@ -353,7 +353,7 @@ runs:
   default_ttl_secs: 28800          # 8 h
   max_ttl_secs: 86400
   sync_interval_ms: 1000           # Sperren wirken spätestens nach diesem Abstand auf allen Instanzen
-  retention_days: 30
+  retention_days: 30               # Läufe samt Zeitleiste (run_event); 0 = unbegrenzt
   profile: compat                  # compat (wie bisher) | strict (eingebaute Regeln, Laufkennung Pflicht)
   require_run: null                # null = nach profile
   rules:

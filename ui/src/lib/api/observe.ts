@@ -102,6 +102,7 @@ export interface RequestLogQuery extends Query {
   errorClass?: string;
   traceId?: string;
   parentRequestId?: string;
+  runId?: string;
 }
 
 export const requestLogs = (q: RequestLogQuery, limit = 50, cursor?: string) => listPage<RequestLogItem>('/admin/api/v1/request-logs', q, limit, cursor);

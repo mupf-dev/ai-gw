@@ -73,7 +73,8 @@ impl<'a> Pipeline<'a> {
         headers: &HeaderMap,
         operation: &'static str,
     ) -> Self {
-        let span = crate::trace::request_span_op(&rid.0, ingress, headers, operation);
+        let run = st.runs.as_ref().and_then(|r| r.trace_hint(headers));
+        let span = crate::trace::request_span_op(&rid.0, ingress, headers, operation, run);
         let mut rec = Recorder::new(st.observer.clone(), rid.0.clone(), started, ingress);
         rec.set_span(span.clone());
         rec.set_client_request_id(headers);

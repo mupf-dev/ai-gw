@@ -39,6 +39,9 @@ const SCENES = [
   },
   { name: 'modelle', path: '/models', full: true, vp: ['desktop', 'schmal'] },
   { name: 'logs', path: '/logs', vp: ['desktop', 'schmal'] },
+  // AIGW-139: Läufe und Lauf-Detail mit Zeitleiste (Mock-Daten inkl. unbekannter Ereignisart).
+  { name: 'laeufe', path: '/runs', vp: ['desktop', 'schmal'] },
+  { name: 'lauf-detail', path: '/runs/0190c0de-1111-7000-8000-000000000001', full: true, vp: ['desktop', 'schmal'] },
   {
     name: 'log-detail',
     path: '/logs',

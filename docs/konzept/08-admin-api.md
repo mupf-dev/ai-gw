@@ -47,7 +47,9 @@ Instanz nach ca. 100 ms (Debounce), bei Postgres auf allen Instanzen per `NOTIFY
 | `/audit-log/verify` | GET | Hash-Kette des Audit-Logs prüfen (F116; nur globaler `admin`/`auditor`), auch `aigw audit verify` |
 | `/secrets`, `/secrets/{name}` | GET, POST · GET, PUT, PATCH, DELETE | Allgemeine Geheimnisse (F149): Werte nur schreibbar, nie in Antworten/Audit; Verweise aus Webhook (`secret: {secret: name}`), `content-safety` (`secret: name`) und MCP-Server (`spec.secret`) |
 | `/mcp-servers:status` | GET | Zustand der Upstream-MCP-Server (`up`/`down`/`idle`/`disabled`, letzter Fehler; AIGW-41-Folge) |
-| `/runs`, `/runs/{id}` | GET | Läufe der Lauf-Kontrolle: Liste (Filter `apiKey`, `team`, `status`, `tainted`, `sensitive`, `triggerRef`, `agent`, `subject`), Detail mit Taint-Quellen und Ereignissen (AIGW-129/131, [19-lauf-kontrolle.md](19-lauf-kontrolle.md)) |
+| `/runs`, `/runs/{id}` | GET | Läufe der Lauf-Kontrolle: Liste (Filter `apiKey`, `team`, `status`, `tainted`, `sensitive`, `triggerRef`, `agent`, `subject`, `from`, `to`, `denied`), Detail mit Taint-Quellen und Ereignissen (AIGW-129/131, [19-lauf-kontrolle.md](19-lauf-kontrolle.md)) |
+| `/runs/{id}/trace` | GET | Zeitleiste eines Laufs (AIGW-139): `run_event` und Request-Log (LLM-/MCP-Aufrufe) gemeinsam, älteste zuerst, Cursor, Filter `kind` (Komma-Liste, z. B. `llm,tool-call,denied`; unbekannte Arten generisch) |
+| `/runs/{id}/trace/export` | GET | Export der Zeitleiste `format=json` bzw. `ndjson` (Standard; erste Zeile `kind: run`), höchstens 100 000 Einträge, auditiert (`kind: run`, `action: export`) |
 | `/runs/{id}/revoke`, `/runs:revoke-all` | POST | Lauf sperren bzw. Not-Aus je Key/Team (auditiert, auch im Modus „nur YAML“) |
 | `/usage/budgets` | GET | Budgetstände ([11-limits-und-budgets.md](11-limits-und-budgets.md)) |
 | `/analytics/timeseries`, `/analytics/summary`, `/analytics/top` | GET | Dashboards: Zeitreihen, KPIs mit Vorperiode, Ranglisten (§5.11, [07-beobachtung.md](07-beobachtung.md) §13) |

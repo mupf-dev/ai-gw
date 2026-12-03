@@ -37,6 +37,7 @@
     'admin-keys': () => import('./routes/AdminKeys.svelte'),
     costs: () => import('./routes/Costs.svelte'),
     logs: () => import('./routes/Logs.svelte'),
+    runs: () => import('./routes/Runs.svelte'),
     audit: () => import('./routes/Audit.svelte'),
     limits: () => import('./routes/Limits.svelte'),
     settings: () => import('./routes/Settings.svelte'),
@@ -51,6 +52,7 @@
     organization: () => import('./routes/teams/OrgDetail.svelte'),
     'model-group': () => import('./routes/models/GroupDetail.svelte'),
     deployment: () => import('./routes/models/DeploymentDetail.svelte'),
+    run: () => import('./routes/runs/RunDetail.svelte'),
   };
   const placeholder: Loader = () => import('./routes/Placeholder.svelte');
   const notFound: Loader = () => import('./routes/NotFound.svelte');

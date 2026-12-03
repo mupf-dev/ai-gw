@@ -31,6 +31,29 @@ use crate::resource::Id;
 
 /// Header mit der Laufkennung (Datenebene: `/mcp` und LLM-Endpunkte).
 pub const RUN_HEADER: &str = "x-aigw-run";
+
+/// OpenTelemetry: Trace-ID eines Laufs (AIGW-139) – die 16 Byte der `run_id`. So ergibt sich
+/// der Trace eines Laufs auf jeder Instanz ohne Abstimmung, und SIEM/Zielsysteme können die
+/// `run_id` direkt als Trace-ID suchen (32 Hex-Zeichen ohne Bindestriche).
+pub fn run_trace_id(run: Id) -> [u8; 16] {
+    *run.as_bytes()
+}
+
+/// OpenTelemetry: Span-ID des Lauf-Spans (Wurzel des Lauf-Traces) – die unteren 8 Byte der
+/// `run_id` (bei UUIDv7 wegen der Varianten-Bits nie 0).
+pub fn run_span_id(run: Id) -> [u8; 8] {
+    let mut s = [0u8; 8];
+    s.copy_from_slice(&run.as_bytes()[8..]);
+    if s == [0; 8] {
+        s[7] = 1;
+    }
+    s
+}
+
+/// Trace-ID eines Laufs als Hex-Text (W3C-Schreibweise).
+pub fn run_trace_id_hex(run: Id) -> String {
+    run.simple().to_string()
+}
 /// Präfix des Tokens (Format `aigwr1.<schlüssel-id>.<nutzdaten>.<signatur>`).
 pub const TOKEN_PREFIX: &str = "aigwr1";
 /// Höchstlänge eines Tokens (Header).

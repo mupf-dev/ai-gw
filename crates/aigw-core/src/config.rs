@@ -116,7 +116,8 @@ pub struct RunsConfig {
     /// Abgleich der Sperren mit der Datenbank und Schreiben der Zähler (Millisekunden;
     /// bestimmt, wie schnell eine Sperre auf allen Instanzen wirkt).
     pub sync_interval_ms: u64,
-    /// Abgelaufene Läufe samt Ereignissen so viele Tage aufbewahren.
+    /// Abgelaufene Läufe samt Ereignissen (Zeitleiste) so viele Tage aufbewahren
+    /// (`0` = unbegrenzt, wie bei `observe.retention`).
     pub retention_days: u32,
     /// Profil (`compat` | `strict`).
     pub profile: RunProfile,
@@ -153,9 +154,6 @@ impl RunsConfig {
         }
         if !(100..=60_000).contains(&self.sync_interval_ms) {
             return Err("runs.sync_interval_ms: 100–60000".into());
-        }
-        if self.retention_days == 0 {
-            return Err("runs.retention_days: mindestens 1".into());
         }
         Ok(())
     }
@@ -2180,6 +2178,10 @@ pub struct OtlpTracesConfig {
     pub accept_traceparent: bool,
     /// `traceparent` an den Upstream weitergeben.
     pub propagate: bool,
+    /// Ein Trace je Agentenlauf (AIGW-139): Anfragen mit gültiger Laufkennung (`x-aigw-run`)
+    /// gehören zum Trace mit der Trace-ID = `run_id` (32 Hex-Zeichen) unter dem Lauf-Span;
+    /// ein eingehender `traceparent` wird dann nur als Attribut vermerkt.
+    pub per_run: bool,
     /// Puffer fertiger Spans (voll → verwerfen + zählen).
     pub queue_capacity: usize,
     /// Höchstzahl Spans je Export.
@@ -2196,6 +2198,7 @@ impl Default for OtlpTracesConfig {
             parent_based: true,
             accept_traceparent: true,
             propagate: true,
+            per_run: true,
             queue_capacity: 8192,
             batch_size: 512,
             flush_interval_ms: 1000,

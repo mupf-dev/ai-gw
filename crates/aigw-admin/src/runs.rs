@@ -5,6 +5,12 @@
 //! Ausstellung, Zustandswechsel mit Quelle, Ablehnungen, Tool-Aufrufe, Sperre), Sperren
 //! einzeln und als Not-Aus je Key bzw. Team.
 //!
+//! Traceability (AIGW-139): `GET /runs/{id}/trace` führt `run_event` (auch Arten neuerer
+//! Versionen, generisch) und das Request-Log des Laufs (LLM- und MCP-Aufrufe mit Modell, Tokens,
+//! Kosten, Guardrail-Treffern, Status, Dauer) zu einer Zeitleiste zusammen – aufsteigend,
+//! paginiert, Filter nach Art; `GET /runs/{id}/trace/export` liefert sie als JSON bzw. NDJSON
+//! (auditiert, `action: export`).
+//!
 //! Rechte: lesen jede Rolle im Bereich des Laufs (Team bzw. Organisation des Keys), sperren
 //! wer den Key ändern darf (`admin`, `org-admin`, `team-admin` im Team). Sperren wirken über
 //! alle Instanzen innerhalb von `runs.sync_interval_ms` (LLM-Pfad) bzw. sofort (`/mcp`, liest
@@ -28,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 
+use crate::analytics::{Directory, RequestLogItem};
 use crate::auth::{Permission, Principal, Target};
 use crate::problem::Problem;
 use crate::resources::{ApiResult, St, json_with};
@@ -36,6 +43,14 @@ use crate::resources::{ApiResult, St, json_with};
 pub const RUNS_PATH: &str = "/admin/api/v1/runs";
 /// Höchstzahl Ereignisse im Detail.
 const MAX_EVENTS: u32 = 1000;
+/// Seitengröße der Zeitleiste: Standard und Höchstwert.
+const TRACE_DEFAULT_LIMIT: u32 = 200;
+const TRACE_MAX_LIMIT: u32 = 1000;
+/// Höchstzahl Einträge eines Exports.
+const TRACE_MAX_EXPORT: usize = 100_000;
+/// Arten der Zeitleiste aus dem Request-Log.
+const KIND_LLM: &str = "llm";
+const KIND_MCP: &str = "mcp";
 
 fn now_ms() -> i64 {
     i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000).unwrap_or(i64::MAX)
@@ -140,6 +155,8 @@ pub struct Run {
     /// Letzter Aufruf.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_call_at: Option<String>,
+    /// OpenTelemetry-Trace des Laufs (32 Hex-Zeichen = `run_id` ohne Bindestriche, AIGW-139).
+    pub trace_id: String,
 }
 
 impl Run {
@@ -179,6 +196,7 @@ impl Run {
             llm_calls: r.llm_calls,
             denied: r.denied,
             last_call_at: r.last_call_at.map(rfc3339),
+            trace_id: aigw_core::runs::run_trace_id_hex(r.id),
         }
     }
 }
@@ -294,6 +312,12 @@ pub struct RunQuery {
     pub agent: Option<String>,
     /// Subjekt.
     pub subject: Option<String>,
+    /// Ausgestellt ab (RFC 3339, einschließlich).
+    pub from: Option<String>,
+    /// Ausgestellt vor (RFC 3339, ausschließlich).
+    pub to: Option<String>,
+    /// Nur Läufe mit (`true`) bzw. ohne (`false`) Ablehnungen.
+    pub denied: Option<bool>,
 }
 
 /// Sperre eines Laufs.
@@ -445,6 +469,17 @@ pub(crate) async fn list_runs(
             trigger_ref: q.trigger_ref.clone(),
             agent: q.agent.clone(),
             subject: q.subject.clone(),
+            from_ms: q
+                .from
+                .as_deref()
+                .map(|v| crate::analytics::parse_time("from", v))
+                .transpose()?,
+            to_ms: q
+                .to
+                .as_deref()
+                .map(|v| crate::analytics::parse_time("to", v))
+                .transpose()?,
+            denied: q.denied,
             scopes: scopes(&p),
             before: q.cursor.as_deref().map(decode_cursor).transpose()?,
             limit: limit + 1,
@@ -581,6 +616,7 @@ pub(crate) async fn revoke_run(
             )
             .await?;
         tracing::warn!(run_id = %row.id, actor = p.actor(), "Lauf gesperrt");
+        trace_revoke(row.id, p.actor(), "run");
     }
     let row = st.store.get_run(row.id).await?.unwrap_or(row);
     Ok(json_with(StatusCode::OK, None, &Run::from_row(row, now)))
@@ -668,6 +704,9 @@ pub(crate) async fn revoke_all_runs(
         )
         .await?;
     tracing::warn!(target = %name, revoked = ids.len(), actor = p.actor(), "Not-Aus: Läufe gesperrt");
+    for id in &ids {
+        trace_revoke(*id, p.actor(), &name);
+    }
     Ok(json_with(
         StatusCode::OK,
         None,
@@ -678,6 +717,407 @@ pub(crate) async fn revoke_all_runs(
     ))
 }
 
+/// Span „run.revoke“ im Trace des Laufs (AIGW-139): Sperren erscheinen im SIEM neben den
+/// Aufrufen des Laufs.
+fn trace_revoke(run: Id, actor: &str, scope: &str) {
+    let r = run.simple().to_string();
+    drop(tracing::info_span!(
+        target: aigw_core::observe::TRACE_TARGET,
+        "run.revoke",
+        otel.name = "run.revoke",
+        otel.kind = "internal",
+        otel.run_id = r.as_str(),
+        aigw.run_id = %run,
+        aigw.actor = actor,
+        aigw.revoke.scope = scope,
+    ));
+}
+
+/// Herkunft eines Zeitleisten-Eintrags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum RunTraceSource {
+    /// Lauf-Ereignis (`run_event`, append-only).
+    Event,
+    /// Anfrage aus dem Request-Log (`request_log.run_id`) ohne eigenes Ereignis.
+    RequestLog,
+    /// Kopfzeile des Exports (der Lauf selbst, nur NDJSON).
+    Run,
+}
+
+/// Eintrag der Zeitleiste eines Laufs.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunTraceEntry {
+    /// Ereignis- bzw. Request-ID (UUIDv7, zeitlich sortierbar).
+    pub id: String,
+    /// Lauf.
+    pub run_id: String,
+    /// Zeitpunkt.
+    pub at: String,
+    /// Art: Ereignisart (`issued`, `revoked`, `tainted`, `sensitive`, `denied`, `tool-call`,
+    /// `egress`, Arten neuerer Versionen z. B. Freigaben) bzw. `llm`/`mcp` (Request-Log).
+    /// Unbekannte Arten sind generisch darzustellen.
+    pub kind: String,
+    /// Herkunft.
+    pub source: RunTraceSource,
+    /// MCP-Server (bei `egress`: `egress`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// Tool (bei `egress`: Ziel `host:port`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// Request-ID (Sprung in den Log-Explorer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    /// Akteur (Sperren).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
+    /// Metadaten des Ereignisses (Einstufung, Entscheidung, Regel, Quelle, Bytes …; nie Inhalte).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Object)]
+    pub data: Option<serde_json::Value>,
+    /// Zugehörige Anfrage (Modell, Tokens, Kosten, Guardrail-Treffer, Status, Dauer) – bei
+    /// `llm`/`mcp` und bei Ereignissen mit `requestId`, sofern noch im Request-Log und lesbar.
+    /// `hasPayload` wird hier nicht ermittelt (immer `false`; Detail im Log-Explorer).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<Box<RequestLogItem>>,
+}
+
+/// Seite der Zeitleiste.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunTrace {
+    /// Lauf.
+    pub run: Run,
+    /// Einträge (älteste zuerst).
+    pub items: Vec<RunTraceEntry>,
+    /// Fortsetzung.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// Abfrage der Zeitleiste.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query, rename_all = "camelCase")]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RunTraceQuery {
+    /// Seitengröße (1–1000, Standard 200).
+    pub limit: Option<u32>,
+    /// Fortsetzung (`nextCursor` der vorigen Seite).
+    pub cursor: Option<String>,
+    /// Arten, Komma-getrennt (z. B. `llm,tool-call,denied`); ohne Angabe alle.
+    pub kind: Option<String>,
+}
+
+/// Format des Exports.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TraceExportFormat {
+    /// Ein JSON-Dokument `{run, items}`.
+    Json,
+    /// JSON Lines: erste Zeile der Lauf (`kind: run`, Lauf in `data`), dann je Zeile ein
+    /// Eintrag (Standard; für SIEM).
+    #[default]
+    Ndjson,
+}
+
+/// Abfrage des Exports.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query, rename_all = "camelCase")]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RunTraceExportQuery {
+    /// `json` oder `ndjson` (Standard).
+    #[param(inline)]
+    pub format: Option<TraceExportFormat>,
+    /// Arten, Komma-getrennt; ohne Angabe alle.
+    pub kind: Option<String>,
+}
+
+/// Arten aus `kind=` → (Ereignisarten, LLM, MCP).
+fn parse_kinds(k: Option<&str>) -> Result<(Option<Vec<String>>, bool, bool), Problem> {
+    let Some(k) = k.map(str::trim).filter(|k| !k.is_empty()) else {
+        return Ok((None, true, true));
+    };
+    let mut events = Vec::new();
+    let (mut llm, mut mcp) = (false, false);
+    for part in k.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let ok = part.len() <= 64
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+        if !ok {
+            return Err(Problem::bad_request(format!(
+                "kind: ungültige Art {part:?} (Kleinbuchstaben, Ziffern, -)"
+            )));
+        }
+        match part {
+            KIND_LLM => llm = true,
+            KIND_MCP => mcp = true,
+            _ => events.push(part.to_owned()),
+        }
+        if events.len() > 64 {
+            return Err(Problem::bad_request("kind: höchstens 64 Arten"));
+        }
+    }
+    Ok((Some(events), llm, mcp))
+}
+
+fn decode_trace_cursor(c: &str) -> Result<(i64, Id), Problem> {
+    decode_cursor(c)
+}
+
+/// Eine Seite der Zeitleiste lesen und in API-Einträge umwandeln.
+async fn trace_page(
+    st: &crate::AdminState,
+    p: &Principal,
+    dir: &Directory,
+    row: &RunRow,
+    kinds: &(Option<Vec<String>>, bool, bool),
+    after: Option<(i64, Id)>,
+    limit: u32,
+) -> Result<(Vec<RunTraceEntry>, Option<(i64, Id)>, bool), Problem> {
+    use aigw_store::runs::{TraceItem, TraceQuery};
+    let page = st
+        .store
+        .run_trace(&TraceQuery {
+            run_id: row.id,
+            event_kinds: kinds.0.clone(),
+            llm: kinds.1,
+            mcp: kinds.2,
+            after,
+            limit: limit + 1,
+        })
+        .await?;
+    let more = page.items.len() > limit as usize;
+    let requests = page.requests;
+    let run_id = row.id.to_string();
+    let mut last = None;
+    let mut out = Vec::with_capacity(page.items.len().min(limit as usize));
+    // Anfrage nur zeigen, wenn die Rolle sie lesen darf (wie im Log-Explorer).
+    let readable = |r: &aigw_store::observe::RequestLogRow| {
+        p.can(
+            Permission::Read,
+            &dir.target_of(r.team_id.as_deref(), r.organization_id.as_deref()),
+        )
+    };
+    let to_item = |r: aigw_store::observe::RequestLogRow| {
+        let ip = crate::analytics::may_see_ip(p, &r, dir);
+        Box::new(crate::analytics::item(r, false, dir, ip))
+    };
+    for it in page.items.into_iter().take(limit as usize) {
+        last = Some(it.key());
+        match it {
+            TraceItem::Event(e) => {
+                let request = e
+                    .request_id
+                    .as_ref()
+                    .and_then(|id| requests.get(id).cloned())
+                    .filter(|r| readable(r))
+                    .map(&to_item);
+                out.push(RunTraceEntry {
+                    id: e.id.to_string(),
+                    run_id: run_id.clone(),
+                    at: rfc3339(e.at_ms),
+                    kind: e.kind,
+                    source: RunTraceSource::Event,
+                    server: e.server,
+                    tool: e.tool,
+                    request_id: e.request_id,
+                    actor: e.actor,
+                    data: e.data,
+                    request,
+                });
+            }
+            TraceItem::Request(r) => {
+                let r = *r;
+                if !readable(&r) {
+                    continue;
+                }
+                let kind = if r.endpoint == "mcp" {
+                    KIND_MCP
+                } else {
+                    KIND_LLM
+                };
+                let id = r.id.clone();
+                let at = rfc3339(r.at);
+                let item = to_item(r);
+                out.push(RunTraceEntry {
+                    id: id.clone(),
+                    run_id: run_id.clone(),
+                    at,
+                    kind: kind.to_owned(),
+                    source: RunTraceSource::RequestLog,
+                    server: None,
+                    tool: None,
+                    request_id: Some(id),
+                    actor: None,
+                    data: None,
+                    request: Some(item),
+                });
+            }
+        }
+    }
+    Ok((out, last, more))
+}
+
+/// Zeitleiste eines Laufs: Lauf-Ereignisse und Request-Log (LLM- und MCP-Aufrufe) gemeinsam,
+/// älteste zuerst, paginiert.
+#[utoipa::path(
+    get, path = "/admin/api/v1/runs/{id}/trace", tag = "runs",
+    params(("id" = String, Path, description = "Lauf-ID"), RunTraceQuery),
+    responses(
+        (status = 200, description = "Seite der Zeitleiste", body = RunTrace),
+        (status = 400, description = "Ungültige Parameter", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Nicht angemeldet", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "Nicht gefunden", body = Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []))
+)]
+pub(crate) async fn get_run_trace(
+    State(st): St,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    q: Result<Query<RunTraceQuery>, QueryRejection>,
+) -> ApiResult {
+    let Query(q) = q?;
+    let limit = q.limit.unwrap_or(TRACE_DEFAULT_LIMIT);
+    if limit == 0 || limit > TRACE_MAX_LIMIT {
+        return Err(Problem::bad_request(format!("limit: 1–{TRACE_MAX_LIMIT}")));
+    }
+    let kinds = parse_kinds(q.kind.as_deref())?;
+    let after = q.cursor.as_deref().map(decode_trace_cursor).transpose()?;
+    let row = load(&st, &p, &id, Permission::Read).await?;
+    let dir = Directory::load(&st.store).await?;
+    let (items, last, more) = trace_page(&st, &p, &dir, &row, &kinds, after, limit).await?;
+    let next_cursor = more
+        .then(|| last.map(|(at, id)| encode_cursor(at, id)))
+        .flatten();
+    Ok(json_with(
+        StatusCode::OK,
+        None,
+        &RunTrace {
+            run: Run::from_row(row, now_ms()),
+            items,
+            next_cursor,
+        },
+    ))
+}
+
+/// Export der Zeitleiste (JSON oder NDJSON, höchstens 100 000 Einträge) – auditiert.
+#[utoipa::path(
+    get, path = "/admin/api/v1/runs/{id}/trace/export", tag = "runs",
+    params(("id" = String, Path, description = "Lauf-ID"), RunTraceExportQuery),
+    responses(
+        (status = 200, description = "Zeitleiste als Datei (`format=json`: `{run, items}`; \
+            `format=ndjson`: je Zeile ein RunTraceEntry, erste Zeile `kind: run`)",
+            content(
+                (RunTrace = "application/json"),
+                (RunTraceEntry = "application/x-ndjson"),
+            )),
+        (status = 400, description = "Ungültige Parameter", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Nicht angemeldet", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "Nicht gefunden", body = Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []))
+)]
+pub(crate) async fn export_run_trace(
+    State(st): St,
+    Extension(p): Extension<Principal>,
+    Path(id): Path<String>,
+    q: Result<Query<RunTraceExportQuery>, QueryRejection>,
+) -> Result<axum::response::Response, Problem> {
+    use axum::response::IntoResponse as _;
+    let Query(q) = q?;
+    let format = q.format.unwrap_or_default();
+    let kinds = parse_kinds(q.kind.as_deref())?;
+    let row = load(&st, &p, &id, Permission::Read).await?;
+    let dir = Directory::load(&st.store).await?;
+    let mut items = Vec::new();
+    let mut after = None;
+    let mut truncated = false;
+    loop {
+        let (page, last, more) =
+            trace_page(&st, &p, &dir, &row, &kinds, after, TRACE_MAX_LIMIT).await?;
+        items.extend(page);
+        if items.len() >= TRACE_MAX_EXPORT {
+            truncated = more || items.len() > TRACE_MAX_EXPORT;
+            items.truncate(TRACE_MAX_EXPORT);
+            break;
+        }
+        if !more {
+            break;
+        }
+        after = last;
+    }
+    st.store
+        .record_audit_event_scoped(
+            &AuditEvent {
+                actor: p.actor().to_owned(),
+                action: "export".into(),
+                kind: "run".into(),
+                object_id: Some(row.id),
+                object_name: Some(row.api_key_name.clone()),
+                details: Some(serde_json::json!({
+                    "runId": row.id,
+                    "format": match format { TraceExportFormat::Json => "json", TraceExportFormat::Ndjson => "ndjson" },
+                    "kind": q.kind,
+                    "entries": items.len(),
+                    "truncated": truncated,
+                })),
+            },
+            row.organization_name.as_deref(),
+            row.team_name.as_deref(),
+        )
+        .await?;
+    let run = Run::from_row(row, now_ms());
+    let file = format!("run-{}", run.id);
+    let (body, ctype, ext) = match format {
+        TraceExportFormat::Json => (
+            serde_json::to_vec(&serde_json::json!({
+                "run": run, "items": items, "truncated": truncated,
+            }))
+            .map_err(|_| Problem::internal())?,
+            "application/json",
+            "json",
+        ),
+        TraceExportFormat::Ndjson => {
+            let mut out = Vec::new();
+            let head = RunTraceEntry {
+                id: run.id.to_string(),
+                run_id: run.id.to_string(),
+                at: run.created_at.clone(),
+                kind: "run".into(),
+                source: RunTraceSource::Run,
+                server: None,
+                tool: None,
+                request_id: None,
+                actor: None,
+                data: Some(serde_json::json!({"run": run, "truncated": truncated})),
+                request: None,
+            };
+            for e in std::iter::once(&head).chain(items.iter()) {
+                serde_json::to_writer(&mut out, e).map_err(|_| Problem::internal())?;
+                out.push(b'\n');
+            }
+            (out, crate::audit::NDJSON, "ndjson")
+        }
+    };
+    Ok((
+        StatusCode::OK,
+        [
+            (axum::http::header::CONTENT_TYPE, ctype.to_owned()),
+            (
+                axum::http::header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{file}.{ext}\""),
+            ),
+            (axum::http::header::CACHE_CONTROL, "no-store".to_owned()),
+        ],
+        body,
+    )
+        .into_response())
+}
+
 /// Routen.
 pub(crate) fn router() -> axum::Router<crate::AdminState> {
     use axum::routing::{get, post};
@@ -685,6 +1125,11 @@ pub(crate) fn router() -> axum::Router<crate::AdminState> {
         .route(RUNS_PATH, get(list_runs))
         .route("/admin/api/v1/runs:revoke-all", post(revoke_all_runs))
         .route("/admin/api/v1/runs/{id}", get(get_run))
+        .route("/admin/api/v1/runs/{id}/trace", get(get_run_trace))
+        .route(
+            "/admin/api/v1/runs/{id}/trace/export",
+            get(export_run_trace),
+        )
         .route("/admin/api/v1/runs/{id}/revoke", post(revoke_run))
 }
 

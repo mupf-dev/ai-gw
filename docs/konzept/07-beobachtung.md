@@ -257,6 +257,7 @@ observe:
       parent_based: true       # Sampling-Flag eines eingehenden traceparent übernehmen
       accept_traceparent: true # eingehenden W3C-traceparent übernehmen
       propagate: true          # traceparent an den Upstream weitergeben
+      per_run: true            # ein Trace je Agentenlauf (AIGW-139, Trace-ID = run_id)
       queue_capacity: 8192
       batch_size: 512
       flush_interval_ms: 1000
@@ -453,6 +454,12 @@ Antwortinhalte in Spans.
   `openai-compatible`), nicht an externe Clouds (OpenAI, Azure, Anthropic, Bedrock, Vertex,
   Mistral). Überschreibbar je Deployment bzw. Modellgruppe mit
   `settings.propagateTraceContext: true|false`; `propagate: false` schaltet global ab.
+- **Ein Trace je Lauf** (AIGW-139, `per_run: true`): Anfragen mit gültig signierter
+  Laufkennung (`x-aigw-run`) gehören zum Trace des Laufs – Trace-ID = `run_id` (32 Hex-Zeichen),
+  Eltern-Span = Lauf-Span (Span-ID = untere 8 Byte der `run_id`), der bei der Ausstellung entsteht.
+  Ein eingehender `traceparent` wird dann nur als Attribut `aigw.client.traceparent` vermerkt;
+  Sampling nach Trace-ID (für alle Spans eines Laufs gleich). Details:
+  [19-lauf-kontrolle.md §14](19-lauf-kontrolle.md).
 - **Client-Request-ID** (F11): `x-client-request-id` (sonst `x-request-id`) des Clients steht als
   `aigw.client_request_id` am Wurzel-Span und in `request_log.client_request_id`.
 - **Export:** fertige Spans per `try_send` in einen begrenzten Kanal (`queue_capacity`); voll →
