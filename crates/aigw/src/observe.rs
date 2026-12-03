@@ -96,6 +96,8 @@ pub(crate) struct MetricsSources {
     pub(crate) tools: Option<Arc<aigw_proxy::tools::ToolMetrics>>,
     /// Egress-Proxy: `aigw_egress_*` (AIGW-138).
     pub(crate) egress: Option<Arc<aigw_egress::EgressMetrics>>,
+    /// Rollen der Instanz: `aigw_server_role{role}` (AIGW-135; llm, mcp, egress).
+    pub(crate) roles: Option<aigw_core::config::ServerRoles>,
     /// WASM-Plugins: `aigw_wasm_*` (AIGW-63).
     #[cfg(feature = "wasm")]
     pub(crate) wasm: Option<Arc<aigw_wasm::WasmMetrics>>,
@@ -136,11 +138,30 @@ impl MetricsSources {
         if let Some(e) = &self.egress {
             e.render_prometheus(&mut out);
         }
+        if let Some(r) = &self.roles {
+            render_roles(&mut out, r);
+        }
         #[cfg(feature = "wasm")]
         if let Some(w) = &self.wasm {
             w.render_prometheus(&mut out);
         }
         out
+    }
+}
+
+/// `aigw_server_role{role="llm|mcp"}` 1/0 (AIGW-135).
+fn render_roles(out: &mut String, roles: &aigw_core::config::ServerRoles) {
+    use aigw_core::config::ServerRole;
+    out.push_str(
+        "# HELP aigw_server_role Rollen dieser Instanz (server.roles): 1 = aktiv.\n\
+         # TYPE aigw_server_role gauge\n",
+    );
+    for r in [ServerRole::Llm, ServerRole::Mcp, ServerRole::Egress] {
+        out.push_str(&format!(
+            "aigw_server_role{{role=\"{}\"}} {}\n",
+            r.as_str(),
+            u8::from(roles.has(r))
+        ));
     }
 }
 
@@ -163,4 +184,22 @@ pub(crate) fn metrics_router(sources: MetricsSources) -> Router {
             }
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aigw_core::config::{ServerRole, ServerRoles};
+
+    #[test]
+    fn roles_gauge() {
+        let mut out = String::new();
+        render_roles(&mut out, &ServerRoles::only(&[ServerRole::Mcp]));
+        assert!(out.contains("aigw_server_role{role=\"llm\"} 0\n"), "{out}");
+        assert!(out.contains("aigw_server_role{role=\"mcp\"} 1\n"), "{out}");
+        assert!(
+            out.contains("aigw_server_role{role=\"egress\"} 0\n"),
+            "{out}"
+        );
+    }
 }

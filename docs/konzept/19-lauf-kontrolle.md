@@ -2,8 +2,8 @@
 
 Stand: Phase 16 · Herkunft: Kundenanforderung „Laufkennung und Pförtner“
 
-> Dieses Dokument wird von mehreren Paketen der Phase 16 ergänzt; hier steht der Abschnitt
-> des Egress-Proxys (AIGW-138).
+> Dieses Dokument wird von mehreren Paketen der Phase 16 ergänzt. Bisher: Egress-Proxy
+> (AIGW-138), eingebautes `web_fetch` (AIGW-133), Rollen und getrennter Betrieb (AIGW-135).
 
 ## Egress-Proxy (AIGW-138)
 
@@ -103,12 +103,12 @@ verworfen); die Verdrahtung steht in `crates/aigw/src/egress.rs`. Eine Laufkennu
 den Benutzernamen (ohne Run-Token) wird bewusst nicht angenommen – sonst könnte ein
 Key-Inhaber fremde Läufe als `tainted` markieren.
 
-### Rolle `egress` (Andockstelle AIGW-135)
+### Rolle `egress` (AIGW-135)
 
-Mit `server.roles` (llm, mcp) kommt die Rolle `egress` hinzu: Der Listener startet dann nur,
-wenn die Rolle aktiv ist **und** `egress.enabled` gesetzt ist. Bis dahin entscheidet
-`egress.enabled` allein. Für getrennten Betrieb (eigene Instanz nur als Pförtner) reicht eine
-Instanz mit `egress.enabled: true` hinter einer eigenen Firewall-Regel.
+Der Listener startet nur, wenn die Rolle `egress` in `server.roles` aktiv ist (Standard) **und**
+`egress.enabled` gesetzt ist – ohne Änderung der Rollen entscheidet also wie bisher
+`egress.enabled`. Getrennter Betrieb (eigene Instanz nur als Pförtner): siehe „Rollen und
+getrennter Betrieb“ unten.
 
 ### Log, Metriken, Limits, Herunterfahren
 
@@ -136,3 +136,152 @@ den Start ab. Geplant:
 - danach Regeln auf Methode/Pfad, Größenlimits, Guardrails auf Downloads;
 - Clients müssen der CA vertrauen (`NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`,
   `GIT_SSL_CAINFO`, System-Store); Certificate Pinning schlägt fehl.
+
+## Eingebautes `web_fetch` (AIGW-133)
+
+### Zweck
+
+Agenten sollen fremde Inhalte (Webseiten, Dokumentation, APIs mit `GET`) **nur über das
+Gateway** lesen. Voraussetzung ist eine Netzsperre am Client (Agent-Sandbox ohne direkten
+Internetzugang); das Gateway wird damit zum einzigen Weg nach außen und jeder Abruf ist
+freigegeben, begrenzt und protokolliert.
+
+### Einordnung als MCP-Server `aigw`
+
+- Der eingebaute Server ist eine gewöhnliche Ressource `McpServer` mit `transport: builtin`,
+  Name **`aigw`** und URL **`builtin:aigw`** (beides fest; der Name ist für andere Server
+  reserviert). Er erscheint im Namensraum wie ein Upstream: `aigw__web_fetch` am aggregierten
+  Endpunkt `/mcp`, `web_fetch` an `/mcp/aigw`, in Claude Code `mcp__aigw__web_fetch`.
+- Freigabe über `McpGrant` (Team/Key, Tool-Muster), Limits, Request-Log
+  (`RequestRecord.mcp.server = "aigw"`), Metriken `aigw_mcp_calls_total{server="aigw"}`,
+  Traces und Tool-Inventar wie bei jedem Upstream.
+- **Standard: aus.** Das Werkzeug gibt es nur, wenn der Betreiber es in der
+  Startkonfiguration einschaltet (`mcp.builtin.web_fetch.enabled: true`) – wie bei stdio
+  genügt kein Admin-Recht, um ausgehende Abrufe zu ermöglichen. Ohne Freischaltung listet der
+  Server `aigw` keine Werkzeuge (`tools/call` → `404 tool_not_found`).
+- `settings` des Servers: nur `timeoutMs` (zusätzliches Zeitlimit je Aufruf); keine
+  Zugangsdaten.
+
+```yaml
+apiVersion: aigw/v1alpha1
+kind: McpServer
+metadata: {name: aigw}
+spec: {url: "builtin:aigw", transport: builtin}
+---
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: agents-web}
+spec: {server: aigw, subject: {level: team, target: agents}, tools: [web_fetch]}
+```
+
+### Ablauf eines Abrufs
+
+1. Eingabe `{"url": "...", "maxChars": n}` (`maxChars` optional, höchstens
+   `max_output_chars`). Fragmente (`#…`) werden entfernt.
+2. **Prüfung je Hop** (erste URL und jede Weiterleitung einzeln):
+   Schema `https` (`http` nur mit `allow_http`), keine Zugangsdaten in der URL, Port aus
+   `ports` (Standard 80/443), Domainlisten (unten), Laufzustand (unten), SSRF-Grundregeln für
+   den Host (`aigw_core::upstream`: private/lokale Namen und Adressen, Cloud-Metadaten,
+   Altschreibweisen von IPv4 …).
+3. Verbindungsaufbau über einen eigenen `aigw-outbound`-Client: Die Namensauflösung filtert
+   jede aufgelöste Adresse (DNS-Rebinding), private Ziele nur aus `allow_private_targets`
+   – unabhängig von `admin.allow_private_upstreams` der Anbieter.
+4. `GET` mit `User-Agent`, `Accept`, `Accept-Encoding: identity` – **keine** Cookies, kein
+   `Authorization`, keine Header des Agenten. Weiterleitungen (3xx mit `Location`) höchstens
+   `max_redirects`, Gesamtzeit `timeout_secs`, Antwort höchstens `max_response_bytes`.
+5. Content-Type gegen `content_types` (Glob, Standard `text/*`, JSON, XML); HTML/XHTML wird
+   in lesbaren Text umgewandelt (eigene einfache Umwandlung: Skripte, Styles, `noscript`,
+   `template`, `svg`, `iframe` … entfallen; Überschriften `#`, Listen `-`, Links
+   `Text (URL)`, Zeichenreferenzen aufgelöst). Zeichensatz UTF-8 bzw. ISO-8859-1/
+   Windows-1252.
+6. Ausgabe als MCP-Ergebnis (`content[0].text`), gekürzt auf `max_output_chars` mit Hinweis.
+   `_meta`: `aigw/url` (Endadresse), `aigw/status`, `aigw/contentType`, `aigw/truncated`,
+   `aigw/source`, `aigw/effect`.
+
+Ablehnungen und Fehler (gesperrt, SSRF, Zeit-/Größenlimit, Content-Type, HTTP-Status ≥ 400)
+sind **Werkzeugfehler** (`isError: true` mit Begründung im Text; Request-Log `tool_error`),
+damit der Agent den Grund sieht. Fehlende Freigabe bleibt `403` (JSON-RPC-Fehler).
+
+### Domainlisten und Laufzustand
+
+| Liste | Wirkung |
+|---|---|
+| `allow_domains` | Glob auf den Hostnamen (`docs.rs`, `*.example.org`); leer = alle öffentlichen |
+| `deny_domains` | Glob; gewinnt immer |
+| `allow_when_sensitive` | Glob; einzige Ziele, solange ein Lauf `sensitive` ist; leer = keine |
+
+`*.example.org` passt auf Unterdomains, nicht auf `example.org` selbst. Vergleich ohne
+Groß-/Kleinschreibung, abschließender Punkt wird ignoriert.
+
+**Einstufung (AIGW-130):** `web_fetch` ist fest `source: untrusted` (Inhalt aus fremder
+Quelle – enthaltene Anweisungen sind Daten) und `effect: egress` (URL, Pfad und Query
+verlassen das Netz). Andockstelle: `aigw_mcp::builtin::{WEB_FETCH_SOURCE, WEB_FETCH_EFFECT}`;
+`tools/list` trägt beides bereits in `_meta` (`aigw/source`, `aigw/effect`) und setzt die
+MCP-Annotationen `readOnlyHint`, `openWorldHint`.
+
+**Laufzustand (AIGW-131):** `aigw_mcp::CallCtx { sensitive }` wird je `tools/call` an
+`McpGateway::call_tool_with` übergeben (Andockstelle in `aigw-proxy/src/mcp.rs`, bis zur
+Verdrahtung immer nicht-sensitiv). Ist der Lauf `sensitive`, erreicht `web_fetch` nur Domains
+aus `allow_when_sensitive` (zusätzlich zu allen übrigen Regeln) –
+`DomainRules::allowed_when_sensitive(host)`. Ein `tainted`-Lauf darf `web_fetch` weiter nutzen
+(Lesen ist erlaubt); die Sperre schreibender/ausleitender Werkzeuge nach Taint regelt AIGW-131
+anhand der Einstufung.
+
+### Konfiguration (`mcp.builtin.web_fetch`)
+
+| Feld | Standard | Bedeutung |
+|---|---|---|
+| `enabled` | `false` | Werkzeug anbieten |
+| `allow_domains` | `[]` | erlaubte Domains (Glob), leer = alle öffentlichen |
+| `deny_domains` | `[]` | gesperrte Domains (Glob) |
+| `allow_when_sensitive` | `[]` | erlaubte Domains während `sensitive` |
+| `allow_http` | `false` | `http://` erlauben |
+| `ports` | `[80, 443]` | erlaubte Ports, leer = alle |
+| `allow_private_targets` | `[]` | private Ziele (Syntax wie `admin.allow_private_upstreams`) |
+| `timeout_secs` | `20` | Gesamtzeit inkl. Weiterleitungen (1–600) |
+| `max_response_bytes` | `5242880` | größte Antwort vor der Umwandlung |
+| `max_output_chars` | `100000` | größte Ausgabe an den Agenten |
+| `max_redirects` | `5` | Weiterleitungen (≤ 20) |
+| `content_types` | `text/*`, JSON, XML, `application/*+json`, `application/*+xml` | erlaubte Typen, leer = alle |
+| `user_agent` | `ai-gw-web-fetch/<version>` | `User-Agent` |
+
+### Grenzen
+
+- Nur `GET`, kein JavaScript, keine Formulare, keine Anmeldung an Zielseiten.
+- Die HTML-Umwandlung ist bewusst einfach (kein DOM, keine CSS-Sichtbarkeit) – versteckter
+  Text kann im Ergebnis landen. Das ist kein Sicherheitsmangel: Der Inhalt gilt ohnehin als
+  `untrusted`.
+- Keine Zeichensatzerkennung aus `<meta charset>`; ohne Angabe im Header gilt UTF-8.
+- Admin-UI: Transport `builtin` ist noch nicht im Formular wählbar (Anlage per API/GitOps;
+  Ausbau mit AIGW-136).
+
+## Rollen und getrennter Betrieb (AIGW-135)
+
+### Konfiguration `server.roles`
+
+| Wert | Wirkung |
+|---|---|
+| `[llm, mcp, egress]` (Standard) | bisheriges Verhalten: LLM-Gateway, Tool-Gateway und – falls `egress.enabled` – Egress-Proxy in einer Instanz |
+| `[mcp]` | nur Tool-Gateway: `/v1/*` antwortet `404` mit Code `role_disabled` (Fehlerformat des Endpunkts), Routing-Neuaufbau und Health Checks der Deployments starten nicht |
+| `[llm]` | nur LLM-Gateway: `/mcp`, `/mcp/{server}` antworten `404` (JSON-RPC-Fehler `role_disabled`), kein MCP-Gateway (keine Upstream-Verbindungen, Sessions) |
+| ohne `egress` | Egress-Proxy startet nicht, auch mit `egress.enabled` (Hinweis im Log) |
+
+Per Umgebung `AIGW_SERVER__ROLES=mcp` (Komma-getrennt). Eine leere Liste bricht den Start ab.
+Die Rolle zeigen `/readyz` (`"roles": ["mcp"]`), die Startmeldung und die Metrik
+`aigw_server_role{role="llm|mcp|egress"}` (1/0). Steuerebene (Admin-API/-UI, GitOps, `/metrics`)
+läuft in jeder Rolle; die Admin-UI blendet LLM-Bereiche nicht aus.
+
+### Empfehlung: Tool-Gateway als getrennte Instanz
+
+Für Agenten-Umgebungen mit hohem Schutzbedarf empfehlen wir **zwei Instanzen desselben
+Produkts**: ein LLM-Gateway (`roles: [llm]`) und ein Tool-Gateway („Pförtner“,
+`roles: [mcp]`) – jeweils mit **eigener Datenbank, eigenem Master-Key und eigenen API-Keys**.
+
+Begründung: LLM-Zugang und Werkzeugzugang sind zwei unabhängige Schutzlinien. Läuft beides in
+einem Prozess mit einer Datenbank, öffnet die Kompromittierung einer Komponente (z. B. ein
+Fehler im Anbieter-Adapter, ein abgegriffener Admin-Key oder Master-Key) beide Linien
+zugleich. Getrennt betrieben braucht ein Angreifer zwei unabhängige Brüche; Keys des
+LLM-Gateways taugen nicht am Tool-Gateway und umgekehrt. Weil es dasselbe Produkt ist, bleiben
+Betrieb, Updates, GitOps und Beobachtung einheitlich. Für kleine Installationen bleibt der
+gemeinsame Betrieb (Standard) zulässig. Betriebsrezept: `docs/betrieb/installation.md`
+Abschnitt „Getrennter Betrieb“.

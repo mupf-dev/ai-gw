@@ -205,6 +205,7 @@ impl Runtime {
             server: None,
             tools: None,
             egress: None,
+            roles: None,
             #[cfg(feature = "wasm")]
             wasm: None,
         }

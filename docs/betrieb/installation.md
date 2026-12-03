@@ -302,3 +302,49 @@ Dateideskriptor (Messung mit 4 000 parallelen Streams: [leistung.md](leistung.md
    (`aigw config apply`, Beispiele in [config/examples/](../../config/examples/)).
 4. API-Key für Clients anlegen und testen:
    `curl localhost:4000/v1/chat/completions -H "authorization: Bearer sk-aigw-…" -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Hallo"}]}'`
+
+## 6. Getrennter Betrieb: LLM-Gateway und Tool-Gateway (AIGW-135)
+
+Dasselbe Binary kann als LLM-Gateway, als Tool-Gateway (MCP, „Pförtner“ für Agenten) oder –
+Standard – als beides laufen (`server.roles`, Werte `llm`, `mcp`, `egress`; den Egress-Proxy
+schaltet zusätzlich `egress.enabled`). **Empfehlung für
+Agenten-Umgebungen:** das Tool-Gateway als eigene Instanz mit **eigener Datenbank, eigenem
+Master-Key und eigenen API-Keys** betreiben. Kompromittierung einer Komponente (Adapter-Fehler,
+abgegriffener Admin- oder Master-Key) öffnet dann nicht beide Schutzlinien zugleich; Keys der
+einen Instanz gelten an der anderen nicht. Hintergrund:
+[19-lauf-kontrolle.md](../konzept/19-lauf-kontrolle.md) „Rollen und getrennter Betrieb“.
+
+| Instanz | `server.roles` | Wirkung |
+|---|---|---|
+| LLM-Gateway | `[llm]` | `/v1/*`; `/mcp` → `404 role_disabled` |
+| Tool-Gateway | `[mcp]` | `/mcp`; `/v1/*` → `404 role_disabled`, keine Health Checks der Deployments |
+
+Die Rolle steht in `/readyz` (`"roles": [...]`) und in `/metrics` (`aigw_server_role`).
+
+**Docker Compose** (Ausschnitt, zweiter Dienst neben der LLM-Instanz; eigenes Volume und
+eigener Master-Key):
+
+```yaml
+services:
+  aigw-tools:
+    image: ${AIGW_IMAGE:-ai-gw:dev}
+    environment:
+      AIGW_SERVER__ROLES: mcp
+      AIGW_SECRETS__MASTER_KEY_FILE: /run/secrets/aigw-tools-master-key
+    secrets: [aigw-tools-master-key]
+    volumes: [aigw-tools-data:/data]
+    ports:
+      - "127.0.0.1:4100:4000"
+      - "127.0.0.1:4101:4001"
+```
+
+**Helm:** eine zweite Release desselben Charts mit eigener Datenbank, z. B.
+
+```sh
+helm install aigw-tools deploy/helm/ai-gw \
+  --set 'config.server.roles={mcp}' \
+  --set masterKey.existingSecret=aigw-tools-master-key
+```
+
+Für `web_fetch` am Tool-Gateway zusätzlich `mcp.builtin.web_fetch.enabled: true` und eine
+Domain-Allowlist setzen ([konfiguration.md](konfiguration.md) „Eingebautes web_fetch“).

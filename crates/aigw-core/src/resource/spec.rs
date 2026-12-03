@@ -1304,6 +1304,10 @@ pub enum McpTransport {
     Sse,
     /// Lokaler Prozess über stdio.
     Stdio,
+    /// Eingebauter Server des Gateways (AIGW-133, Name `aigw`, URL `builtin:aigw`): Werkzeuge
+    /// wie `web_fetch`, die das Gateway selbst ausführt. Freischaltung je Werkzeug in der
+    /// Startkonfiguration (`mcp.builtin.*`).
+    Builtin,
 }
 
 /// Upstream-MCP-Server.

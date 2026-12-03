@@ -7,7 +7,7 @@ Details zu Metriken, Spans und Request-Log: [07-beobachtung.md](../konzept/07-be
 | Endpunkt | Ebene | Bedeutung | Verwendung |
 |---|---|---|---|
 | `GET /healthz` | Daten + Steuerung | Prozess lebt, Listener nimmt an | Liveness |
-| `GET /readyz` | Daten + Steuerung | `{"status":"ready"}` bzw. `"degraded"` (HTTP 200) mit Snapshot-Version, Alter, Quelle | Readiness, Load Balancer |
+| `GET /readyz` | Daten + Steuerung | `{"status":"ready"}` bzw. `"degraded"` (HTTP 200) mit Snapshot-Version, Alter, Quelle und Rollen (`roles`, AIGW-135) | Readiness, Load Balancer |
 | `GET /admin/api/v1/version` | Steuerung | Version und Snapshot-Zustand | Diagnose |
 | `aigw healthcheck` | – | fragt `/readyz` der Steuerebene ab, Exit 0/1 | Docker-`HEALTHCHECK` (ohne Shell/curl) |
 
@@ -48,6 +48,7 @@ Wichtige Metriken:
 | `aigw_mcp_calls_total`, `aigw_mcp_call_duration_seconds` | MCP-Gateway |
 | `aigw_egress_requests_total`, `aigw_egress_tunnel_end_total`, `aigw_egress_bytes_total`, `aigw_egress_active`, `aigw_egress_duration_seconds` | Egress-Proxy (AIGW-138, nur mit `egress.enabled`): Verbindungen je Art (`connect`/`http`) und Ergebnis (`allow`, `auth_missing`, `not_allowed`, `excluded`, `port`, `ssrf`, `limit`, `sni_mismatch` …), Tunnel-Ende (`closed`, `idle`, `max_duration`, `shutdown`, `error`), Bytes hin/zurück, offene Verbindungen, Dauer |
 | `aigw_server_connections_active`, `aigw_server_connections_rejected_total`, `aigw_server_timeouts_total` | Client-Verbindungen je Listener, wegen `max_connections` abgewiesene (`503`), Timeouts (`kind`: header, body, idle, keepalive) |
+| `aigw_server_role{role}` | Rollen der Instanz (`server.roles`, `llm`/`mcp`/`egress`): 1 = aktiv (AIGW-135) |
 
 Vorschläge für Alarme:
 

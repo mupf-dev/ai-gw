@@ -204,6 +204,9 @@ fn serve(
         .egress
         .validate()
         .map_err(|e| format!("egress: {e}"))?;
+    // AIGW-135: Rollen der Instanz; AIGW-133: eingebaute MCP-Werkzeuge.
+    config.server.roles.validate()?;
+    config.mcp.builtin.validate()?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -218,6 +221,7 @@ fn serve(
             data = %data,
             control = %control,
             combined = config.server.is_combined(),
+            roles = ?config.server.roles.names(),
             version = aigw_core::VERSION,
             ui = aigw_admin::ui::KIND,
             "ai-gw gestartet"
@@ -237,7 +241,13 @@ fn serve(
             // Budget je Deployment (AIGW-126): dieselben Budgetstände wie Keys/Teams.
             .with_budgets(std::sync::Arc::clone(&runtime_state.budgets)),
         );
-        let routes_task = routes.spawn(runtime_state.snapshot.clone());
+        // AIGW-135: ohne Rolle `llm` kein Routing-Neuaufbau und keine Health Checks der
+        // Deployments (die Routen bleiben leer).
+        let routes_task = config
+            .server
+            .roles
+            .llm()
+            .then(|| routes.spawn(runtime_state.snapshot.clone()));
         // Breaker-Zustand und offene Anfragen je Deployment in /metrics (F86).
         if let Some(g) = runtime_state.metrics_sources().gateway {
             let r = std::sync::Arc::clone(&routes);
@@ -340,8 +350,8 @@ fn serve(
             tools: std::sync::Arc::clone(&tools),
             config: aigw_proxy::ProxyConfig::from(&config.server.data),
         };
-        // Egress-Proxy (AIGW-138): eigener Listener, nur mit `egress.enabled` (Andockstelle
-        // Rolle `egress` in `server.roles`, AIGW-135). Anmeldung wie die Datenebene.
+        // Egress-Proxy (AIGW-138): eigener Listener, nur mit `egress.enabled` und Rolle `egress`
+        // in `server.roles` (AIGW-135). Anmeldung wie die Datenebene.
         let egress_server = egress::build(
             &config,
             aigw_proxy::SnapshotAuthenticator::new(runtime_state.snapshot.clone())
@@ -387,7 +397,8 @@ fn serve(
             .with_ca_dir(config.upstream.ca_dir.clone());
         // MCP-Gateway (AIGW-41): `/mcp`, `/mcp/{server}` auf der Datenebene; Zustand der
         // Upstreams über die Admin-API (`/mcp-servers:status`).
-        let gateway = if config.mcp.enabled {
+        // AIGW-135: ohne Rolle `mcp` kein MCP-Gateway (`/mcp` antwortet 404).
+        let gateway = if config.mcp.enabled && config.server.roles.mcp() {
             Some(std::sync::Arc::new(
                 aigw_proxy::McpGateway::new(
                     &config.mcp,
@@ -504,17 +515,17 @@ fn serve(
             server: Some(listeners.metrics()),
             tools: Some(tool_metrics),
             egress: egress_server.as_ref().map(aigw_egress::EgressServer::metrics),
+            roles: Some(config.server.roles.clone()),
             #[cfg(feature = "wasm")]
             wasm: wasm_rt.as_ref().map(|r| std::sync::Arc::clone(r.metrics())),
             ..runtime_state.metrics_sources()
         }));
         let control = aigw_admin::read_only::apply(control, config.gitops.read_only_admin);
-        let mut data_router = aigw_proxy::router(state.clone());
-        let mut mcp_task = None;
-        if let Some(gateway) = gateway {
-            mcp_task = Some(gateway.spawn(runtime_state.snapshot.clone()));
-            data_router = data_router.merge(aigw_proxy::mcp::router(state, gateway));
-        }
+        // Datenebene gemäß `server.roles` (AIGW-135): `/v1/*` nur mit `llm`, `/mcp` nur mit `mcp`.
+        let mcp_task = gateway
+            .as_ref()
+            .map(|g| g.spawn(runtime_state.snapshot.clone()));
+        let data_router = aigw_proxy::roles::data_router(state, gateway, &config.server.roles);
         // SIGHUP: Exportdateien neu öffnen (externes logrotate, F31).
         let reopen_task = runtime_state.spawn_reopen_on_hup();
         // Snapshot-Zustand für GET /admin/api/v1/version (F15, AIGW-75).
@@ -539,7 +550,7 @@ fn serve(
             listeners,
             data_router,
             control,
-            runtime_state.snapshot.clone(),
+            server::Ready::new(runtime_state.snapshot.clone(), &config.server.roles),
             stopped(stop_rx),
         )
         .await?;

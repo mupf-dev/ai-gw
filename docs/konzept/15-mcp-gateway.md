@@ -169,6 +169,11 @@ im Pool – Einhängestelle `http_headers` in `client.rs`); (b) Weiterleitung ei
 (Token-Austausch je Key/Nutzer; braucht Token-Speicher je Nutzer und eine Session je Nutzer statt
 der geteilten Verbindung). Beides ist offen.
 
+**Eingebauter Server (`transport: builtin`, AIGW-133):** Name `aigw`, URL `builtin:aigw`;
+das Gateway führt seine Werkzeuge (`web_fetch`) selbst aus – ohne Verbindung und Pool, aber mit
+Freigaben, Limits, Log und Metriken wie jeder Server. Werkzeuge nur nach Freischaltung in
+`mcp.builtin.*`. Details: [19-lauf-kontrolle.md](19-lauf-kontrolle.md).
+
 **Transporte (Client-Seite):**
 
 - *Streamable HTTP:* jede Nachricht ein `POST` (Antwort JSON oder SSE); `Mcp-Session-Id` und
@@ -257,6 +262,10 @@ Gateway meldet diese Fähigkeiten nicht an); `ping` wird beantwortet.
 | `connect_timeout_secs` | `10` | Verbindungsaufbau |
 | `max_message_bytes` | `16777216` | größte Upstream-Nachricht |
 | `list_cache_secs` | `300` | Cache der Upstream-Listen |
+| `builtin.web_fetch.*` | `enabled: false` | eingebauter Server `aigw`, Werkzeug `web_fetch` (AIGW-133, [19-lauf-kontrolle.md](19-lauf-kontrolle.md)) |
+
+Ohne Rolle `mcp` (`server.roles`, AIGW-135) startet das MCP-Gateway nicht, `/mcp` antwortet
+`404 role_disabled`.
 
 ENV wie üblich, z. B. `AIGW_MCP__ALLOW_STDIO_COMMANDS=/usr/local/bin/mcp-fs`.
 

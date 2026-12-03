@@ -99,6 +99,41 @@ anschließendem Snapshot-Aufbau. Wer ein Feld umbenennt, merkt es dort.
 - **Mock-Anbieter:** `admin.allow_mock: true` ist Standard (Demos, Smoke-Tests). Für
   Produktion `false`, ebenso `admin.ui.mock: false`.
 
+### Rollen der Instanz (`server.roles`, AIGW-135)
+
+`server.roles` (Standard `[llm, mcp, egress]`): `llm` = LLM-Gateway (`/v1/*`), `mcp` =
+Tool-Gateway (`/mcp`), `egress` = Egress-Proxy (startet nur mit Rolle **und**
+`egress.enabled`). Ohne `llm` antwortet `/v1/*` mit `404 role_disabled` und Routing/Health Checks
+starten nicht; ohne `mcp` antwortet `/mcp` mit `404 role_disabled`. ENV
+`AIGW_SERVER__ROLES=mcp`. Rolle in `/readyz` (`roles`) und `/metrics`
+(`aigw_server_role{role}`). Empfehlung und Rezept für den getrennten Betrieb:
+[installation.md](installation.md) §6, Begründung
+[19-lauf-kontrolle.md](../konzept/19-lauf-kontrolle.md).
+
+### Eingebautes web_fetch (`mcp.builtin.web_fetch`, AIGW-133)
+
+Eingebauter MCP-Server `aigw` mit dem Werkzeug `web_fetch` (HTTP(S)-GET, Ausgabe als Text).
+Standard **aus**; zusätzlich braucht es die Ressource `McpServer` `aigw`
+(`transport: builtin`, `url: builtin:aigw`) und eine `McpGrant`.
+
+```yaml
+mcp:
+  builtin:
+    web_fetch:
+      enabled: true
+      allow_domains: ["docs.rs", "*.python.org"]   # leer = alle öffentlichen
+      deny_domains: ["paste.example.org"]
+      allow_when_sensitive: ["docs.rs"]             # Lauf „sensitive“ (AIGW-131)
+      # allow_http: false, ports: [80, 443], timeout_secs: 20,
+      # max_response_bytes: 5242880, max_output_chars: 100000, max_redirects: 5,
+      # content_types: ["text/*", "application/json", ...], allow_private_targets: []
+```
+
+Jede Weiterleitung wird einzeln gegen Schema, Port, Domainlisten und SSRF-Regeln geprüft;
+private Ziele nur aus `allow_private_targets` (unabhängig von `admin.allow_private_upstreams`).
+Keine Cookies oder Client-Header. Alle Felder:
+[19-lauf-kontrolle.md](../konzept/19-lauf-kontrolle.md) „Eingebautes web_fetch“.
+
 ### Preisvorschläge (Azure Retail Prices, Preiskatalog)
 
 Die Preise-Seite zeigt je Deployment einen Preisvorschlag neben dem aktuellen Preis

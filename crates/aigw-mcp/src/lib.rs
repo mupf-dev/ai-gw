@@ -12,10 +12,12 @@
 //! - [`grants`]: Auswertung der `McpGrant`-Freigaben eines API-Keys (bis auf Tool-Ebene).
 //! - [`session`]: Client-Sessions (`Mcp-Session-Id`).
 //! - [`gateway`]: Aggregation (`<server>__<tool>`), Rechteprüfung, Weiterleitung.
+//! - [`builtin`]: eingebauter Server `aigw` (AIGW-133, Werkzeug `web_fetch`).
 //!
 //! Den HTTP-Endpunkt (`/mcp`, `/mcp/{server}`) stellt `aigw-proxy` bereit (Auth, Limits,
 //! Request-Log). Konzept: `docs/konzept/15-mcp-gateway.md`.
 
+pub mod builtin;
 pub mod client;
 pub mod gateway;
 pub mod grants;
@@ -24,6 +26,7 @@ pub mod jsonrpc;
 pub mod protocol;
 pub mod session;
 
+pub use builtin::{Builtins, CallCtx};
 pub use client::{ClientError, ServerEvent, ServerStatus};
 pub use gateway::{GatewayTask, McpGateway, ResolveError, ToolTarget, View};
 pub use grants::Access;

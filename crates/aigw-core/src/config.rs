@@ -466,6 +466,88 @@ pub struct ServerConfig {
     pub control: ControlListenerConfig,
     /// Verbindungs-Timeouts und HTTP/2-Grenzen beider Listener (S-32, AIGW-80).
     pub http: HttpServerConfig,
+    /// Rollen dieser Instanz (AIGW-135): `llm` (LLM-Gateway, `/v1/*`), `mcp` (Tool-Gateway,
+    /// `/mcp`), `egress` (Egress-Proxy, AIGW-138; zusätzlich `egress.enabled`). Standard: alle.
+    pub roles: ServerRoles,
+}
+
+/// Rolle einer Instanz (AIGW-135).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServerRole {
+    /// LLM-Gateway: `/v1/*` der Datenebene, Routing, Health Checks der Deployments.
+    Llm,
+    /// Tool-Gateway: MCP-Endpunkte `/mcp`, `/mcp/{server}`.
+    Mcp,
+    /// Egress-Proxy (AIGW-138): Listener `egress.listen`, nur zusammen mit `egress.enabled`.
+    Egress,
+}
+
+impl ServerRole {
+    /// Name wie in der Konfiguration.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Llm => "llm",
+            Self::Mcp => "mcp",
+            Self::Egress => "egress",
+        }
+    }
+}
+
+/// `server.roles` (AIGW-135): Liste der Rollen, Standard `[llm, mcp, egress]` (bisheriges
+/// Verhalten; den Egress-Proxy schaltet weiterhin `egress.enabled`).
+/// Per Umgebung z. B. `AIGW_SERVER__ROLES=mcp` (Tool-Gateway als eigene Instanz).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ServerRoles(pub Vec<ServerRole>);
+
+impl Default for ServerRoles {
+    fn default() -> Self {
+        Self(vec![ServerRole::Llm, ServerRole::Mcp, ServerRole::Egress])
+    }
+}
+
+impl ServerRoles {
+    /// Nur die angegebenen Rollen.
+    pub fn only(roles: &[ServerRole]) -> Self {
+        Self(roles.to_vec())
+    }
+
+    /// Hat die Instanz die Rolle `role`?
+    pub fn has(&self, role: ServerRole) -> bool {
+        self.0.contains(&role)
+    }
+
+    /// LLM-Gateway aktiv?
+    pub fn llm(&self) -> bool {
+        self.has(ServerRole::Llm)
+    }
+
+    /// Tool-Gateway (MCP) aktiv?
+    pub fn mcp(&self) -> bool {
+        self.has(ServerRole::Mcp)
+    }
+
+    /// Egress-Proxy erlaubt (zusätzlich `egress.enabled`)?
+    pub fn egress(&self) -> bool {
+        self.has(ServerRole::Egress)
+    }
+
+    /// Rollen sortiert und ohne Doppelte (für `/readyz` und Metriken).
+    pub fn names(&self) -> Vec<&'static str> {
+        let mut r = self.0.clone();
+        r.sort();
+        r.dedup();
+        r.into_iter().map(ServerRole::as_str).collect()
+    }
+
+    /// Mindestens eine Rolle.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.0.is_empty() {
+            return Err("server.roles: mindestens eine Rolle angeben (llm, mcp, egress)".into());
+        }
+        Ok(())
+    }
 }
 
 /// Verbindungs-Timeouts und HTTP/2-Grenzen beider Listener (S-32, AIGW-80; Slowloris).
@@ -828,6 +910,137 @@ pub struct McpConfig {
     /// Tool-, Prompt- und Ressourcenlisten der Upstreams so lange zwischenspeichern
     /// (Sekunden; `list_changed` leert sofort).
     pub list_cache_secs: u64,
+    /// Eingebauter MCP-Server `aigw` (AIGW-133): Werkzeuge, die das Gateway selbst ausführt.
+    pub builtin: McpBuiltinConfig,
+}
+
+/// Werkzeuge des eingebauten MCP-Servers `aigw` (AIGW-133). Jedes ist standardmäßig aus.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpBuiltinConfig {
+    /// `web_fetch`: Webseiten über das Gateway lesen.
+    pub web_fetch: WebFetchConfig,
+}
+
+impl McpBuiltinConfig {
+    /// Prüft die Einstellungen (Startabbruch bei Fehlern).
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        self.web_fetch.validate()
+    }
+}
+
+/// `mcp.builtin.web_fetch` (AIGW-133): HTTP(S)-GET mit Zeit- und Größenlimit, SSRF-Schutz je
+/// Weiterleitung, Domainlisten, Ausgabe als Text. Siehe `docs/konzept/19-lauf-kontrolle.md`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WebFetchConfig {
+    /// Werkzeug anbieten (zusätzlich braucht es den `McpServer` `aigw` und eine `McpGrant`).
+    pub enabled: bool,
+    /// Erlaubte Domains (Glob, z. B. `docs.rs`, `*.example.org`). Leer = alle öffentlichen.
+    pub allow_domains: Vec<String>,
+    /// Gesperrte Domains (Glob); gewinnen gegen `allow_domains`.
+    pub deny_domains: Vec<String>,
+    /// Domains (Glob), die auch erreichbar bleiben, während ein Lauf als `sensitive` markiert
+    /// ist (AIGW-131). Leer = im Zustand `sensitive` kein Abruf.
+    pub allow_when_sensitive: Vec<String>,
+    /// `http://` erlauben (Standard: nur `https://`).
+    pub allow_http: bool,
+    /// Erlaubte Ports; leer = alle.
+    pub ports: Vec<u16>,
+    /// Private/lokale Ziele, die trotzdem erreichbar sind (Syntax wie
+    /// `admin.allow_private_upstreams`: Name, `*.endung`, IP, CIDR). Standard leer.
+    pub allow_private_targets: Vec<String>,
+    /// Gesamtzeit eines Abrufs inklusive Weiterleitungen (Sekunden).
+    pub timeout_secs: u64,
+    /// Größte Antwort (Bytes, vor der Umwandlung in Text).
+    pub max_response_bytes: usize,
+    /// Größte Ausgabe an den Agenten (Zeichen); längerer Text wird gekürzt (mit Hinweis).
+    pub max_output_chars: usize,
+    /// Höchstzahl Weiterleitungen (jede einzeln geprüft).
+    pub max_redirects: u32,
+    /// Erlaubte Content-Types (`text/*`, `application/json` …); leer = alle.
+    pub content_types: Vec<String>,
+    /// `User-Agent` der Abrufe.
+    pub user_agent: String,
+}
+
+impl Default for WebFetchConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            allow_domains: Vec::new(),
+            deny_domains: Vec::new(),
+            allow_when_sensitive: Vec::new(),
+            allow_http: false,
+            ports: vec![80, 443],
+            allow_private_targets: Vec::new(),
+            timeout_secs: 20,
+            max_response_bytes: 5 * 1024 * 1024,
+            max_output_chars: 100_000,
+            max_redirects: 5,
+            content_types: vec![
+                "text/*".into(),
+                "application/json".into(),
+                "application/xml".into(),
+                "application/xhtml+xml".into(),
+                "application/*+json".into(),
+                "application/*+xml".into(),
+            ],
+            user_agent: format!("ai-gw-web-fetch/{}", crate::VERSION),
+        }
+    }
+}
+
+impl WebFetchConfig {
+    /// Prüft Muster und Grenzen.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        let lists = [
+            ("allow_domains", &self.allow_domains),
+            ("deny_domains", &self.deny_domains),
+            ("allow_when_sensitive", &self.allow_when_sensitive),
+        ];
+        for (field, list) in lists {
+            for d in list {
+                if d.is_empty()
+                    || d.len() > 253
+                    || !d
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-._*?".contains(&b))
+                {
+                    return Err(format!(
+                        "mcp.builtin.web_fetch.{field}: ungültiges Domain-Muster {d:?}"
+                    ));
+                }
+            }
+        }
+        for c in &self.content_types {
+            if !c.contains('/') || c.chars().any(|ch| ch.is_whitespace() || ch == ';') {
+                return Err(format!(
+                    "mcp.builtin.web_fetch.content_types: ungültiger Eintrag {c:?}"
+                ));
+            }
+        }
+        if self.timeout_secs == 0 || self.timeout_secs > 600 {
+            return Err("mcp.builtin.web_fetch.timeout_secs: 1–600".into());
+        }
+        if self.max_response_bytes == 0 || self.max_output_chars == 0 {
+            return Err(
+                "mcp.builtin.web_fetch: max_response_bytes und max_output_chars > 0".into(),
+            );
+        }
+        if self.max_redirects > 20 {
+            return Err("mcp.builtin.web_fetch.max_redirects: höchstens 20".into());
+        }
+        if self.user_agent.is_empty() || self.user_agent.chars().any(char::is_control) {
+            return Err("mcp.builtin.web_fetch.user_agent: ungültig".into());
+        }
+        crate::upstream::UpstreamPolicy::from_config(&AdminConfig {
+            allow_private_upstreams: self.allow_private_targets.clone(),
+            ..AdminConfig::default()
+        })
+        .map(|_| ())
+        .map_err(|e| format!("mcp.builtin.web_fetch.allow_private_targets: {e}"))
+    }
 }
 
 impl Default for McpConfig {
@@ -844,6 +1057,7 @@ impl Default for McpConfig {
             connect_timeout_secs: 10,
             max_message_bytes: 16 * 1024 * 1024,
             list_cache_secs: 300,
+            builtin: McpBuiltinConfig::default(),
         }
     }
 }
@@ -1968,6 +2182,56 @@ counters:
         assert_eq!(cfg.counters.backend, CounterBackendKind::PostgresSync);
         assert_eq!(cfg.store, StoreConfig::default());
         assert_eq!(cfg.secrets.master_key_env, "AIGW_MASTER_KEY");
+    }
+
+    #[test]
+    fn server_roles_default_yaml_and_env() {
+        let d = Config::default();
+        assert!(d.server.roles.llm() && d.server.roles.mcp());
+        assert!(d.server.roles.egress());
+        assert_eq!(d.server.roles.names(), vec!["llm", "mcp", "egress"]);
+        let c = Config::from_yaml("server:\n  roles: [mcp]\n").unwrap();
+        assert!(!c.server.roles.llm() && c.server.roles.mcp());
+        let c =
+            Config::from_yaml_with_env("", [("AIGW_SERVER__ROLES".to_owned(), "llm".to_owned())])
+                .unwrap();
+        assert_eq!(c.server.roles, ServerRoles::only(&[ServerRole::Llm]));
+        assert!(Config::from_yaml("server:\n  roles: [db]\n").is_err());
+        assert!(ServerRoles::only(&[]).validate().is_err());
+    }
+
+    #[test]
+    fn web_fetch_config_defaults_and_validation() {
+        let w = WebFetchConfig::default();
+        assert!(!w.enabled);
+        assert_eq!(w.ports, vec![80, 443]);
+        w.validate().unwrap();
+        let c = Config::from_yaml(
+            "mcp:\n  builtin:\n    web_fetch:\n      enabled: true\n      allow_domains: ['*.example.org']\n",
+        )
+        .unwrap();
+        assert!(c.mcp.builtin.web_fetch.enabled);
+        c.mcp.builtin.validate().unwrap();
+        for bad in [
+            WebFetchConfig {
+                allow_domains: vec!["exa mple.org".into()],
+                ..WebFetchConfig::default()
+            },
+            WebFetchConfig {
+                allow_private_targets: vec!["10.0.0.0/99".into()],
+                ..WebFetchConfig::default()
+            },
+            WebFetchConfig {
+                timeout_secs: 0,
+                ..WebFetchConfig::default()
+            },
+            WebFetchConfig {
+                content_types: vec!["text".into()],
+                ..WebFetchConfig::default()
+            },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
     }
 
     #[test]

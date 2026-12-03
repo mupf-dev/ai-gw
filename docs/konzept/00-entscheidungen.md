@@ -16,6 +16,8 @@ mit Fokus auf Effizienz im Hot Path und einer modernen Web-Administration.
 | E7 | Konfigurationsformat | YAML für Startkonfiguration und GitOps-Ressourcen (gepflegter reiner Rust-Parser, in AIGW-9 gewählt: `serde-saphyr`, siehe [02-datenmodell.md](02-datenmodell.md)); alle Startwerte zusätzlich per Umgebungsvariable `AIGW_…`. Das TOML-Gerüst aus AIGW-8 wird umgestellt. |
 | E8 | RUSTSEC-2026-0459 (libsqlite3-sys über sqlx 0.9) | Ausnahme in `deny.toml` akzeptiert (nur lokal mit fremden DB/WAL-Dateien ausnutzbar); Prüftermin 2027-01-31, Entfernen sobald sqlx es zulässt. |
 | E9 | Lizenz der Dokumentation | CC-BY-4.0 für `docs/**` und README (wie cloud-project); Code bleibt FSL-1.1-ALv2. |
+| E10 | Egress-Werkzeug `web_fetch` (AIGW-133) | Eingebauter MCP-Server `aigw` als Ressource `McpServer` mit `transport: builtin` (Freigaben/Limits/Log wie jeder Server); Werkzeug nur nach Freischaltung in der Startkonfiguration (`mcp.builtin.web_fetch`, Standard aus); je Hop SSRF-geprüft, eigene private Ausnahmen; fest eingestuft `untrusted`/`egress`; eigene einfache HTML→Text-Umwandlung ohne neue Abhängigkeit. |
+| E11 | Rollen der Instanz (AIGW-135) | `server.roles` (`llm`, `mcp`, `egress`; Standard alle, der Egress-Proxy braucht zusätzlich `egress.enabled`). Empfehlung: Tool-Gateway als getrennte Instanz desselben Produkts mit eigener DB, eigenem Master-Key und eigenen Keys – Kompromittierung einer Komponente öffnet nicht beide Schutzlinien. |
 
 ## MVP-Umfang (E5)
 

@@ -17,6 +17,22 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   Verbindung, Metriken `aigw_egress_*`, geordnetes Herunterfahren; Schnittstelle zur
   Laufkennung (`RunControl`). Rezept für Claude Code, npm, pip, git, curl, docker:
   `docs/betrieb/rezept-egress-proxy.md`.
+- **Eingebauter MCP-Server `aigw` mit `web_fetch`** (AIGW-133): Agenten lesen Webseiten nur
+  über das Gateway – HTTP(S)-GET mit Zeit-/Größenlimit, Weiterleitungen je Hop SSRF-geprüft,
+  Domain-Allow-/Denylist (Glob), Content-Type-Filter, HTML → Text, keine Cookies/Client-Header.
+  Ressource `McpServer` mit `transport: builtin` (Name `aigw`, URL `builtin:aigw`), Freigabe
+  per `McpGrant`; Werkzeug standardmäßig aus (`mcp.builtin.web_fetch.enabled`). Eingestuft
+  `untrusted`/`egress`; `allow_when_sensitive` für Läufe im Zustand `sensitive`.
+- **Rollen der Instanz** `server.roles` (AIGW-135): `llm`, `mcp`, `egress` (Standard alle;
+  Egress-Proxy zusätzlich nur mit `egress.enabled`). Nur `mcp`:
+  `/v1/*` → `404 role_disabled`, keine Health Checks der Deployments; nur `llm`: `/mcp` →
+  `404 role_disabled`. Rolle in `/readyz` und `aigw_server_role`. Betriebsempfehlung
+  „Tool-Gateway als getrennte Instanz“ (docs/betrieb/installation.md §6).
+
+### Geändert
+
+- Der MCP-Server-Name `aigw` ist für den eingebauten Server reserviert (andere Transporte →
+  `422`).
 
 ## [0.1.0] – 2026-11-25
 

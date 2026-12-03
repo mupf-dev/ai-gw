@@ -53,6 +53,7 @@ pub mod playground;
 mod plugins;
 pub mod provider;
 mod request_id;
+pub mod roles;
 pub mod routes;
 pub mod routing;
 mod stream;

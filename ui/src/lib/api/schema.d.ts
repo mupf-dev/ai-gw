@@ -2729,7 +2729,7 @@ export interface components {
          * @description Transport zu einem Upstream-MCP-Server.
          * @enum {string}
          */
-        McpTransport: "streamable-http" | "sse" | "stdio";
+        McpTransport: "streamable-http" | "sse" | "stdio" | "builtin";
         /**
          * @description Kennzahl.
          * @enum {string}

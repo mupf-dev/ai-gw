@@ -12,7 +12,8 @@
 //! Konfigurations-Snapshot veraltet ist (länger als `snapshot.stale_after_secs` nicht mit der
 //! Datenbank abgleichbar) oder aus dem Platten-Cache stammt. Der Gateway bedient Anfragen in
 //! beiden Fällen weiter (letzter bekannter Stand); `degraded` ist ein Signal für Monitoring und
-//! UI, kein Grund, die Instanz aus dem Load Balancer zu nehmen.
+//! UI, kein Grund, die Instanz aus dem Load Balancer zu nehmen. `roles` nennt die Rollen der
+//! Instanz (`server.roles`, AIGW-135: `llm`, `mcp`, `egress`).
 //!
 //! Verbindungsgrenzen und Lese-Timeouts (S-32): [`crate::serve`].
 
@@ -105,28 +106,51 @@ impl Listeners {
     }
 }
 
+/// Zustand der Probe `/readyz`: Snapshot und Rollen der Instanz (AIGW-135).
+#[derive(Debug, Clone)]
+pub(crate) struct Ready {
+    pub(crate) snapshot: SnapshotHandle,
+    pub(crate) roles: Arc<[&'static str]>,
+}
+
+impl Ready {
+    pub(crate) fn new(snapshot: SnapshotHandle, roles: &aigw_core::config::ServerRoles) -> Self {
+        Self {
+            snapshot,
+            roles: roles.names().into(),
+        }
+    }
+}
+
+impl From<SnapshotHandle> for Ready {
+    fn from(snapshot: SnapshotHandle) -> Self {
+        Self::new(snapshot, &aigw_core::config::ServerRoles::default())
+    }
+}
+
 /// Router der Steuerebene (`control` = Admin-API, -UI, `/metrics` …) plus optional die Proben
 /// `/healthz` und `/readyz`.
-fn control_router(control: Router, probes: Option<&SnapshotHandle>) -> Router {
+fn control_router(control: Router, probes: Option<&Ready>) -> Router {
     match probes {
-        Some(snapshot) => control
+        Some(ready) => control
             .route("/healthz", get(aigw_proxy::healthz))
-            .merge(readyz_router(snapshot.clone())),
+            .merge(readyz_router(ready.clone())),
         None => control,
     }
 }
 
 /// `/readyz` (F15).
-pub(crate) fn readyz_router(snapshot: SnapshotHandle) -> Router {
+pub(crate) fn readyz_router(ready: Ready) -> Router {
     Router::new()
         .route("/readyz", get(readyz))
-        .with_state(snapshot)
+        .with_state(ready)
 }
 
-async fn readyz(State(snapshot): State<SnapshotHandle>) -> Json<serde_json::Value> {
-    let st = snapshot.status();
+async fn readyz(State(ready): State<Ready>) -> Json<serde_json::Value> {
+    let st = ready.snapshot.status();
     Json(serde_json::json!({
         "status": if st.stale { "degraded" } else { "ready" },
+        "roles": &*ready.roles,
         "snapshot": {
             "version": st.version,
             "ageSeconds": st.age.as_secs(),
@@ -141,15 +165,17 @@ async fn readyz(State(snapshot): State<SnapshotHandle>) -> Json<serde_json::Valu
 ///
 /// `data_router` ist der Router der Datenebene (`aigw_proxy::router(…)`, ggf. mit `/mcp`),
 /// `control` der vollständige Router der Steuerebene (Admin-API/-UI aus
-/// `aigw_admin::router_with(…)`, zusammengeführt mit `/metrics`). `snapshot` speist `/readyz`.
+/// `aigw_admin::router_with(…)`, zusammengeführt mit `/metrics`). `ready` (Snapshot, Rollen)
+/// speist `/readyz`.
 pub(crate) async fn run(
     listeners: Listeners,
     data_router: Router,
     control_plane: Router,
-    snapshot: SnapshotHandle,
+    ready: impl Into<Ready>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
-    let data_router = data_router.merge(readyz_router(snapshot.clone()));
+    let ready: Ready = ready.into();
+    let data_router = data_router.merge(readyz_router(ready.clone()));
     let (tx, rx) = watch::channel(false);
     tokio::spawn(async move {
         shutdown.await;
@@ -180,7 +206,7 @@ pub(crate) async fn run(
             );
             let ctrl = serve(
                 control,
-                control_router(control_plane, Some(&snapshot)),
+                control_router(control_plane, Some(&ready)),
                 control_max,
                 limits,
                 Arc::clone(&metrics.control),
@@ -307,12 +333,19 @@ mod tests {
     #[tokio::test]
     async fn readyz_reports_degraded_for_cache_and_stale() {
         async fn body(h: &SnapshotHandle) -> serde_json::Value {
-            let Json(v) = readyz(State(h.clone())).await;
+            let Json(v) = readyz(State(h.clone().into())).await;
             v
         }
         let h = SnapshotHandle::default();
         let v = body(&h).await;
         assert_eq!(v["status"], "ready");
+        assert_eq!(v["roles"], serde_json::json!(["llm", "mcp", "egress"]));
+        let Json(v) = readyz(State(Ready::new(
+            h.clone(),
+            &aigw_core::config::ServerRoles::only(&[aigw_core::config::ServerRole::Mcp]),
+        )))
+        .await;
+        assert_eq!(v["roles"], serde_json::json!(["mcp"]));
         assert_eq!(v["snapshot"]["source"], "database");
         assert_eq!(v["snapshot"]["stale"], false);
 

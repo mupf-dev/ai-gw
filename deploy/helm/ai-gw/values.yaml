@@ -29,6 +29,9 @@ config:
   server:
     data: {listen: "0.0.0.0:4000"}
     control: {listen: "0.0.0.0:4001"}
+    # Rollen (AIGW-135): [llm, mcp, egress] = Standard; Tool-Gateway als eigene Release mit eigener
+    # Datenbank und eigenem Master-Key: roles: [mcp] (docs/betrieb/installation.md §6).
+    # roles: [llm, mcp, egress]
   store:
     # SQLite auf dem Datenvolume; bei store.existingSecret überschreibt AIGW_STORE__URL den Wert.
     url: "sqlite:///data/aigw.db?mode=rwc"

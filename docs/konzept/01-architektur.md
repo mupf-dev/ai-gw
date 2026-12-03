@@ -187,6 +187,9 @@ pub trait Plugin: Send + Sync {
 - **SSRF-Schutz:** Upstream-URLs werden gegen eine Allowlist geprüft; private Adressbereiche sind standardmäßig gesperrt.
 - Umsetzung (AIGW-41): Crate `aigw-mcp`, Endpunkte `/mcp` und `/mcp/{server}`, Details in
   [15-mcp-gateway.md](15-mcp-gateway.md).
+- Eingebauter Server `aigw` mit `web_fetch` (AIGW-133) und Rollen der Instanz
+  `server.roles` (`llm`, `mcp`, `egress`; AIGW-135): Empfehlung, das Tool-Gateway als getrennte Instanz
+  mit eigener DB und eigenen Keys zu betreiben – [19-lauf-kontrolle.md](19-lauf-kontrolle.md).
 
 ## 12. Beobachtung
 

@@ -46,7 +46,13 @@ pub(crate) fn build(
     config: &aigw_core::Config,
     auth: SnapshotAuthenticator,
 ) -> Result<Option<aigw_egress::EgressServer>, String> {
-    if !config.egress.enabled {
+    // Nur mit Rolle `egress` (AIGW-135, Standard aktiv) **und** `egress.enabled`.
+    if !config.egress.enabled || !config.server.roles.egress() {
+        if config.egress.enabled {
+            tracing::info!(
+                "Egress-Proxy: egress.enabled, aber Rolle egress fehlt in server.roles – nicht gestartet"
+            );
+        }
         return Ok(None);
     }
     aigw_egress::EgressServer::builder(&config.egress)

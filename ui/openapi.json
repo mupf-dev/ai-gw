@@ -15821,7 +15821,8 @@
         "enum": [
           "streamable-http",
           "sse",
-          "stdio"
+          "stdio",
+          "builtin"
         ]
       },
       "Metric": {

@@ -878,6 +878,12 @@ impl Upstream {
                     ConnKind::Duplex(d)
                 }
             }
+            // Eingebauter Server: bedient das Gateway selbst (`builtin`), nie über den Pool.
+            McpTransport::Builtin => {
+                return Err(ClientError::Blocked(
+                    "eingebauter Server – keine Verbindung".into(),
+                ));
+            }
             McpTransport::Stdio => {
                 let (d, t) = spawn_stdio(
                     env,

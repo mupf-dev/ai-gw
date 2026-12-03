@@ -586,8 +586,10 @@ async fn tool_call(
     let call = async move {
         let mut inflight = inflight;
         let mut rec = rec;
+        // Andockstelle AIGW-131: Laufzustand (sensitive) des Run-Tokens hier einsetzen.
+        let call_ctx = aigw_mcp::CallCtx::default();
         let outcome = tokio::select! {
-            r = gw.call_tool(&target, params, want_sse.then_some(notes_tx)) => Some(r),
+            r = gw.call_tool_with(&target, params, want_sse.then_some(notes_tx), &call_ctx) => Some(r),
             _ = &mut inflight.cancelled => None,
         };
         match outcome {

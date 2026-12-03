@@ -15,6 +15,9 @@ use aigw_core::snapshot::{McpServerCtx, Snapshot, SnapshotHandle};
 use aigw_core::upstream::UpstreamPolicy;
 use serde_json::{Map, Value, json};
 
+use aigw_core::resource::McpTransport;
+
+use crate::builtin::{Builtins, CallCtx};
 use crate::client::{ClientEnv, ClientError, NoteSink, Pool, ServerEvent, ServerStatus, Upstream};
 use crate::grants::Access;
 use crate::httpc::HttpClient;
@@ -41,6 +44,17 @@ pub struct ToolTarget {
     /// Tool-Name beim Upstream.
     pub tool: String,
     ctx: Arc<McpServerCtx>,
+}
+
+impl ToolTarget {
+    /// Werkzeug des eingebauten Servers `aigw` (AIGW-133)?
+    pub fn is_builtin(&self) -> bool {
+        is_builtin(&self.ctx)
+    }
+}
+
+fn is_builtin(ctx: &McpServerCtx) -> bool {
+    ctx.server.spec.transport == McpTransport::Builtin
 }
 
 /// Fehler der Auflösung eines Tools mit Ergebnisklasse (für Log und Metrik).
@@ -140,6 +154,8 @@ pub struct McpGateway {
     sessions: Sessions,
     progress_seq: AtomicU64,
     notification_buffer: usize,
+    /// Eingebauter Server `aigw` (AIGW-133).
+    builtin: Builtins,
 }
 
 /// Fingerabdruck der MCP-relevanten Konfiguration (Server, Freigaben).
@@ -196,6 +212,7 @@ impl McpGateway {
             ),
             notification_buffer: cfg.notification_buffer.clamp(1, 65_536),
             progress_seq: AtomicU64::new(1),
+            builtin: Builtins::new(&cfg.builtin)?,
         })
     }
 
@@ -214,9 +231,16 @@ impl McpGateway {
         self.pool.subscribe()
     }
 
-    /// Zustand der Upstream-Verbindungen.
+    /// Zustand der Upstream-Verbindungen (plus eingebauter Server `aigw`).
     pub fn status(&self) -> Vec<ServerStatus> {
-        self.pool.status()
+        let mut out = self.pool.status();
+        out.push(self.builtin.status());
+        out
+    }
+
+    /// Eingebaute Werkzeuge (AIGW-133).
+    pub fn builtins(&self) -> &Builtins {
+        &self.builtin
     }
 
     /// Hintergrund-Task: bei Konfigurationsänderungen Verbindungen zu entfernten Servern
@@ -256,6 +280,10 @@ impl McpGateway {
     }
 
     async fn upstream(&self, ctx: &McpServerCtx) -> Result<Arc<Upstream>, ClientError> {
+        if is_builtin(ctx) {
+            // Keine Verbindung (und kein Pool-Eintrag) für den eingebauten Server.
+            return Err(ClientError::Blocked("eingebauter Server".into()));
+        }
         self.pool.get(ctx).await
     }
 
@@ -268,6 +296,10 @@ impl McpGateway {
         params: Option<Value>,
         sink: Option<&NoteSink>,
     ) -> Result<Value, ClientError> {
+        if is_builtin(ctx) {
+            // Der eingebaute Server bietet weder Ressourcen noch Prompts.
+            return Err(ClientError::Rpc(RpcError::method_not_found(method)));
+        }
         let up = self.upstream(ctx).await?;
         match up.request(method, params.clone(), sink).await {
             Err(ClientError::SessionExpired | ClientError::Closed) => {
@@ -284,6 +316,9 @@ impl McpGateway {
         kind: ListKind,
         method: &'static str,
     ) -> Result<Arc<Vec<Value>>, ClientError> {
+        if is_builtin(ctx) {
+            return Ok(Arc::new(self.builtin.list(kind)));
+        }
         let mut up = self.upstream(ctx).await?;
         if !up.supports(kind) {
             return Ok(Arc::new(Vec::new()));
@@ -400,6 +435,32 @@ impl McpGateway {
         params: Value,
         notes: Option<tokio::sync::mpsc::Sender<Value>>,
     ) -> Result<Value, ClientError> {
+        self.call_tool_with(target, params, notes, &CallCtx::default())
+            .await
+    }
+
+    /// Wie [`McpGateway::call_tool`] mit Aufrufkontext (Laufzustand, AIGW-131) – wirkt bisher
+    /// nur auf eingebaute Werkzeuge.
+    pub async fn call_tool_with(
+        &self,
+        target: &ToolTarget,
+        params: Value,
+        notes: Option<tokio::sync::mpsc::Sender<Value>>,
+        call: &CallCtx,
+    ) -> Result<Value, ClientError> {
+        if target.is_builtin() {
+            let fut = self.builtin.call(&target.tool, &params, call);
+            let limit =
+                aigw_core::mcp::McpServerSettings::from_json(&target.ctx.server.spec.settings)
+                    .ok()
+                    .and_then(|s| s.timeout_ms);
+            return match limit {
+                Some(ms) => tokio::time::timeout(Duration::from_millis(ms), fut)
+                    .await
+                    .unwrap_or(Err(ClientError::Timeout)),
+                None => fut.await,
+            };
+        }
         let mut params = match params {
             Value::Object(m) => m,
             _ => Map::new(),

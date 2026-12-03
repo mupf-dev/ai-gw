@@ -17,6 +17,12 @@ use crate::upstream::UpstreamPolicy;
 /// Trenner zwischen Server- und Tool-Name im aggregierten Endpunkt (`<server>__<tool>`).
 pub const NAMESPACE_SEP: &str = "__";
 
+/// Name des eingebauten MCP-Servers (AIGW-133); für andere Server reserviert.
+pub const BUILTIN_SERVER: &str = "aigw";
+
+/// URL des eingebauten MCP-Servers (`McpServer.spec.url` mit `transport: builtin`).
+pub const BUILTIN_URL: &str = "builtin:aigw";
+
 /// Standardfeld der Zugangsdaten, dessen Wert als Token gesendet wird.
 pub const DEFAULT_CREDENTIAL_FIELD: &str = "apiKey";
 
@@ -180,7 +186,36 @@ pub fn validate_server(
             "metadata.name: darf {NAMESPACE_SEP:?} nicht enthalten (Trenner im Tool-Namensraum)"
         ));
     }
+    // AIGW-133: der eingebaute Server heißt immer `aigw`, kein anderer Server darf so heißen.
+    if spec.transport == McpTransport::Builtin {
+        if name != BUILTIN_SERVER || spec.url != BUILTIN_URL {
+            return Err(format!(
+                "transport builtin: nur metadata.name {BUILTIN_SERVER:?} mit url \
+                 {BUILTIN_URL:?} (eingebauter Server des Gateways)"
+            ));
+        }
+        if spec.credential.is_some() || spec.secret.is_some() {
+            return Err("transport builtin: credential/secret nicht erlaubt".into());
+        }
+        let settings = McpServerSettings::from_json(&spec.settings)?;
+        if settings
+            != (McpServerSettings {
+                timeout_ms: settings.timeout_ms,
+                ..McpServerSettings::default()
+            })
+        {
+            return Err("transport builtin: in settings ist nur timeoutMs erlaubt".into());
+        }
+        return Ok(());
+    }
+    if name == BUILTIN_SERVER {
+        return Err(format!(
+            "metadata.name: {BUILTIN_SERVER:?} ist für den eingebauten Server reserviert \
+             (transport: builtin)"
+        ));
+    }
     match spec.transport {
+        McpTransport::Builtin => {}
         McpTransport::StreamableHttp | McpTransport::Sse => upstreams
             .check_endpoint(&spec.url)
             .map_err(|m| format!("url: {m}"))?,
@@ -468,6 +503,42 @@ mod tests {
             serde_json::json!({"args": ["x"]}),
         );
         assert!(validate_server(&p, "fs", &s).is_err());
+    }
+
+    #[test]
+    fn builtin_server_rules() {
+        let p = UpstreamPolicy::strict();
+        let b = server(
+            BUILTIN_URL,
+            McpTransport::Builtin,
+            serde_json::json!({"timeoutMs": 9000}),
+        );
+        validate_server(&p, BUILTIN_SERVER, &b).unwrap();
+        // Anderer Name oder andere URL.
+        assert!(validate_server(&p, "web", &b).is_err());
+        let s = server("builtin:x", McpTransport::Builtin, serde_json::json!({}));
+        assert!(validate_server(&p, BUILTIN_SERVER, &s).is_err());
+        // Nur timeoutMs in settings, keine Zugangsdaten.
+        let s = server(
+            BUILTIN_URL,
+            McpTransport::Builtin,
+            serde_json::json!({"headers": {"x-a": "b"}}),
+        );
+        assert!(validate_server(&p, BUILTIN_SERVER, &s).is_err());
+        let mut s = server(BUILTIN_URL, McpTransport::Builtin, serde_json::json!({}));
+        s.secret = Some("x".into());
+        assert!(validate_server(&p, BUILTIN_SERVER, &s).is_err());
+        // Name `aigw` ist für andere Transporte reserviert.
+        let s = server(
+            "https://mcp.example.org/mcp",
+            McpTransport::StreamableHttp,
+            serde_json::json!({}),
+        );
+        assert!(
+            validate_server(&p, BUILTIN_SERVER, &s)
+                .unwrap_err()
+                .contains("reserviert")
+        );
     }
 
     #[test]
