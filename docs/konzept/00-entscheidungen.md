@@ -66,3 +66,13 @@ mit Fokus auf Effizienz im Hot Path und einer modernen Web-Administration.
 - **Laufzuordnung** über den Trait `RunControl` (Run-Token, Zustand, Taint, Ereignisse); bis
   zur Laufkennung `NoRuns`. Laufkennung nie allein über den Benutzernamen.
 - **TLS-Inspektion** nicht in der ersten Stufe; Konfigfeld `egress.inspect` reserviert.
+
+## Lauf-Kontrolle (Phase 16, [19-lauf-kontrolle.md](19-lauf-kontrolle.md))
+
+| # | Thema | Entscheidung |
+|---|---|---|
+| E12 | Grundsatz | Entscheidungen über Tool-Aufrufe deterministisch nach Metadaten (Tool, Einstufung, Laufzustand), nie nach Inhalten. Konservative Standards (ohne Einstufung `untrusted` + `write`). Eigenentwicklung, keine Policy-Engine (OPA o. ä.). |
+| E13 | Laufkennung | Zustandslos prüfbares Token (HMAC-SHA-256, Schlüssel aus dem Master-Key abgeleitet, Rotation über frühere Master-Keys), Lauf zusätzlich in der Datenbank. Sperren: `/mcp tools/call` liest den Zustand je Aufruf (sofort), sonst Sperrliste im Speicher mit Abgleich alle `runs.sync_interval_ms` (≤ 1–2 s, ohne Redis). |
+| E14 | Laufzustand | Flags `tainted`/`sensitive` nur setzbar; `untrusted` setzt `tainted` vor der Ausführung, `sensitive` setzt nach dem Ergebnis, bevor der Client es sieht; Speicherfehler → fail closed. Auslöser `manual` gilt als vertrauenswürdig, alle anderen standardmäßig nicht. |
+| E15 | Rückwärtskompatibilität | Profil `runs.profile: compat` (Standard) ändert nichts; `strict` schaltet eingebaute Regeln, Pflicht zur Laufkennung und Tool-Richtlinien ohne `appliesTo` auch auf `/mcp` ein. Richtlinien mit `when` wirken nur auf `/mcp`. |
+| E16 | Nachvollziehbarkeit | Append-only `run_event` je Lauf (nur Metadaten) als Grundlage einer Zeitleiste; `run_id` in Request-Log und OTel beider Ebenen. „Freigabe erforderlich“ vorerst als Tool-Fehler (`_meta.aigw.code = approval_required`), echte Freigabe mit Parameter-Hash folgt (AIGW-132). |

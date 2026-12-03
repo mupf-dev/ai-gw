@@ -127,6 +127,9 @@ spec:
   Team) nicht mehr freigeben, als das Team hat.
 - **Ausschluss gewinnt:** `!muster` aus allen anwendbaren Freigaben gilt immer.
 - `tools/list` zeigt nur Erlaubtes; `tools/call` prüft erneut.
+- `requireRun: true` (AIGW-129): `tools/call` dieses Servers nur mit gültiger Laufkennung
+  (`x-aigw-run`); es genügt eine anwendbare Freigabe. Danach greift die Lauf-Kontrolle
+  (Einstufung, Laufzustand, Tool-Richtlinien) – [19-lauf-kontrolle.md](19-lauf-kontrolle.md).
 - Ressourcen und Prompts: Freigabe auf Server-Ebene (jede Freigabe des Servers).
 - **Fehler** (präzise wie bei Modellen): unbekannter Server/Tool → `-32602` mit
   `data.status = 404` (`server_not_found`/`tool_not_found`), nicht freigegeben → `-32003` mit
@@ -152,6 +155,10 @@ spec:
     credentialField: apiKey          # Standard
     timeoutMs: 60000                 # Standard: mcp.call_timeout_secs
 ```
+
+**Einstufung (AIGW-130):** `spec.classification` stuft die Tools je Muster nach Herkunft
+(`source: untrusted|internal|sensitive`) und Wirkung (`effect: read|write|egress`) ein; ohne
+Angabe `untrusted` + `write`. Details: [19-lauf-kontrolle.md](19-lauf-kontrolle.md) §3.
 
 **Zugangsdaten:** Verweis auf eine `ProviderCredential` (verschlüsselt wie bei Anbietern;
 Anbieterart beliebig, empfohlen `openai-compatible`, da ohne Pflichtfelder) bzw. – bevorzugt –

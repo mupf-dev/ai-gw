@@ -172,6 +172,28 @@ grep -qi '^x-aigw-deployment: mock-echo' "$TMP/h1.txt"
 grep -qi '^x-aigw-attempts: 2' "$TMP/h1.txt"
 grep -qi '^x-aigw-model: ' "$TMP/h1.txt"
 grep -q 'Echo: Hallo' "$TMP/b1.json"
+echo "--- Laufkennung (AIGW-129): aigw run-token, Chat mit x-aigw-run, Sperre → 403"
+RUN_JSON=$(AIGW_URL="$BASE" AIGW_API_KEY="$KEY" target/release/aigw run-token --format json \
+  --agent smoke --trigger ticket --trigger-ref SMOKE-1)
+echo "$RUN_JSON"
+RUN_ID=$(echo "$RUN_JSON" | sed -E 's/.*"runId":"([^"]+)".*/\1/')
+RUN_TOKEN=$(echo "$RUN_JSON" | sed -E 's/.*"token":"([^"]+)".*/\1/')
+HDR=$(AIGW_URL="$BASE" AIGW_API_KEY="$KEY" target/release/aigw run-token --cache "$TMP/run.json")
+echo "$HDR" | grep -q '"x-aigw-run":"aigwr1\.'
+test "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/v1/chat/completions" \
+  -H "authorization: Bearer $KEY" -H "x-aigw-run: $RUN_TOKEN" -H 'content-type: application/json' \
+  -d '{"model":"mock-alias","messages":[{"role":"user","content":"Hallo"}]}')" = 200
+curl -fsS "$CBASE/admin/api/v1/runs/$RUN_ID/revoke" -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' -d '{"reason":"smoke"}' | grep -q '"status":"revoked"'
+for _ in $(seq 1 30); do
+  CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/v1/chat/completions" \
+    -H "authorization: Bearer $KEY" -H "x-aigw-run: $RUN_TOKEN" -H 'content-type: application/json' \
+    -d '{"model":"mock-alias","messages":[{"role":"user","content":"Hallo"}]}')
+  [[ "$CODE" == 403 ]] && break
+  sleep 0.1
+done
+test "$CODE" = 403
+curl -fsS "$CBASE/admin/api/v1/runs?triggerRef=SMOKE-*" -H "authorization: Bearer $TOKEN" | grep -q "$RUN_ID"
 echo "--- POST /v1/messages (Stream) über Modellgruppe mock"
 curl -fsS -N "$BASE/v1/messages" -H "x-api-key: $KEY" -H 'content-type: application/json' \
   -d '{"model":"mock","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"Hallo"}]}' \

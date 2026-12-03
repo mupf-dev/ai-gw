@@ -448,12 +448,24 @@ const TENANT: &str = "aaaabbbb-0000-cccc-1111-dddd2222eeee";
 const AGENT_ID: &str = "11112222-bbbb-3333-cccc-4444dddd5555";
 
 async fn start_full(cfg: McpConfig, jwt: Option<Arc<aigw_proxy::WorkloadVerifier>>) -> Env {
+    start_env(cfg, jwt, None, |_| {}).await
+}
+
+async fn start_env(
+    cfg: McpConfig,
+    jwt: Option<Arc<aigw_proxy::WorkloadVerifier>>,
+    runs: Option<Arc<aigw_proxy::runs::RunService>>,
+    adjust: impl FnOnce(&mut Snapshot),
+) -> Env {
     let (fake_addr, fake) = start_fake().await;
-    let snapshot = SnapshotHandle::new(build_snapshot(fake_addr));
+    let mut snap = build_snapshot(fake_addr);
+    adjust(&mut snap);
+    let snapshot = SnapshotHandle::new(snap);
     let records = Arc::new(Capture::default());
     let state = ProxyState {
         auth: Arc::new(SnapshotAuthenticator::new(snapshot.clone()).with_jwt(jwt)),
         observer: Arc::clone(&records) as Arc<dyn RequestObserver>,
+        runs,
         ..ProxyState::mock()
     };
     let policy = UpstreamPolicy::from_config(&AdminConfig {
@@ -521,6 +533,8 @@ struct McpClient {
     key: Option<String>,
     session: Option<String>,
     next: i64,
+    /// Laufkennung (`x-aigw-run`, AIGW-129).
+    run: Option<String>,
 }
 
 impl McpClient {
@@ -531,6 +545,7 @@ impl McpClient {
             key: key.map(str::to_owned),
             session: None,
             next: 1,
+            run: None,
         }
     }
 
@@ -551,6 +566,9 @@ impl McpClient {
         }
         if let Some(s) = &self.session {
             req = req.header("mcp-session-id", s);
+        }
+        if let Some(r) = &self.run {
+            req = req.header("x-aigw-run", r);
         }
         for (k, v) in extra {
             req = req.header(*k, *v);
@@ -1281,4 +1299,299 @@ async fn agent_token_on_mcp_gateway() {
         c.initialize_with("2025-06-18").await.status,
         StatusCode::UNAUTHORIZED
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lauf-Kontrolle (AIGW-129/130/131)
+// ---------------------------------------------------------------------------------------------
+
+/// POST an die Datenebene (JSON), Antwort als (Status, JSON).
+async fn post_json(
+    env: &Env,
+    path: &str,
+    key: &str,
+    run: Option<&str>,
+    body: Value,
+) -> (StatusCode, Value) {
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let mut req = hyper::Request::builder()
+        .method(hyper::Method::POST)
+        .uri(format!("http://{}{}", env.addr, path))
+        .header("content-type", "application/json")
+        .header("authorization", format!("Bearer {key}"));
+    if let Some(r) = run {
+        req = req.header("x-aigw-run", r);
+    }
+    let res = client
+        .request(
+            req.body(Full::new(Bytes::from(serde_json::to_vec(&body).unwrap())))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = res.status();
+    let body = res.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+async fn run_env(
+    profile: aigw_core::config::RunProfile,
+) -> (
+    Env,
+    Arc<aigw_proxy::runs::RunService>,
+    aigw_store::Store,
+    Arc<Mutex<Vec<Value>>>,
+) {
+    use aigw_core::runs::{ToolClassRule, ToolClassification, ToolEffect, ToolSource};
+    let store = aigw_store::Store::connect("sqlite::memory:").await.unwrap();
+    store.migrate().await.unwrap();
+    let denials = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&denials);
+    let settings = aigw_proxy::runs::RunSettings::from(&aigw_core::config::RunsConfig {
+        profile,
+        ..aigw_core::config::RunsConfig::default()
+    });
+    let runs = Arc::new(
+        aigw_proxy::runs::RunService::new(
+            settings,
+            aigw_core::runs::RunSigner::new([("k".to_owned(), [3u8; 32])]),
+            Arc::new(store.clone()),
+        )
+        .with_denial_hook(Arc::new(move |d: &aigw_proxy::runs::RunDenial| {
+            seen.lock().unwrap().push(serde_json::to_value(d).unwrap());
+        })),
+    );
+    let env = start_env(
+        McpConfig {
+            call_timeout_secs: 20,
+            ..McpConfig::default()
+        },
+        None,
+        Some(Arc::clone(&runs)),
+        |snap| {
+            let rule = |tools: &[&str], source, effect| ToolClassRule {
+                tools: tools.iter().map(|t| (*t).to_owned()).collect(),
+                source,
+                effect,
+            };
+            let mut gh = (*snap.mcp_servers["gh"]).clone();
+            gh.server.spec.classification = Some(ToolClassification {
+                source: Some(ToolSource::Internal),
+                effect: None,
+                rules: vec![
+                    rule(
+                        &["echo"],
+                        Some(ToolSource::Untrusted),
+                        Some(ToolEffect::Read),
+                    ),
+                    rule(
+                        &["get__odd"],
+                        Some(ToolSource::Sensitive),
+                        Some(ToolEffect::Read),
+                    ),
+                ],
+            });
+            snap.mcp_servers.insert("gh".into(), Arc::new(gh));
+            let mut other = (*snap.mcp_servers["other"]).clone();
+            other.server.spec.classification = Some(ToolClassification {
+                source: Some(ToolSource::Internal),
+                effect: Some(ToolEffect::Egress),
+                rules: Vec::new(),
+            });
+            snap.mcp_servers.insert("other".into(), Arc::new(other));
+            snap.mcp_grants
+                .push(grant("other", ScopeLevel::ApiKey, "key-a", &["echo"]));
+        },
+    )
+    .await;
+    (env, runs, store, denials)
+}
+
+fn tool_call(name: &str) -> Value {
+    json!({"name": name, "arguments": {"text": "hi"}})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_control_strict_profile() {
+    let (env, runs, store, denials) = run_env(aigw_core::config::RunProfile::Strict).await;
+
+    // Ausstellen (manuell = vertrauenswürdig).
+    let (st, issued) = post_json(
+        &env,
+        "/v1/runs",
+        KEY_A,
+        None,
+        json!({"agent": "claude-code", "subject": "alice", "trigger": {"kind": "ticket", "ref": "OPS-7", "trusted": true}}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{issued}");
+    assert_eq!(issued["header"], "x-aigw-run");
+    assert_eq!(issued["tainted"], false);
+    let token = issued["token"].as_str().unwrap().to_owned();
+    let run_id: uuid::Uuid = issued["runId"].as_str().unwrap().parse().unwrap();
+    // Ungültige Eingaben.
+    let (st, _) = post_json(&env, "/v1/runs", KEY_A, None, json!({"ttlSecs": 0})).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _) = post_json(&env, "/v1/runs", "sk-falsch", None, json!({})).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // Ohne Laufkennung: strict verlangt sie.
+    let mut plain = McpClient::new(&env, "/mcp", Some(KEY_A));
+    plain.initialize().await;
+    let r = plain.call("tools/call", tool_call("gh__echo")).await;
+    assert_eq!(err_status(&r), 403, "{r}");
+    assert_eq!(r["error"]["data"]["code"], "run_required");
+
+    // Fremder Key bzw. kaputte Kennung: 403 schon beim Initialisieren.
+    let mut wrong = McpClient::new(&env, "/mcp", Some(KEY_LIMITED));
+    wrong.run = Some(token.clone());
+    let r = wrong.initialize_with("2025-06-18").await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.last()["error"]["data"]["code"], "run_key_mismatch");
+    let mut bad = McpClient::new(&env, "/mcp", Some(KEY_A));
+    bad.run = Some(format!("{token}x"));
+    let r = bad.initialize_with("2025-06-18").await;
+    assert_eq!(r.last()["error"]["data"]["code"], "run_invalid");
+
+    let mut c = McpClient::new(&env, "/mcp", Some(KEY_A));
+    c.run = Some(token.clone());
+    c.initialize().await;
+    // Sauberer Lauf: schreibendes internes Tool erlaubt (Upstream-Toolfehler kommt durch).
+    let r = c.call("tools/call", tool_call("gh__fail")).await;
+    assert_eq!(r["result"]["isError"], true);
+    assert_eq!(r["result"]["content"][0]["text"], "kaputt");
+    // untrusted-Tool: erlaubt, setzt tainted vor der Ausführung.
+    let r = c.call("tools/call", tool_call("gh__echo")).await;
+    assert_eq!(r["result"]["content"][0]["text"], "hi");
+    assert!(store.run_state(run_id).await.unwrap().unwrap().tainted);
+    // tainted + write → Freigabe erforderlich, Upstream wird nicht aufgerufen.
+    let before = env.fake.calls.lock().unwrap().len();
+    let r = c.call("tools/call", tool_call("gh__fail")).await;
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert_eq!(r["result"]["_meta"]["aigw"]["code"], "approval_required");
+    assert_eq!(
+        r["result"]["_meta"]["aigw"]["rule"],
+        "builtin:tainted-write"
+    );
+    assert!(
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Freigabe erforderlich")
+    );
+    assert_eq!(env.fake.calls.lock().unwrap().len(), before);
+    // sensitive-Tool: Ergebnis setzt sensitive; danach ist egress gesperrt.
+    let r = c.call("tools/call", tool_call("gh__get__odd")).await;
+    assert_eq!(r["result"]["content"][0]["text"], "hi");
+    assert!(store.run_state(run_id).await.unwrap().unwrap().sensitive);
+    let r = c.call("tools/call", tool_call("other__echo")).await;
+    assert_eq!(err_status(&r), 403, "{r}");
+    assert_eq!(r["error"]["data"]["code"], "egress_blocked");
+
+    // Request-Log: run_id an den Tool-Aufrufen; Ablehnungen als 403.
+    let recs = env.records.0.lock().unwrap().clone();
+    let with_run: Vec<_> = recs.iter().filter(|r| r.run_id == Some(run_id)).collect();
+    assert!(with_run.len() >= 5, "{}", with_run.len());
+    assert!(with_run.iter().any(|r| r.status == 403));
+    // Webhook-Haken: run_required, approval_required, blocked.
+    let d = denials.lock().unwrap().clone();
+    let decisions: Vec<_> = d
+        .iter()
+        .map(|v| v["decision"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(decisions, ["run_required", "approval_required", "blocked"]);
+    assert_eq!(d[2]["rule"], "builtin:sensitive-egress");
+    assert_eq!(d[2]["runId"], run_id.to_string());
+
+    // Zähler und Ereignisse landen mit dem Abgleich in der Datenbank.
+    runs.sync().await;
+    let row = store.get_run(run_id).await.unwrap().unwrap();
+    assert_eq!(row.tool_calls, 3, "erlaubte Aufrufe");
+    assert_eq!(row.denied, 2);
+    let kinds: Vec<_> = store
+        .run_events(run_id, 100)
+        .await
+        .unwrap()
+        .iter()
+        .map(|e| e.kind.as_str())
+        .collect();
+    for k in ["issued", "tainted", "sensitive", "denied", "tool-call"] {
+        assert!(kinds.contains(&k), "{k} fehlt in {kinds:?}");
+    }
+
+    // LLM-Pfad: gültiger Lauf kommt bis zur Modellprüfung (Modell unbekannt → 404).
+    let chat = json!({"model": "mock", "messages": [{"role": "user", "content": "x"}]});
+    let (st, v) = post_json(
+        &env,
+        "/v1/chat/completions",
+        KEY_A,
+        Some(&token),
+        chat.clone(),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND, "{v}");
+    // Sperren: /mcp sofort (Zustand je Aufruf), LLM nach dem Abgleich.
+    store
+        .revoke_run(
+            run_id,
+            "user:test",
+            Some("Test"),
+            i64::try_from(time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000)
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let r = c.call("tools/call", tool_call("gh__echo")).await;
+    assert_eq!(r["error"]["data"]["code"], "run_revoked", "{r}");
+    runs.sync().await;
+    let (st, v) = post_json(&env, "/v1/chat/completions", KEY_A, Some(&token), chat).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "{v}");
+    assert_eq!(v["error"]["code"], "run_revoked");
+    let r = c.request("tools/list", json!({})).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "auch Listen");
+    assert_eq!(r.last()["error"]["data"]["code"], "run_revoked");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_control_compat_profile_is_backwards_compatible() {
+    let (env, _runs, store, denials) = run_env(aigw_core::config::RunProfile::Compat).await;
+    // Ohne Laufkennung wie bisher.
+    let mut c = McpClient::new(&env, "/mcp", Some(KEY_A));
+    c.initialize().await;
+    for t in ["gh__echo", "gh__fail", "gh__get__odd", "other__echo"] {
+        let r = c.call("tools/call", tool_call(t)).await;
+        assert!(r.get("result").is_some(), "{t}: {r}");
+    }
+    // Nicht vertrauenswürdiger Auslöser: Lauf startet tainted, Regeln aber aus (compat).
+    let (st, issued) = post_json(
+        &env,
+        "/v1/runs",
+        KEY_A,
+        None,
+        json!({"trigger": {"kind": "mail", "ref": "<m@x>"}}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(issued["tainted"], true);
+    let run_id: uuid::Uuid = issued["runId"].as_str().unwrap().parse().unwrap();
+    assert!(store.run_state(run_id).await.unwrap().unwrap().tainted);
+    c.run = Some(issued["token"].as_str().unwrap().to_owned());
+    let r = c.call("tools/call", tool_call("gh__fail")).await;
+    assert_eq!(r["result"]["content"][0]["text"], "kaputt", "{r}");
+    assert!(denials.lock().unwrap().is_empty());
+
+    // requireRun an einer Freigabe wirkt auch im Profil compat.
+    let mut snap = (*env.snapshot.load()).clone();
+    let mut g = (*snap.mcp_grants[0]).clone();
+    g.spec.require_run = true;
+    snap.mcp_grants[0] = Arc::new(g);
+    snap.version += 1;
+    env.snapshot.store(snap);
+    let mut plain = McpClient::new(&env, "/mcp", Some(KEY_A));
+    plain.initialize().await;
+    let r = plain.call("tools/call", tool_call("gh__echo")).await;
+    assert_eq!(r["error"]["data"]["code"], "run_required", "{r}");
+    assert_eq!(r["error"]["data"]["rule"], "McpGrant.requireRun");
+    let r = c.call("tools/call", tool_call("gh__echo")).await;
+    assert!(r.get("result").is_some(), "{r}");
 }

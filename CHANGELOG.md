@@ -28,11 +28,28 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   `/v1/*` → `404 role_disabled`, keine Health Checks der Deployments; nur `llm`: `/mcp` →
   `404 role_disabled`. Rolle in `/readyz` und `aigw_server_role`. Betriebsempfehlung
   „Tool-Gateway als getrennte Instanz“ (docs/betrieb/installation.md §6).
+- **Lauf-Kontrolle (AIGW-129/130/131, [19-lauf-kontrolle.md](docs/konzept/19-lauf-kontrolle.md)):**
+  Laufkennung je Agentenlauf (`POST /v1/runs`, Header `x-aigw-run` auf `/mcp` und LLM-Endpunkten,
+  signiert mit einem aus dem Master-Key abgeleiteten Schlüssel), Sperren einzeln und als Not-Aus
+  je Key/Team (`/admin/api/v1/runs…`, wirksam auf allen Instanzen ≤ 1–2 s), `run_id` in
+  Request-Log, Log-Explorer-Filter und OTel; CLI `aigw run-token` (Ausgabe für Claude Codes
+  `headersHelper`).
+- **Einstufung der MCP-Werkzeuge:** `McpServer.spec.classification` (`source:
+  untrusted|internal|sensitive`, `effect: read|write|egress` je Tool-Muster; Standard
+  `untrusted` + `write`), angezeigt im Tool-Inventar (`classification`).
+- **Laufzustand und Regeln auf `/mcp tools/call`:** Flags `tainted`/`sensitive` (nur setzbar),
+  Tool-Richtlinien mit `when` (`runTainted`, `runSensitive`, `effect`, `source`, `requireRun`) und
+  `appliesTo` (`llm`/`mcp`), `McpGrant.spec.requireRun`, Profil `runs.profile: strict` mit
+  eingebauten Regeln (tainted + write → Freigabe erforderlich, sensitive + egress → gesperrt).
+  Ablehnungen: Log, Metrik `aigw_run_policy_denials_total`, Webhook `run.policy_denied`.
+  Append-only Ereignisse je Lauf (`run_event`). Migration 0016.
 
 ### Geändert
 
 - Der MCP-Server-Name `aigw` ist für den eingebauten Server reserviert (andere Transporte →
   `422`).
+- Ein gesetzter, aber ungültiger Header `x-aigw-run` (falsch, abgelaufen, gesperrt, fremder Key)
+  führt zu `403`. Ohne Header und im Profil `compat` (Standard) ändert sich nichts.
 
 ## [0.1.0] – 2026-11-25
 

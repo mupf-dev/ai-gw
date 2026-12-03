@@ -209,5 +209,8 @@ Messbares; die Ziele Q1/Q4 (`docs/betrieb/leistung.md`) bleiben unberührt.
 - Mehrere Clients mit demselben Key teilen einen Eintrag (letzter Client wird angezeigt).
 - Automatisches Sperren wirkt ab dem nächsten Snapshot; Anfragen im selben Schreibintervall
   gehen noch durch.
-- Tool-Ergebnisse (`tool_result`) und MCP-Aufrufe über `/mcp` werden hier nicht geprüft
-  (Guardrails bzw. `McpGrant`).
+- Tool-Ergebnisse (`tool_result`) werden hier nicht geprüft (Guardrails).
+- **Seit AIGW-131 wirken Richtlinien auch auf `/mcp tools/call`:** mit `appliesTo: [mcp]`, mit
+  Bedingungen `when` (`runTainted`, `runSensitive`, `effect`, `source`, `requireRun`) oder – ohne
+  beides – im Profil `runs.profile: strict`. Ohne diese Angaben wirken sie wie bisher nur auf
+  LLM-Anfragen. Details: [19-lauf-kontrolle.md](19-lauf-kontrolle.md) §5.

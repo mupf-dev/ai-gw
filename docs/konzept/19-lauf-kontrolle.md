@@ -1,11 +1,431 @@
-# 19 – Lauf-Kontrolle
+# 19 – Lauf-Kontrolle (Phase 16, AIGW-128)
 
-Stand: Phase 16 · Herkunft: Kundenanforderung „Laufkennung und Pförtner“
+ai-gw wird zum kontrollierten einzigen Weg von KI-Agenten zu Zielsystemen: Jeder Agentenlauf
+bekommt eine **Laufkennung**, jedes Werkzeug eine **Einstufung**, jeder Lauf einen
+**Zustand** (`tainted`, `sensitive` – nur setzbar). Regeln auf diesen Metadaten entscheiden
+über jeden Tool-Aufruf über `/mcp`; Ablehnungen sind Sicherheitsereignisse. Ein Lauf lässt sich
+einzeln oder per Not-Aus je Key/Team sperren – dann bekommt er weder Werkzeuge noch Modelle.
 
-> Dieses Dokument wird von mehreren Paketen der Phase 16 ergänzt. Bisher: Egress-Proxy
-> (AIGW-138), eingebautes `web_fetch` (AIGW-133), Rollen und getrennter Betrieb (AIGW-135).
+Herkunft: Kundenanforderung „Laufkennung und Pförtner“.
 
-## Egress-Proxy (AIGW-138)
+**Grundsatz:** Entscheidungen fallen deterministisch nach Metadaten (Tool, Einstufung,
+Laufzustand), **nie nach Inhalten** – ein Prompt-Injection-Text kann eine Entscheidung nicht
+umstimmen. Standards sind konservativ (ohne Einstufung: `untrusted` + `write`).
+
+**Nicht Teil von ai-gw:** Paket-Proxy, Egress-Firewall, Kontext-Depot, die Werkzeuge selbst
+(z. B. SAP-/DB-Zugriffe sind Upstream-MCP-Server), SIEM-Abgleich (nur Export).
+
+| Paket | Inhalt | Stand |
+|---|---|---|
+| AIGW-129 | Laufkennung: ausstellen, prüfen, sperren | §2 |
+| AIGW-130 | Einstufung der Werkzeuge (`source`/`effect`) | §3 |
+| AIGW-131 | Laufzustand und Regeln auf `/mcp tools/call` | §4, §5 |
+| AIGW-132 | Freigabe schreibender Aufrufe, gebunden an Parameter-Hash | §7 (Platzhalter) |
+| AIGW-133 | Eingebautes Egress-Werkzeug `web_fetch` (Server `aigw`) | §8 |
+| AIGW-138 | Egress-Proxy für Agenten/Sandboxes | §8a |
+| AIGW-134 | Guardrails auf Tool-Argumente und -Ergebnisse | §9 (Platzhalter) |
+| AIGW-135 | Getrennter Betrieb: Rolle nur Tool-Gateway | §10 |
+| AIGW-136 | UI: Läufe, Freigaben, Einstufung | §11 (Platzhalter) |
+| AIGW-137 | Claude-Code-Anbindung (Rezept, `headersHelper`, e2e) | §2.4 (Grundlage) |
+
+## 1. Überblick
+
+```text
+Agent ──POST /v1/runs (API-Key/JWT)──▶ Laufkennung (signiert, kurzlebig)  ──▶ run + run_event
+  │
+  ├──/v1/* + x-aigw-run ──▶ Prüfung (Signatur, Ablauf, Sperre, Key) ──▶ LLM (run_id im Log/Trace)
+  │
+  └──/mcp  + x-aigw-run ──▶ Prüfung ──▶ tools/call: Einstufung ─▶ Laufzustand ─▶ Regeln
+                                              │                                     │
+                                untrusted → tainted (vorher)        erlaubt / Freigabe nötig /
+                                sensitive → sensitive (nachher)     gesperrt (Sicherheitsereignis)
+```
+
+| Ort | Inhalt |
+|---|---|
+| `aigw-core/src/runs.rs` | Laufkennung (`RunClaims`, `RunSigner`), Einstufung (`ToolClassification`), Zustand (`RunFacts`), Persistenz-Schnittstelle `RunStore` |
+| `aigw-core/src/tools.rs` | `ToolPolicySpec.when`/`appliesTo`, `ToolPolicyIndex::decide_mcp` |
+| `aigw-proxy/src/runs.rs` | `RunService` (Ausstellen, Prüfen, Sperren im Speicher, Zustand, Zähler, Abgleich), `decide_tool_call`, `POST /v1/runs` |
+| `aigw-proxy/src/mcp.rs` | `run_gate` je `tools/call` |
+| `aigw-store/src/runs.rs` | Tabellen `run`, `run_event`; Abfragen und Sperren |
+| `aigw-admin/src/runs.rs` | Admin-API `/admin/api/v1/runs` |
+| `aigw/src/run_token.rs` | CLI `aigw run-token` |
+| Migration `0016_run_control` | `run`, `run_event`, `mcp_server.classification`, `mcp_grant.require_run`, `tool_policy.when_cond/applies_to`, `request_log.run_id` |
+
+## 2. Laufkennung (AIGW-129)
+
+### 2.1 Ausstellen: `POST /v1/runs`
+
+Datenebene, Anmeldung wie `/v1/*` (API-Key oder Access-Token einer Workload-/Agent-Identität,
+[18-workload-identitaeten.md](18-workload-identitaeten.md)).
+
+```json
+{"agent": "claude-code", "subject": "alice@example.org",
+ "trigger": {"kind": "ticket", "ref": "OPS-1234", "trusted": false},
+ "ttlSecs": 28800}
+```
+
+| Feld | Bedeutung |
+|---|---|
+| `agent` | Name des Agenten (≤ 128 Zeichen) |
+| `subject` | Mensch, in dessen Auftrag der Lauf läuft (≤ 256; **Zuordnung, keine Anmeldung** – der Key-Inhaber bestimmt sie) |
+| `trigger.kind` | `ticket`, `mail`, `webhook`, `manual` (Standard) |
+| `trigger.ref` | Bezug, z. B. Ticket-Schlüssel oder Message-ID (≤ 512, durchsuchbar) |
+| `trigger.trusted` | Auslöser vertrauenswürdig? Standard: `true` nur bei `manual`, sonst `false` → der Lauf **startet `tainted`** |
+| `ttlSecs` | Gültigkeit; Standard `runs.default_ttl_secs` (8 h), höchstens `runs.max_ttl_secs` (24 h), nie länger als der Key |
+
+Antwort `201`: `{"runId", "token", "header": "x-aigw-run", "expiresAt", "tainted"}`.
+
+### 2.2 Format und Signatur
+
+`aigwr1.<schlüssel-id>.<base64url(json)>.<base64url(hmac)>` – Inhalt: `rid` (Lauf), `kid`
+(API-Key), `tid` (Team), `sub`, `agt`, Auslöser (`trk`, `trr`, `trt`), `iat`, `exp`.
+HMAC-SHA-256 mit einem aus dem **Master-Key abgeleiteten** Schlüssel
+(`Keyring::derive("run-token/v1")` = HMAC(Master-Key, `aigw-derive/run-token/v1`)); die
+Schlüssel-ID ist die des Master-Keys. Nach einer Rotation (`secrets.previous_key_files`)
+prüfen frühere Master-Keys noch ausgestellte Kennungen. Alle Instanzen mit demselben
+Master-Key prüfen ohne Datenbankzugriff. Die Kennung ist signiert, nicht verschlüsselt – sie
+enthält keine Geheimnisse; sie ist kein Ersatz für den API-Key (beide werden gesendet).
+
+### 2.3 Prüfen
+
+Header `x-aigw-run` auf `/mcp`, `/mcp/{server}` und den LLM-Endpunkten (`/v1/chat/completions`,
+`/v1/messages`, `/v1/responses`, `/v1/embeddings`, Bilder, Audio). Ohne Header: wie bisher.
+Mit Header, aber ungültig → `403`:
+
+| Code | Grund |
+|---|---|
+| `run_invalid` | Format/Signatur falsch, unbekannte Schlüssel-ID |
+| `run_expired` | abgelaufen |
+| `run_revoked` | gesperrt – **weder Tools noch Modelle** |
+| `run_key_mismatch` | Kennung gehört zu einem anderen Key |
+| `run_unknown` | Lauf nicht (mehr) in der Datenbank (nur `/mcp tools/call`) |
+
+Auf `/mcp` gilt das für **alle** Methoden (auch `initialize`, Listen) als HTTP `403` mit
+JSON-RPC-Fehler `-32003`; auf `/v1/*` im Fehlerformat des Eingangs.
+
+**Erzwingen:** `McpGrant.spec.requireRun: true` (Team- oder Key-Freigabe; eine anwendbare
+genügt) bzw. global `runs.require_run` (Standard: im Profil `strict` an) – `tools/call` ohne
+gültige Kennung → `-32003`, `data.code = run_required`. Für LLM-Anfragen gibt es noch keine
+Pflicht (offen, §12).
+
+**Korrelation:** `run_id` steht im Request-Log (Spalte `request_log.run_id`, Filter
+`runId` im Log-Explorer `GET /admin/api/v1/request-logs?runId=`), im OTel-Log-Attribut
+`aigw.run_id` und als Span-Attribut `aigw.run_id` am Wurzel-Span – für LLM- und MCP-Aufrufe.
+
+### 2.4 Sperren und Not-Aus
+
+- Einzeln: `POST /admin/api/v1/runs/{id}/revoke` `{reason?}`.
+- Not-Aus: `POST /admin/api/v1/runs:revoke-all` `{apiKey | team, reason?}` – alle aktiven Läufe
+  des Keys bzw. Teams. (Für „gar nichts mehr“ zusätzlich den Key sperren.)
+- Wirkung: `/mcp tools/call` liest den Zustand je Aufruf aus der Datenbank → **sofort** auf
+  allen Instanzen. Alle anderen Prüfungen (LLM, `/mcp`-Listen) nutzen eine Sperrliste im
+  Speicher, die jede Instanz alle `runs.sync_interval_ms` (Standard 1 s) mit der Datenbank
+  abgleicht (`run.revoked_at >= letzter Abgleich − 10 s`) → **≤ 1–2 s** auf allen Instanzen.
+  Gemeinsamer Speicher ist die Datenbank (wie bei Key-Sperren über den Snapshot); Redis ist
+  nicht nötig.
+- Sperren sind auditiert (`kind: run`, `action: revoke|revoke-all`) und auch im Modus „nur
+  YAML“ erlaubt (Betrieb, keine Konfiguration).
+
+### 2.5 CLI `aigw run-token` (Claude Code `headersHelper`)
+
+```sh
+AIGW_URL=https://gw.example.org AIGW_API_KEY=sk-aigw-… \
+  aigw run-token --agent claude-code --trigger ticket --trigger-ref OPS-1234 \
+  --cache ~/.cache/aigw/run.json
+# → {"x-aigw-run":"aigwr1.…"}
+```
+
+Ausgabe standardmäßig als JSON-Objekt der Header – das erwartet Claude Code von einem
+`headersHelper` (Befehl, dessen Ausgabe die Header eines MCP-Servers liefert). `--format
+token|json` für andere Clients. Da der Helfer bei jedem Verbindungsaufbau läuft, verwendet
+`--cache` eine noch ≥ 5 Minuten gültige Kennung wieder (Datei `0600`) – ein Agentenlauf behält
+so **eine** Laufkennung. Rezept und e2e-Szenario folgen mit AIGW-137.
+
+## 3. Einstufung der Werkzeuge (AIGW-130)
+
+```yaml
+kind: McpServer
+metadata: {name: github}
+spec:
+  url: https://mcp.example.org/mcp
+  classification:
+    source: internal          # Server-Standard (fehlt: untrusted)
+    effect: write             # Server-Standard (fehlt: write)
+    rules:                    # erste passende Regel gilt; fehlende Felder: Server-Standard
+      - tools: ["get_*", "search_*", "list_*"]
+        effect: read
+      - tools: ["get_issue_comments", "search_issues"]   # Texte von außen
+        source: untrusted
+      - tools: ["create_gist"]
+        effect: egress
+```
+
+| `source` | Bedeutung | Wirkung |
+|---|---|---|
+| `untrusted` | fremde Inhalte (Web, Mail, externe Tickets) | Aufruf setzt `tainted` **vor** der Ausführung |
+| `internal` | vertrauenswürdige interne Daten | – |
+| `sensitive` | vertrauliche Daten | erfolgreiches Ergebnis setzt `sensitive` **bevor** der Client es sieht |
+
+| `effect` | Bedeutung |
+|---|---|
+| `read` | nur lesen |
+| `write` | ändert Zielsysteme |
+| `egress` | sendet Daten nach außen |
+
+- Muster wie bei `McpGrant.tools` (Glob `*`/`?`, `!muster` schließt aus), auf den Tool-Namen
+  beim Upstream. Ohne `classification` gilt für alle Tools **`untrusted` + `write`**.
+- Prüfung in Admin-API und GitOps (`aigw_core::mcp::validate_server`): höchstens 128 Regeln, je
+  Regel 1–256 gültige Muster und `source` und/oder `effect`.
+- Änderungen sind normale Ressourcen-Änderungen (Audit, Snapshot, GitOps-Export).
+- **Tool-Inventar:** Einträge mit `gatewayMcp: true` tragen `classification` (wirksame
+  Einstufung). UI-Formular und -Anzeige: AIGW-136.
+
+## 4. Laufzustand (AIGW-131)
+
+Je Lauf serverseitig (Tabelle `run`): `tainted`, `sensitive` mit Zeitpunkt; **nur setzbar,
+nie rücksetzbar** (`UPDATE … SET tainted = TRUE WHERE … AND tainted = FALSE`). Jeder Wechsel
+schreibt ein Ereignis mit Quelle (Server, Tool, Request-ID bzw. `source: trigger`).
+
+- Auslöser `trusted: false` → Lauf startet `tainted`.
+- `untrusted`-Tool → `tainted` wird **vor** dem Upstream-Aufruf gesetzt (schlägt das Speichern
+  fehl: Aufruf abgelehnt, fail closed). Damit sieht jeder Aufruf, den der Agent nach dem
+  Lesen des Ergebnisses stellt, den Zustand. Gleichzeitig laufende Aufrufe können das Ergebnis
+  noch nicht kennen.
+- `sensitive`-Tool → `sensitive` nach erfolgreichem Ergebnis, bevor der Client es erhält
+  (schlägt das Speichern fehl: Ergebnis zurückgehalten).
+- Zustand je Aufruf aus der Datenbank (ein Primärschlüssel-Lesezugriff), ergänzt um gesetzte
+  Flags im Speicher der Instanz – da Flags nur gesetzt werden, ist ein gespeichertes `true`
+  nie veraltet.
+
+## 5. Regeln auf `/mcp tools/call` (AIGW-131)
+
+Reihenfolge je Aufruf (nach Auflösung, Freigabe `McpGrant` und Limits):
+
+1. **Laufkennung Pflicht?** (`requireRun`) → sonst `run_required`.
+2. **Tool-Richtlinien** (`ToolPolicy`, [16-tools.md](16-tools.md)) – jetzt auch auf `/mcp`:
+   Sperre (`block-*`) → `tool_blocked`; `require-approval` → Freigabe erforderlich.
+3. **Eingebaut `sensitive` + `egress`** → `egress_blocked` (Ausnahmen über `runs.egress_allow`
+   nur für eingebaute Egress-Werkzeuge mit bekanntem Ziel, AIGW-133).
+4. **Eingebaut `tainted` + `write`** → Freigabe erforderlich (`builtin:tainted-write`).
+5. Sonst erlaubt. Sperren gehen vor Freigaben; ein `allow` hebt eingebaute Regeln nicht auf.
+
+### 5.1 Bedingungen an Tool-Richtlinien
+
+```yaml
+kind: ToolPolicy
+metadata: {name: tainted-write}
+spec:
+  scope: {level: team, target: platform}
+  servers: [github]
+  action: require-approval
+  when:
+    runTainted: true          # Lauf tainted
+    # runSensitive: true
+    effect: [write, egress]   # Einstufung des Tools
+    # source: [untrusted]
+    # requireRun: true        # greift nur OHNE gültige Laufkennung („nur innerhalb eines Laufs“)
+  # appliesTo: [mcp]          # Standard mit when
+```
+
+- `appliesTo: [llm|mcp]`: wo die Richtlinie wirkt. **Leer = Standard:** mit `when` nur `mcp`;
+  ohne `when` nur `llm` – im Profil `strict` zusätzlich `mcp`. So ändert sich ein bestehendes
+  Setup ohne Profil nicht.
+- `when` gibt es nur für `mcp` (`appliesTo: [llm]` mit `when` → `422`); `appliesTo: mcp` nicht
+  auf Ebene `model-group`.
+- Muster auf `/mcp`: `tools` passt auf `<server>__<tool>` und `<tool>`, `servers` auf den
+  MCP-Server.
+
+### 5.2 Profile (`runs.profile`)
+
+| | `compat` (Standard) | `strict` |
+|---|---|---|
+| Laufkennung für `tools/call` | freiwillig (außer `McpGrant.requireRun`) | Pflicht (`runs.require_run`) |
+| `tainted` + `write` | – | Freigabe erforderlich |
+| `sensitive` + `egress` | – | gesperrt |
+| Richtlinien ohne `appliesTo`/`when` auf `/mcp` | nein | ja |
+
+Einzeln überschreibbar: `runs.require_run`, `runs.rules.tainted_write`,
+`runs.rules.sensitive_egress`. **Rückwärtskompatibel:** Ohne Laufkennung, ohne
+`classification`, ohne `when`/`appliesTo` und im Profil `compat` verhält sich ein bestehendes
+Setup wie bisher – einzige Ausnahme: `x-aigw-run` mit ungültigem Inhalt wird abgewiesen.
+
+### 5.3 Antworten
+
+- **Gesperrt / ohne Laufkennung:** JSON-RPC-Fehler `-32003`, `data = {status: 403, code, rule}`.
+- **Freigabe erforderlich:** Tool-Ergebnis mit `isError: true`, Text „Freigabe erforderlich …“
+  (für das Modell lesbar), `_meta.aigw = {code: "approval_required", rule, approvalId: null}`.
+  Der Upstream wird nicht aufgerufen.
+
+### 5.4 Sicherheitsereignis
+
+Jede Ablehnung (gesperrt, Freigabe erforderlich, ohne Laufkennung):
+
+- Log `warn` (Server, Tool, Entscheidung, Regel, Einstufung, Zustand – nie Argumente),
+- Metrik `aigw_run_policy_denials_total{decision="blocked|approval_required|run_required"}`,
+- Webhook `run.policy_denied` (`events.webhooks`; Daten: `runId`, `apiKeyId`, `teamId`,
+  `organizationId`, `server`, `tool`, `decision`, `code`, `rule`, `source`, `effect`,
+  `tainted`, `sensitive`, `requestId`),
+- Lauf-Ereignis `denied` und Zähler `run.denied`, Request-Log-Eintrag mit Status `403`.
+
+Weitere Metriken: `aigw_run_tokens_issued_total`,
+`aigw_run_tokens_rejected_total{reason}`, `aigw_run_flags_total{flag}`,
+`aigw_run_sync_errors_total`, `aigw_run_events_dropped_total`, `aigw_runs_revoked_cached`.
+
+## 6. Datenmodell und Nachvollziehbarkeit (Migration 0016)
+
+- `run`: Kennung, Key/Team/Organisation (IDs und Namen bei Ausstellung), Subjekt, Agent,
+  Auslöser (`trigger_ref` indiziert, Suche genau oder Präfix `OPS-*`), Workload-Identität,
+  Ablauf, Sperre (Zeit, Akteur, Grund), Flags mit Zeit, Zähler (`tool_calls`, `llm_calls`,
+  `denied`, `last_call_at`). Kein Fremdschlüssel auf `api_key` – Läufe bleiben als Nachweis.
+- `run_event` – **append-only Zeitleiste je Lauf** (nur Metadaten, nie Inhalte): `issued`,
+  `revoked`, `tainted`/`sensitive` (Quelle), `denied` (Entscheidung, Regel, Einstufung,
+  Zustand), `tool-call` (Verweis auf das Request-Log über `request_id`, Einstufung, Ergebnis).
+  LLM-Aufrufe stehen im Request-Log mit `run_id`. Spätere Pakete schreiben hier ebenfalls
+  (Freigaben AIGW-132, Egress AIGW-133); die Zeitleisten-Sicht (UI, Export, ein OTel-Trace je
+  Lauf) baut darauf auf.
+- Zähler und `tool-call`/`denied`-Ereignisse werden gepuffert und mit dem Abgleich geschrieben
+  (höchstens 100 000 im Puffer); Ausstellung, Sperre und Zustandswechsel synchron.
+- Aufräumen: Läufe, die vor mehr als `runs.retention_days` (30) abgelaufen sind, samt
+  Ereignissen (stündlich).
+
+### 6.1 Admin-API
+
+| Methode | Pfad | Zweck |
+|---|---|---|
+| GET | `/admin/api/v1/runs` | Liste: `apiKey`, `team`, `status` (`active|revoked|expired`), `tainted`, `sensitive`, `triggerRef` (Präfix mit `*`), `agent`, `subject`, Cursor |
+| GET | `/admin/api/v1/runs/{id}` | Detail: Flags, `flagSources` (Taint-Quellen), Zähler, `events` (≤ 1000) |
+| POST | `/admin/api/v1/runs/{id}/revoke` | sperren `{reason?}` |
+| POST | `/admin/api/v1/runs:revoke-all` | Not-Aus `{apiKey | team, reason?}` |
+
+Rechte: lesen jede Rolle im Bereich des Laufs (Team bzw. Organisation des Keys, Filter in SQL);
+sperren wer Keys dieses Bereichs ändern darf (`admin`, `org-admin`, `team-admin`).
+
+## 7. Freigabe schreibender Aufrufe (AIGW-132) – Platzhalter
+
+Andockstelle: `ToolDecision::Approval` in `aigw-proxy/src/runs.rs` bzw. `run_gate` in
+`aigw-proxy/src/mcp.rs`. Dort entsteht die Freigabe-Anfrage, gebunden an den Hash der
+Parameter; ihre ID geht in `_meta.aigw.approvalId`. Ereignis: `run_event` (neue Arten).
+
+## 8. Eingebautes Egress-Werkzeug `web_fetch` (AIGW-133)
+
+### Zweck
+
+Agenten sollen fremde Inhalte (Webseiten, Dokumentation, APIs mit `GET`) **nur über das
+Gateway** lesen. Voraussetzung ist eine Netzsperre am Client (Agent-Sandbox ohne direkten
+Internetzugang); das Gateway wird damit zum einzigen Weg nach außen und jeder Abruf ist
+freigegeben, begrenzt und protokolliert.
+
+### Einordnung als MCP-Server `aigw`
+
+- Der eingebaute Server ist eine gewöhnliche Ressource `McpServer` mit `transport: builtin`,
+  Name **`aigw`** und URL **`builtin:aigw`** (beides fest; der Name ist für andere Server
+  reserviert). Er erscheint im Namensraum wie ein Upstream: `aigw__web_fetch` am aggregierten
+  Endpunkt `/mcp`, `web_fetch` an `/mcp/aigw`, in Claude Code `mcp__aigw__web_fetch`.
+- Freigabe über `McpGrant` (Team/Key, Tool-Muster), Limits, Request-Log
+  (`RequestRecord.mcp.server = "aigw"`), Metriken `aigw_mcp_calls_total{server="aigw"}`,
+  Traces und Tool-Inventar wie bei jedem Upstream.
+- **Standard: aus.** Das Werkzeug gibt es nur, wenn der Betreiber es in der
+  Startkonfiguration einschaltet (`mcp.builtin.web_fetch.enabled: true`) – wie bei stdio
+  genügt kein Admin-Recht, um ausgehende Abrufe zu ermöglichen. Ohne Freischaltung listet der
+  Server `aigw` keine Werkzeuge (`tools/call` → `404 tool_not_found`).
+- `settings` des Servers: nur `timeoutMs` (zusätzliches Zeitlimit je Aufruf); keine
+  Zugangsdaten.
+
+```yaml
+apiVersion: aigw/v1alpha1
+kind: McpServer
+metadata: {name: aigw}
+spec: {url: "builtin:aigw", transport: builtin}
+---
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: agents-web}
+spec: {server: aigw, subject: {level: team, target: agents}, tools: [web_fetch]}
+```
+
+### Ablauf eines Abrufs
+
+1. Eingabe `{"url": "...", "maxChars": n}` (`maxChars` optional, höchstens
+   `max_output_chars`). Fragmente (`#…`) werden entfernt.
+2. **Prüfung je Hop** (erste URL und jede Weiterleitung einzeln):
+   Schema `https` (`http` nur mit `allow_http`), keine Zugangsdaten in der URL, Port aus
+   `ports` (Standard 80/443), Domainlisten (unten), Laufzustand (unten), SSRF-Grundregeln für
+   den Host (`aigw_core::upstream`: private/lokale Namen und Adressen, Cloud-Metadaten,
+   Altschreibweisen von IPv4 …).
+3. Verbindungsaufbau über einen eigenen `aigw-outbound`-Client: Die Namensauflösung filtert
+   jede aufgelöste Adresse (DNS-Rebinding), private Ziele nur aus `allow_private_targets`
+   – unabhängig von `admin.allow_private_upstreams` der Anbieter.
+4. `GET` mit `User-Agent`, `Accept`, `Accept-Encoding: identity` – **keine** Cookies, kein
+   `Authorization`, keine Header des Agenten. Weiterleitungen (3xx mit `Location`) höchstens
+   `max_redirects`, Gesamtzeit `timeout_secs`, Antwort höchstens `max_response_bytes`.
+5. Content-Type gegen `content_types` (Glob, Standard `text/*`, JSON, XML); HTML/XHTML wird
+   in lesbaren Text umgewandelt (eigene einfache Umwandlung: Skripte, Styles, `noscript`,
+   `template`, `svg`, `iframe` … entfallen; Überschriften `#`, Listen `-`, Links
+   `Text (URL)`, Zeichenreferenzen aufgelöst). Zeichensatz UTF-8 bzw. ISO-8859-1/
+   Windows-1252.
+6. Ausgabe als MCP-Ergebnis (`content[0].text`), gekürzt auf `max_output_chars` mit Hinweis.
+   `_meta`: `aigw/url` (Endadresse), `aigw/status`, `aigw/contentType`, `aigw/truncated`,
+   `aigw/source`, `aigw/effect`.
+
+Ablehnungen und Fehler (gesperrt, SSRF, Zeit-/Größenlimit, Content-Type, HTTP-Status ≥ 400)
+sind **Werkzeugfehler** (`isError: true` mit Begründung im Text; Request-Log `tool_error`),
+damit der Agent den Grund sieht. Fehlende Freigabe bleibt `403` (JSON-RPC-Fehler).
+
+### Domainlisten und Laufzustand
+
+| Liste | Wirkung |
+|---|---|
+| `allow_domains` | Glob auf den Hostnamen (`docs.rs`, `*.example.org`); leer = alle öffentlichen |
+| `deny_domains` | Glob; gewinnt immer |
+| `allow_when_sensitive` | Glob; einzige Ziele, solange ein Lauf `sensitive` ist; leer = keine |
+
+`*.example.org` passt auf Unterdomains, nicht auf `example.org` selbst. Vergleich ohne
+Groß-/Kleinschreibung, abschließender Punkt wird ignoriert.
+
+**Einstufung (AIGW-130):** `web_fetch` ist fest `source: untrusted` (Inhalt aus fremder
+Quelle – enthaltene Anweisungen sind Daten) und `effect: egress` (URL, Pfad und Query
+verlassen das Netz). Andockstelle: `aigw_mcp::builtin::{WEB_FETCH_SOURCE, WEB_FETCH_EFFECT}`;
+`tools/list` trägt beides bereits in `_meta` (`aigw/source`, `aigw/effect`) und setzt die
+MCP-Annotationen `readOnlyHint`, `openWorldHint`.
+
+**Laufzustand (AIGW-131):** `aigw_mcp::CallCtx { sensitive }` wird je `tools/call` an
+`McpGateway::call_tool_with` übergeben (Andockstelle in `aigw-proxy/src/mcp.rs`, bis zur
+Verdrahtung immer nicht-sensitiv). Ist der Lauf `sensitive`, erreicht `web_fetch` nur Domains
+aus `allow_when_sensitive` (zusätzlich zu allen übrigen Regeln) –
+`DomainRules::allowed_when_sensitive(host)`. Ein `tainted`-Lauf darf `web_fetch` weiter nutzen
+(Lesen ist erlaubt); die Sperre schreibender/ausleitender Werkzeuge nach Taint regelt AIGW-131
+anhand der Einstufung.
+
+### Konfiguration (`mcp.builtin.web_fetch`)
+
+| Feld | Standard | Bedeutung |
+|---|---|---|
+| `enabled` | `false` | Werkzeug anbieten |
+| `allow_domains` | `[]` | erlaubte Domains (Glob), leer = alle öffentlichen |
+| `deny_domains` | `[]` | gesperrte Domains (Glob) |
+| `allow_when_sensitive` | `[]` | erlaubte Domains während `sensitive` |
+| `allow_http` | `false` | `http://` erlauben |
+| `ports` | `[80, 443]` | erlaubte Ports, leer = alle |
+| `allow_private_targets` | `[]` | private Ziele (Syntax wie `admin.allow_private_upstreams`) |
+| `timeout_secs` | `20` | Gesamtzeit inkl. Weiterleitungen (1–600) |
+| `max_response_bytes` | `5242880` | größte Antwort vor der Umwandlung |
+| `max_output_chars` | `100000` | größte Ausgabe an den Agenten |
+| `max_redirects` | `5` | Weiterleitungen (≤ 20) |
+| `content_types` | `text/*`, JSON, XML, `application/*+json`, `application/*+xml` | erlaubte Typen, leer = alle |
+| `user_agent` | `ai-gw-web-fetch/<version>` | `User-Agent` |
+
+### Grenzen
+
+- Nur `GET`, kein JavaScript, keine Formulare, keine Anmeldung an Zielseiten.
+- Die HTML-Umwandlung ist bewusst einfach (kein DOM, keine CSS-Sichtbarkeit) – versteckter
+  Text kann im Ergebnis landen. Das ist kein Sicherheitsmangel: Der Inhalt gilt ohnehin als
+  `untrusted`.
+- Keine Zeichensatzerkennung aus `<meta charset>`; ohne Angabe im Header gilt UTF-8.
+- Admin-UI: Transport `builtin` ist noch nicht im Formular wählbar (Anlage per API/GitOps;
+  Ausbau mit AIGW-136).
+
+## 8a. Egress-Proxy (AIGW-138)
 
 ### Zweck und Einordnung
 
@@ -137,125 +557,9 @@ den Start ab. Geplant:
 - Clients müssen der CA vertrauen (`NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`,
   `GIT_SSL_CAINFO`, System-Store); Certificate Pinning schlägt fehl.
 
-## Eingebautes `web_fetch` (AIGW-133)
+## 9. Guardrails auf Tool-Argumente und -Ergebnisse (AIGW-134) – Platzhalter
 
-### Zweck
-
-Agenten sollen fremde Inhalte (Webseiten, Dokumentation, APIs mit `GET`) **nur über das
-Gateway** lesen. Voraussetzung ist eine Netzsperre am Client (Agent-Sandbox ohne direkten
-Internetzugang); das Gateway wird damit zum einzigen Weg nach außen und jeder Abruf ist
-freigegeben, begrenzt und protokolliert.
-
-### Einordnung als MCP-Server `aigw`
-
-- Der eingebaute Server ist eine gewöhnliche Ressource `McpServer` mit `transport: builtin`,
-  Name **`aigw`** und URL **`builtin:aigw`** (beides fest; der Name ist für andere Server
-  reserviert). Er erscheint im Namensraum wie ein Upstream: `aigw__web_fetch` am aggregierten
-  Endpunkt `/mcp`, `web_fetch` an `/mcp/aigw`, in Claude Code `mcp__aigw__web_fetch`.
-- Freigabe über `McpGrant` (Team/Key, Tool-Muster), Limits, Request-Log
-  (`RequestRecord.mcp.server = "aigw"`), Metriken `aigw_mcp_calls_total{server="aigw"}`,
-  Traces und Tool-Inventar wie bei jedem Upstream.
-- **Standard: aus.** Das Werkzeug gibt es nur, wenn der Betreiber es in der
-  Startkonfiguration einschaltet (`mcp.builtin.web_fetch.enabled: true`) – wie bei stdio
-  genügt kein Admin-Recht, um ausgehende Abrufe zu ermöglichen. Ohne Freischaltung listet der
-  Server `aigw` keine Werkzeuge (`tools/call` → `404 tool_not_found`).
-- `settings` des Servers: nur `timeoutMs` (zusätzliches Zeitlimit je Aufruf); keine
-  Zugangsdaten.
-
-```yaml
-apiVersion: aigw/v1alpha1
-kind: McpServer
-metadata: {name: aigw}
-spec: {url: "builtin:aigw", transport: builtin}
----
-apiVersion: aigw/v1alpha1
-kind: McpGrant
-metadata: {name: agents-web}
-spec: {server: aigw, subject: {level: team, target: agents}, tools: [web_fetch]}
-```
-
-### Ablauf eines Abrufs
-
-1. Eingabe `{"url": "...", "maxChars": n}` (`maxChars` optional, höchstens
-   `max_output_chars`). Fragmente (`#…`) werden entfernt.
-2. **Prüfung je Hop** (erste URL und jede Weiterleitung einzeln):
-   Schema `https` (`http` nur mit `allow_http`), keine Zugangsdaten in der URL, Port aus
-   `ports` (Standard 80/443), Domainlisten (unten), Laufzustand (unten), SSRF-Grundregeln für
-   den Host (`aigw_core::upstream`: private/lokale Namen und Adressen, Cloud-Metadaten,
-   Altschreibweisen von IPv4 …).
-3. Verbindungsaufbau über einen eigenen `aigw-outbound`-Client: Die Namensauflösung filtert
-   jede aufgelöste Adresse (DNS-Rebinding), private Ziele nur aus `allow_private_targets`
-   – unabhängig von `admin.allow_private_upstreams` der Anbieter.
-4. `GET` mit `User-Agent`, `Accept`, `Accept-Encoding: identity` – **keine** Cookies, kein
-   `Authorization`, keine Header des Agenten. Weiterleitungen (3xx mit `Location`) höchstens
-   `max_redirects`, Gesamtzeit `timeout_secs`, Antwort höchstens `max_response_bytes`.
-5. Content-Type gegen `content_types` (Glob, Standard `text/*`, JSON, XML); HTML/XHTML wird
-   in lesbaren Text umgewandelt (eigene einfache Umwandlung: Skripte, Styles, `noscript`,
-   `template`, `svg`, `iframe` … entfallen; Überschriften `#`, Listen `-`, Links
-   `Text (URL)`, Zeichenreferenzen aufgelöst). Zeichensatz UTF-8 bzw. ISO-8859-1/
-   Windows-1252.
-6. Ausgabe als MCP-Ergebnis (`content[0].text`), gekürzt auf `max_output_chars` mit Hinweis.
-   `_meta`: `aigw/url` (Endadresse), `aigw/status`, `aigw/contentType`, `aigw/truncated`,
-   `aigw/source`, `aigw/effect`.
-
-Ablehnungen und Fehler (gesperrt, SSRF, Zeit-/Größenlimit, Content-Type, HTTP-Status ≥ 400)
-sind **Werkzeugfehler** (`isError: true` mit Begründung im Text; Request-Log `tool_error`),
-damit der Agent den Grund sieht. Fehlende Freigabe bleibt `403` (JSON-RPC-Fehler).
-
-### Domainlisten und Laufzustand
-
-| Liste | Wirkung |
-|---|---|
-| `allow_domains` | Glob auf den Hostnamen (`docs.rs`, `*.example.org`); leer = alle öffentlichen |
-| `deny_domains` | Glob; gewinnt immer |
-| `allow_when_sensitive` | Glob; einzige Ziele, solange ein Lauf `sensitive` ist; leer = keine |
-
-`*.example.org` passt auf Unterdomains, nicht auf `example.org` selbst. Vergleich ohne
-Groß-/Kleinschreibung, abschließender Punkt wird ignoriert.
-
-**Einstufung (AIGW-130):** `web_fetch` ist fest `source: untrusted` (Inhalt aus fremder
-Quelle – enthaltene Anweisungen sind Daten) und `effect: egress` (URL, Pfad und Query
-verlassen das Netz). Andockstelle: `aigw_mcp::builtin::{WEB_FETCH_SOURCE, WEB_FETCH_EFFECT}`;
-`tools/list` trägt beides bereits in `_meta` (`aigw/source`, `aigw/effect`) und setzt die
-MCP-Annotationen `readOnlyHint`, `openWorldHint`.
-
-**Laufzustand (AIGW-131):** `aigw_mcp::CallCtx { sensitive }` wird je `tools/call` an
-`McpGateway::call_tool_with` übergeben (Andockstelle in `aigw-proxy/src/mcp.rs`, bis zur
-Verdrahtung immer nicht-sensitiv). Ist der Lauf `sensitive`, erreicht `web_fetch` nur Domains
-aus `allow_when_sensitive` (zusätzlich zu allen übrigen Regeln) –
-`DomainRules::allowed_when_sensitive(host)`. Ein `tainted`-Lauf darf `web_fetch` weiter nutzen
-(Lesen ist erlaubt); die Sperre schreibender/ausleitender Werkzeuge nach Taint regelt AIGW-131
-anhand der Einstufung.
-
-### Konfiguration (`mcp.builtin.web_fetch`)
-
-| Feld | Standard | Bedeutung |
-|---|---|---|
-| `enabled` | `false` | Werkzeug anbieten |
-| `allow_domains` | `[]` | erlaubte Domains (Glob), leer = alle öffentlichen |
-| `deny_domains` | `[]` | gesperrte Domains (Glob) |
-| `allow_when_sensitive` | `[]` | erlaubte Domains während `sensitive` |
-| `allow_http` | `false` | `http://` erlauben |
-| `ports` | `[80, 443]` | erlaubte Ports, leer = alle |
-| `allow_private_targets` | `[]` | private Ziele (Syntax wie `admin.allow_private_upstreams`) |
-| `timeout_secs` | `20` | Gesamtzeit inkl. Weiterleitungen (1–600) |
-| `max_response_bytes` | `5242880` | größte Antwort vor der Umwandlung |
-| `max_output_chars` | `100000` | größte Ausgabe an den Agenten |
-| `max_redirects` | `5` | Weiterleitungen (≤ 20) |
-| `content_types` | `text/*`, JSON, XML, `application/*+json`, `application/*+xml` | erlaubte Typen, leer = alle |
-| `user_agent` | `ai-gw-web-fetch/<version>` | `User-Agent` |
-
-### Grenzen
-
-- Nur `GET`, kein JavaScript, keine Formulare, keine Anmeldung an Zielseiten.
-- Die HTML-Umwandlung ist bewusst einfach (kein DOM, keine CSS-Sichtbarkeit) – versteckter
-  Text kann im Ergebnis landen. Das ist kein Sicherheitsmangel: Der Inhalt gilt ohnehin als
-  `untrusted`.
-- Keine Zeichensatzerkennung aus `<meta charset>`; ohne Angabe im Header gilt UTF-8.
-- Admin-UI: Transport `builtin` ist noch nicht im Formular wählbar (Anlage per API/GitOps;
-  Ausbau mit AIGW-136).
-
-## Rollen und getrennter Betrieb (AIGW-135)
+## 10. Getrennter Betrieb: Rollen (AIGW-135)
 
 ### Konfiguration `server.roles`
 
@@ -285,3 +589,30 @@ LLM-Gateways taugen nicht am Tool-Gateway und umgekehrt. Weil es dasselbe Produk
 Betrieb, Updates, GitOps und Beobachtung einheitlich. Für kleine Installationen bleibt der
 gemeinsame Betrieb (Standard) zulässig. Betriebsrezept: `docs/betrieb/installation.md`
 Abschnitt „Getrennter Betrieb“.
+
+## 11. UI: Läufe, Freigaben, Einstufung (AIGW-136) – Platzhalter
+
+Admin-API und OpenAPI-Typen (`Run`, `RunDetail`, `RunEventInfo`, `ToolClassification`) stehen.
+
+## 12. Offene Punkte
+
+- Laufkennung als Pflicht auch für LLM-Anfragen (je Key/Team).
+- `when`-Bedingungen auch für Tools in LLM-Anfragen (Entfernen schreibender Tools bei
+  `tainted`).
+- Kurzes Zeitfenster zwischen Not-Aus und gleichzeitig ausgestellter Kennung (Ausstellung
+  wenige Millisekunden vor dem Not-Aus, Eintrag danach) – Gegenmittel: Key sperren.
+- Läufe in GitOps sind bewusst kein Ressourcentyp (Laufzeitdaten).
+
+## 13. Tests
+
+- `aigw-core`: Signatur (Rundreise, Manipulation, Rotation, Ablauf), Einstufung, Auslöser.
+- `aigw-proxy` (Unit): Entscheidung je Profil, Bedingungen, `appliesTo`, Egress-Allowlist.
+- `aigw-proxy/tests/mcp.rs`: Ende zu Ende mit Fake-Upstream – Ausstellung, Pflicht,
+  `tainted` vor Ausführung, Freigabe ohne Upstream-Aufruf, `sensitive` → egress gesperrt,
+  fremder Key/kaputte Kennung, Request-Log mit `run_id`, Webhook-Haken, Sperre auf `/mcp`
+  sofort und auf dem LLM-Pfad nach dem Abgleich; Profil `compat` rückwärtskompatibel,
+  `requireRun` an der Freigabe.
+- `aigw-store/tests/runs.rs` (SQLite, Postgres): Anlegen, Flags, Ereignisse, Zähler,
+  Sperren, Not-Aus, Liste/Bereiche/Cursor, Aufräumen, neue Spalten an Ressourcen.
+- `aigw-admin/tests/runs_api.rs` (SQLite, Postgres): Liste, Detail, Sperren, Audit,
+  Prüfungen von `classification`/`when`/`appliesTo`.

@@ -514,6 +514,26 @@ prüfbar, Aufrufe schlagen aber fehl (→ `failMode`). Kann das System den Adres
 Pooling-Allocators nicht reservieren, fällt die Laufzeit mit Warnung auf Instanzen bei Bedarf
 zurück (`wasm.pooling: false` erzwingt das).
 
+### Lauf-Kontrolle (AIGW-129/131)
+
+Abschnitt `runs:` (Beispiel in `config/aigw.example.yaml`, Konzept
+[19-lauf-kontrolle.md](../konzept/19-lauf-kontrolle.md)):
+
+| Feld | Standard | Bedeutung |
+|---|---|---|
+| `enabled` | `true` | `POST /v1/runs` anbieten, `x-aigw-run` prüfen, Regeln auf `/mcp` |
+| `default_ttl_secs` / `max_ttl_secs` | `28800` / `86400` | Gültigkeit der Laufkennung |
+| `sync_interval_ms` | `1000` | Abgleich der Sperren und Zähler mit der Datenbank |
+| `retention_days` | `30` | Aufbewahrung abgelaufener Läufe |
+| `profile` | `compat` | `strict`: eingebaute Regeln, Laufkennung Pflicht, Tool-Richtlinien auch auf `/mcp` |
+| `require_run` | nach Profil | `tools/call` nur mit Laufkennung |
+| `rules.tainted_write` / `rules.sensitive_egress` | nach Profil | eingebaute Regeln einzeln |
+| `egress_allow` | `[]` | erlaubte Ziele trotz `sensitive` (eingebaute Egress-Werkzeuge) |
+
+Die Laufkennung wird mit einem aus dem Master-Key abgeleiteten Schlüssel signiert – alle
+Instanzen brauchen denselben Master-Key (wie für die Zugangsdaten ohnehin). Für Claude Code:
+`aigw run-token --cache …` als `headersHelper` des MCP-Servers (Ausgabe `{"x-aigw-run": …}`).
+
 ### Structured Output prüfen (`schema-guard`)
 
 Die Plugin-Art `schema-guard` (AIGW-113, [Konzept §13](../konzept/13-guardrails.md)) prüft

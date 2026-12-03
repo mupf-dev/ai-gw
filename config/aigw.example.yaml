@@ -345,3 +345,18 @@ auth:
     max_token_bytes: 16384
     token_cache_entries: 10000
     # ca_file: /etc/aigw/idp-ca.pem
+
+# Lauf-Kontrolle (docs/konzept/19-lauf-kontrolle.md, AIGW-129/131): Laufkennung je Agentenlauf
+# (POST /v1/runs, Header x-aigw-run), Laufzustand tainted/sensitive, Regeln auf /mcp tools/call.
+runs:
+  enabled: true
+  default_ttl_secs: 28800          # 8 h
+  max_ttl_secs: 86400
+  sync_interval_ms: 1000           # Sperren wirken spätestens nach diesem Abstand auf allen Instanzen
+  retention_days: 30
+  profile: compat                  # compat (wie bisher) | strict (eingebaute Regeln, Laufkennung Pflicht)
+  require_run: null                # null = nach profile
+  rules:
+    tainted_write: null            # tainted + effect write → Freigabe erforderlich (null = nach profile)
+    sensitive_egress: null         # sensitive + effect egress → gesperrt (null = nach profile)
+  egress_allow: []                 # erlaubte Ziele trotz sensitive (eingebaute Egress-Werkzeuge)
