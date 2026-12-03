@@ -777,9 +777,8 @@ async fn run_gate(
 ) -> Result<Gate, GateReply> {
     let snap = &caller.view.snap;
     let ctx = snap.mcp_servers.get(server);
-    let builtin = ctx.is_some_and(|c| {
-        c.server.spec.transport == aigw_core::resource::McpTransport::Builtin
-    });
+    let builtin =
+        ctx.is_some_and(|c| c.server.spec.transport == aigw_core::resource::McpTransport::Builtin);
     let class = if builtin {
         builtin_class()
     } else {
@@ -888,10 +887,11 @@ async fn run_gate(
 /// Feste Einstufung der eingebauten Werkzeuge (Server `aigw`, AIGW-133: `web_fetch` =
 /// `untrusted`/`egress`); unlesbare Konstanten fallen auf den konservativen Standard zurück.
 fn builtin_class() -> aigw_core::runs::ToolClass {
-    let parse = |s: &str| serde_json::from_value(Value::String(s.to_owned())).ok();
+    let source = Value::String(aigw_mcp::builtin::WEB_FETCH_SOURCE.to_owned());
+    let effect = Value::String(aigw_mcp::builtin::WEB_FETCH_EFFECT.to_owned());
     aigw_core::runs::ToolClass {
-        source: parse(aigw_mcp::builtin::WEB_FETCH_SOURCE).unwrap_or_default(),
-        effect: parse(aigw_mcp::builtin::WEB_FETCH_EFFECT).unwrap_or_default(),
+        source: serde_json::from_value(source).unwrap_or_default(),
+        effect: serde_json::from_value(effect).unwrap_or_default(),
     }
 }
 

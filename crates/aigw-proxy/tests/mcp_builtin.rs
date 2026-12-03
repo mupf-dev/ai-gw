@@ -158,6 +158,7 @@ fn grant(target: &str, tools: &[&str]) -> Arc<McpGrant> {
                 target: Some(target.into()),
             },
             tools: tools.iter().map(|t| (*t).to_owned()).collect(),
+            require_run: false,
         },
     ))
 }
@@ -181,6 +182,7 @@ fn snapshot() -> Snapshot {
                     secret: None,
                     enabled: true,
                     settings: Default::default(),
+                    classification: None,
                 },
             ),
             credential: None,
@@ -211,11 +213,20 @@ struct Env {
 }
 
 async fn start(fetch: WebFetchConfig, roles: &ServerRoles) -> Env {
+    start_runs(fetch, roles, None).await
+}
+
+async fn start_runs(
+    fetch: WebFetchConfig,
+    roles: &ServerRoles,
+    runs: Option<Arc<aigw_proxy::runs::RunService>>,
+) -> Env {
     let records = Arc::new(Capture::default());
     let snapshot = SnapshotHandle::new(snapshot());
     let state = ProxyState {
         auth: Arc::new(SnapshotAuthenticator::new(snapshot.clone())),
         observer: Arc::clone(&records) as Arc<dyn RequestObserver>,
+        runs,
         ..ProxyState::mock()
     };
     let cfg = McpConfig {
@@ -564,4 +575,52 @@ async fn roles_switch_llm_and_mcp_endpoints() {
     .await;
     assert_eq!(st, StatusCode::OK);
     Mcp::connect(&env, KEY_A).await;
+}
+
+/// AIGW-131: web_fetch im Lauf – `untrusted` setzt `tainted`; im Zustand `sensitive` entscheidet
+/// `allow_when_sensitive` (nicht die pauschale Regel sensitive + egress).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_fetch_follows_run_state() {
+    let (web_addr, _w) = start_web().await;
+    let store = aigw_store::Store::connect("sqlite::memory:").await.unwrap();
+    store.migrate().await.unwrap();
+    let runs = Arc::new(aigw_proxy::runs::RunService::new(
+        aigw_proxy::runs::RunSettings::from(&aigw_core::config::RunsConfig {
+            profile: aigw_core::config::RunProfile::Strict,
+            ..aigw_core::config::RunsConfig::default()
+        }),
+        aigw_core::runs::RunSigner::new([("k".to_owned(), [5u8; 32])]),
+        Arc::new(store.clone()),
+    ));
+    let env = start_runs(test_fetch(), &ServerRoles::default(), Some(runs)).await;
+    let base = format!("http://{web_addr}");
+    let auth = format!("Bearer {KEY_A}");
+    let (st, _, body) = http(
+        env.addr,
+        "POST",
+        "/v1/runs",
+        &[("authorization", &auth)],
+        Some(json!({"agent": "t"})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{}", String::from_utf8_lossy(&body));
+    let issued: Value = serde_json::from_slice(&body).unwrap();
+    let token = issued["token"].as_str().unwrap().to_owned();
+    let run_id: aigw_core::resource::Id = issued["runId"].as_str().unwrap().parse().unwrap();
+    let mut c = Mcp::connect(&env, KEY_A).await;
+    let call = json!({"name": "aigw__web_fetch", "arguments": {"url": format!("{base}/page")}});
+    let r = c
+        .call("tools/call", call.clone(), &[("x-aigw-run", &token)])
+        .await;
+    assert!(!is_error(&r), "{r}");
+    assert!(store.run_state(run_id).await.unwrap().unwrap().tainted);
+    // sensitive: web_fetch selbst lehnt ab (allow_when_sensitive leer), kein egress_blocked.
+    let ev = aigw_core::runs::RunEvent::new(run_id, aigw_core::runs::RunEventKind::Sensitive, 0);
+    store
+        .set_run_flag(run_id, aigw_core::runs::RunFlag::Sensitive, &ev)
+        .await
+        .unwrap();
+    let r = c.call("tools/call", call, &[("x-aigw-run", &token)]).await;
+    assert!(r.get("error").is_none(), "{r}");
+    assert!(is_error(&r), "{r}");
 }
