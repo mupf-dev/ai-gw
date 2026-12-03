@@ -5,9 +5,11 @@
 //!
 //! - Anmeldung: dieselbe Snapshot-Prüfung wie die Datenebene (API-Keys inkl. Ablauf/Sperre,
 //!   Access-Tokens von Workload-Identitäten über `auth.jwt`).
-//! - **Andockstelle Laufkennung (AIGW-129/131/139):** `runs` ist vorerst
-//!   [`aigw_egress::NoRuns`]; nach dem Merge der Laufkennung hier eine Implementierung von
-//!   [`aigw_egress::RunControl`] auf Run-Tokens, Laufzustand und Ereignistabelle einsetzen.
+//! - **Laufkennung (AIGW-129/131):** [`RunServiceEgress`] verbindet den Proxy mit der
+//!   Lauf-Kontrolle: Passwort = Laufkennung (`aigwr1.…`) → Lauf und sein Key; Zustand aus der
+//!   Datenbank (`sensitive` ⇒ nur `egress.internal`); erlaubte externe Ziele setzen `tainted`;
+//!   je Verbindung ein Lauf-Ereignis `egress`. Ohne Lauf-Kontrolle (`runs.enabled: false`)
+//!   gilt [`aigw_egress::NoRuns`].
 //! - **Andockstelle Rollen (AIGW-135):** gestartet wird nur bei `egress.enabled`; mit
 //!   `server.roles` kommt die Rolle `egress` hinzu (Start nur, wenn die Rolle aktiv ist).
 
@@ -41,10 +43,115 @@ impl EgressAuth for SnapshotEgressAuth {
     }
 }
 
+/// Laufkennung, Laufzustand und Ereignisse für den Egress-Proxy (AIGW-129/131/138).
+#[derive(Debug)]
+pub(crate) struct RunServiceEgress {
+    pub(crate) runs: Arc<aigw_proxy::runs::RunService>,
+    pub(crate) snapshot: aigw_core::snapshot::SnapshotHandle,
+}
+
+impl aigw_egress::RunControl for RunServiceEgress {
+    fn resolve<'a>(
+        &'a self,
+        creds: &'a ProxyCredentials,
+    ) -> BoxFuture<'a, Option<aigw_egress::RunBinding>> {
+        Box::pin(async move {
+            let token = creds.secret.trim();
+            if !token.starts_with(&format!("{}.", aigw_core::runs::TOKEN_PREFIX)) {
+                return None;
+            }
+            let claims = self.runs.verify_standalone(token).ok()?;
+            let snap = self.snapshot.load();
+            let k = snap
+                .key_ids
+                .get(&claims.api_key_id)
+                .and_then(|h| snap.key(h))?;
+            if !k.is_valid_at(time::OffsetDateTime::now_utc()) {
+                return None;
+            }
+            Some(aigw_egress::RunBinding {
+                run_id: claims.run_id.to_string(),
+                principal: Principal {
+                    key_id: k.key.id.to_string(),
+                    key_name: k.key.metadata.name.clone(),
+                    team: k.team.as_ref().map(|t| t.metadata.name.clone()),
+                    organization: k.organization.as_ref().map(|o| o.metadata.name.clone()),
+                },
+            })
+        })
+    }
+
+    fn state<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, aigw_egress::RunState> {
+        Box::pin(async move {
+            let Ok(id) = run_id.parse() else {
+                return aigw_egress::RunState::default();
+            };
+            match self.runs.state_of(id).await {
+                Ok(Some(r)) => aigw_egress::RunState {
+                    tainted: r.tainted,
+                    // Gesperrt oder unlesbar: wie `sensitive` behandeln (nur interne Ziele).
+                    sensitive: r.sensitive || r.revoked,
+                },
+                Ok(None) => aigw_egress::RunState::default(),
+                Err(e) => {
+                    tracing::warn!(error = %e, "Egress: Laufzustand nicht lesbar – nur interne Ziele");
+                    aigw_egress::RunState {
+                        tainted: true,
+                        sensitive: true,
+                    }
+                }
+            }
+        })
+    }
+
+    fn taint<'a>(&'a self, run_id: &'a str, host: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let Ok(id) = run_id.parse() else {
+                return;
+            };
+            if let Err(e) = self
+                .runs
+                .set_flag_id(
+                    id,
+                    aigw_core::runs::RunFlag::Tainted,
+                    "egress",
+                    host,
+                    None,
+                    "egress",
+                )
+                .await
+            {
+                tracing::warn!(error = %e, "Egress: tainted nicht speicherbar");
+            }
+        })
+    }
+
+    fn record(&self, ev: aigw_egress::EgressEvent) {
+        let Ok(id) = ev.run_id.parse() else {
+            return;
+        };
+        let now = i64::try_from(time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000)
+            .unwrap_or(i64::MAX);
+        let mut e = aigw_core::runs::RunEvent::new(id, aigw_core::runs::RunEventKind::Egress, now);
+        e.server = Some("egress".into());
+        e.tool = Some(format!("{}:{}", ev.host, ev.port));
+        e.data = Some(serde_json::json!({
+            "method": ev.method,
+            "decision": ev.decision,
+            "internal": ev.internal,
+            "bytesUp": ev.bytes_up,
+            "bytesDown": ev.bytes_down,
+            "durationMs": ev.duration_ms,
+        }));
+        self.runs.note_event(e);
+    }
+}
+
 /// Baut den Egress-Proxy (nur bei `egress.enabled`).
 pub(crate) fn build(
     config: &aigw_core::Config,
     auth: SnapshotAuthenticator,
+    runs: Option<Arc<dyn aigw_egress::RunControl>>,
 ) -> Result<Option<aigw_egress::EgressServer>, String> {
     // Nur mit Rolle `egress` (AIGW-135, Standard aktiv) **und** `egress.enabled`.
     if !config.egress.enabled || !config.server.roles.egress() {
@@ -57,7 +164,7 @@ pub(crate) fn build(
     }
     aigw_egress::EgressServer::builder(&config.egress)
         .auth(Arc::new(SnapshotEgressAuth(auth)))
-        .runs(Arc::new(aigw_egress::NoRuns))
+        .runs(runs.unwrap_or_else(|| Arc::new(aigw_egress::NoRuns)))
         .build()
         .map(Some)
         .map_err(|e| format!("egress: {e}"))

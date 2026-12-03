@@ -205,8 +205,10 @@ Reihenfolge je Aufruf (nach Auflösung, Freigabe `McpGrant` und Limits):
 1. **Laufkennung Pflicht?** (`requireRun`) → sonst `run_required`.
 2. **Tool-Richtlinien** (`ToolPolicy`, [16-tools.md](16-tools.md)) – jetzt auch auf `/mcp`:
    Sperre (`block-*`) → `tool_blocked`; `require-approval` → Freigabe erforderlich.
-3. **Eingebaut `sensitive` + `egress`** → `egress_blocked` (Ausnahmen über `runs.egress_allow`
-   nur für eingebaute Egress-Werkzeuge mit bekanntem Ziel, AIGW-133).
+3. **Eingebaut `sensitive` + `egress`** → `egress_blocked`. Ausgenommen sind eingebaute
+   Egress-Werkzeuge mit eigener Zielprüfung: `web_fetch` (Server `aigw`, fest `untrusted` +
+   `egress`) erhält den Zustand über `CallCtx { sensitive }` und erreicht dann nur Domains aus
+   `mcp.builtin.web_fetch.allow_when_sensitive` (§8).
 4. **Eingebaut `tainted` + `write`** → Freigabe erforderlich (`builtin:tainted-write`).
 5. Sonst erlaubt. Sperren gehen vor Freigaben; ein `allow` hebt eingebaute Regeln nicht auf.
 
@@ -280,7 +282,7 @@ Weitere Metriken: `aigw_run_tokens_issued_total`,
   `denied`, `last_call_at`). Kein Fremdschlüssel auf `api_key` – Läufe bleiben als Nachweis.
 - `run_event` – **append-only Zeitleiste je Lauf** (nur Metadaten, nie Inhalte): `issued`,
   `revoked`, `tainted`/`sensitive` (Quelle), `denied` (Entscheidung, Regel, Einstufung,
-  Zustand), `tool-call` (Verweis auf das Request-Log über `request_id`, Einstufung, Ergebnis).
+  Zustand), `tool-call` (Verweis auf das Request-Log über `request_id`, Einstufung, Ergebnis), `egress` (Verbindung über den Egress-Proxy: Ziel, Entscheidung, Bytes).
   LLM-Aufrufe stehen im Request-Log mit `run_id`. Spätere Pakete schreiben hier ebenfalls
   (Freigaben AIGW-132, Egress AIGW-133); die Zeitleisten-Sicht (UI, Export, ein OTel-Trace je
   Lauf) baut darauf auf.
@@ -518,8 +520,11 @@ Der Proxy spricht Läufe ausschließlich über den Trait `aigw_egress::RunContro
 | `taint(run_id, host)` | Erlaubter Aufruf eines Ziels außerhalb von `egress.internal` markiert den Lauf als `tainted` (nur setzbar). |
 | `record(event)` | Ein Ereignis je Verbindung (auch Ablehnungen): Methode, Ziel, Entscheidung, Bytes, Dauer, intern ja/nein – für die append-only Ereignistabelle und die Traceability-Sicht (AIGW-139). |
 
-Bis zum Merge der Laufkennung gilt `NoRuns` (kein Run-Token, nie sensibel, Ereignisse
-verworfen); die Verdrahtung steht in `crates/aigw/src/egress.rs`. Eine Laufkennung nur über
+Verdrahtet in `crates/aigw/src/egress.rs` (`RunServiceEgress` auf `RunService`): Passwort mit
+Präfix `aigwr1.` = Laufkennung (Signatur, Ablauf, Sperre; Key muss aktiv sein); Zustand aus
+der Tabelle `run` (gesperrt oder unlesbar ⇒ wie `sensitive`, nur interne Ziele); `taint`
+setzt `tainted` mit Quelle `egress`; je Verbindung ein Lauf-Ereignis `egress` (Ziel,
+Entscheidung, Bytes, Dauer). Mit `runs.enabled: false` gilt `NoRuns`. Eine Laufkennung nur über
 den Benutzernamen (ohne Run-Token) wird bewusst nicht angenommen – sonst könnte ein
 Key-Inhaber fremde Läufe als `tainted` markieren.
 

@@ -618,8 +618,11 @@ async fn tool_call(
     let call = async move {
         let mut inflight = inflight;
         let mut rec = rec;
-        // Andockstelle AIGW-131: Laufzustand (sensitive) des Run-Tokens hier einsetzen.
-        let call_ctx = aigw_mcp::CallCtx::default();
+        // AIGW-131: Laufzustand `sensitive` an eingebaute Werkzeuge (web_fetch: nur
+        // `mcp.builtin.web_fetch.allow_when_sensitive`).
+        let call_ctx = aigw_mcp::CallCtx {
+            sensitive: gate.as_ref().is_some_and(|g| g.sensitive),
+        };
         let outcome = tokio::select! {
             r = gw.call_tool_with(&target, params, want_sse.then_some(notes_tx), &call_ctx) => Some(r),
             _ = &mut inflight.cancelled => None,
@@ -729,6 +732,8 @@ struct Gate {
     runs: Arc<RunService>,
     run: Option<Arc<RunCtx>>,
     class: aigw_core::runs::ToolClass,
+    /// Lauf ist `sensitive` (für eingebaute Werkzeuge, `CallCtx`).
+    sensitive: bool,
 }
 
 impl Gate {
@@ -771,12 +776,18 @@ async fn run_gate(
     request_id: &str,
 ) -> Result<Gate, GateReply> {
     let snap = &caller.view.snap;
-    let class = aigw_core::runs::classify(
-        snap.mcp_servers
-            .get(server)
-            .and_then(|c| c.server.spec.classification.as_ref()),
-        tool,
-    );
+    let ctx = snap.mcp_servers.get(server);
+    let builtin = ctx.is_some_and(|c| {
+        c.server.spec.transport == aigw_core::resource::McpTransport::Builtin
+    });
+    let class = if builtin {
+        builtin_class()
+    } else {
+        aigw_core::runs::classify(
+            ctx.and_then(|c| c.server.spec.classification.as_ref()),
+            tool,
+        )
+    };
     let run = caller.run.clone();
     let facts = match &run {
         Some(r) => runs.facts(r).await.map_err(|e| {
@@ -796,6 +807,7 @@ async fn run_gate(
         class,
         facts,
         grant_requires_run: caller.view.access.requires_run(server),
+        egress_target_checked: builtin,
     };
     let decision = runs.decide_tool_call(&snap.tool_index, &input);
     let reply = match &decision {
@@ -869,7 +881,18 @@ async fn run_gate(
         runs: Arc::clone(runs),
         run,
         class,
+        sensitive: facts.sensitive,
     })
+}
+
+/// Feste Einstufung der eingebauten Werkzeuge (Server `aigw`, AIGW-133: `web_fetch` =
+/// `untrusted`/`egress`); unlesbare Konstanten fallen auf den konservativen Standard zurück.
+fn builtin_class() -> aigw_core::runs::ToolClass {
+    let parse = |s: &str| serde_json::from_value(Value::String(s.to_owned())).ok();
+    aigw_core::runs::ToolClass {
+        source: parse(aigw_mcp::builtin::WEB_FETCH_SOURCE).unwrap_or_default(),
+        effect: parse(aigw_mcp::builtin::WEB_FETCH_EFFECT).unwrap_or_default(),
+    }
 }
 
 type CallFuture = Pin<Box<dyn Future<Output = Option<Message>> + Send>>;

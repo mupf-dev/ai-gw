@@ -97,8 +97,9 @@ pub enum RunProfile {
 pub struct RunRulesConfig {
     /// Lauf `tainted` + Tool mit `effect: write` → Freigabe erforderlich.
     pub tainted_write: Option<bool>,
-    /// Lauf `sensitive` + Tool mit `effect: egress` → gesperrt (außer Ziel in
-    /// `runs.egress_allow`).
+    /// Lauf `sensitive` + Tool mit `effect: egress` → gesperrt. Eingebaute Egress-Werkzeuge
+    /// mit eigener Zielprüfung (`web_fetch`: `mcp.builtin.web_fetch.allow_when_sensitive`)
+    /// sind ausgenommen.
     pub sensitive_egress: Option<bool>,
 }
 
@@ -124,9 +125,6 @@ pub struct RunsConfig {
     pub require_run: Option<bool>,
     /// Eingebaute Regeln (fehlend: laut Profil).
     pub rules: RunRulesConfig,
-    /// Erlaubte Egress-Ziele trotz `sensitive` (Host-Muster; ausgewertet von eingebauten
-    /// Egress-Werkzeugen wie `web_fetch`, AIGW-133).
-    pub egress_allow: Vec<String>,
 }
 
 impl Default for RunsConfig {
@@ -140,7 +138,6 @@ impl Default for RunsConfig {
             profile: RunProfile::Compat,
             require_run: None,
             rules: RunRulesConfig::default(),
-            egress_allow: Vec::new(),
         }
     }
 }
@@ -159,11 +156,6 @@ impl RunsConfig {
         }
         if self.retention_days == 0 {
             return Err("runs.retention_days: mindestens 1".into());
-        }
-        for h in &self.egress_allow {
-            if h.is_empty() || h.len() > 253 || h.chars().any(|c| c.is_whitespace() || c == '/') {
-                return Err(format!("runs.egress_allow: ungültiges Host-Muster {h:?}"));
-            }
         }
         Ok(())
     }

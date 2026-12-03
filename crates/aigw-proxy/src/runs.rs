@@ -82,8 +82,6 @@ pub struct RunSettings {
     pub tainted_write: bool,
     /// Regel sensitive + egress → gesperrt.
     pub sensitive_egress: bool,
-    /// Erlaubte Egress-Ziele trotz `sensitive` (Host-Muster, für eingebaute Egress-Werkzeuge).
-    pub egress_allow: Vec<String>,
 }
 
 impl From<&RunsConfig> for RunSettings {
@@ -97,7 +95,6 @@ impl From<&RunsConfig> for RunSettings {
             require_run: c.require_run(),
             tainted_write: c.tainted_write(),
             sensitive_egress: c.sensitive_egress(),
-            egress_allow: c.egress_allow.clone(),
         }
     }
 }
@@ -105,21 +102,6 @@ impl From<&RunsConfig> for RunSettings {
 impl Default for RunSettings {
     fn default() -> Self {
         Self::from(&RunsConfig::default())
-    }
-}
-
-impl RunSettings {
-    /// Darf ein `sensitive` Lauf das Ziel `host` erreichen (`runs.egress_allow`)? Andockstelle
-    /// für eingebaute Egress-Werkzeuge (AIGW-133, `web_fetch`): Muster `host`, `*.domain`.
-    pub fn egress_allowed(&self, host: &str) -> bool {
-        let host = host.trim_end_matches('.').to_ascii_lowercase();
-        self.egress_allow.iter().any(|p| {
-            let p = p.to_ascii_lowercase();
-            match p.strip_prefix("*.") {
-                Some(suffix) => host.ends_with(&format!(".{suffix}")),
-                None => host == p,
-            }
-        })
     }
 }
 
@@ -245,6 +227,9 @@ pub struct ToolCallInput<'a> {
     pub facts: RunFacts,
     /// Eine Freigabe verlangt eine Laufkennung.
     pub grant_requires_run: bool,
+    /// Das Werkzeug prüft seine Ziele selbst gegen den Laufzustand (eingebautes `web_fetch`:
+    /// `allow_when_sensitive`) – die Regel sensitive + egress greift dann nicht pauschal.
+    pub egress_target_checked: bool,
 }
 
 /// Entscheidet einen Tool-Aufruf (rein, deterministisch). Reihenfolge: Pflicht zur
@@ -288,7 +273,11 @@ pub fn decide_tool_call(
             rule: policy,
         };
     }
-    if settings.sensitive_egress && f.sensitive && input.class.effect == ToolEffect::Egress {
+    if settings.sensitive_egress
+        && f.sensitive
+        && input.class.effect == ToolEffect::Egress
+        && !input.egress_target_checked
+    {
         return ToolDecision::Deny {
             code: "egress_blocked",
             rule: "builtin:sensitive-egress".into(),
@@ -702,6 +691,30 @@ impl RunService {
         Ok(Arc::new(RunCtx { claims }))
     }
 
+    /// Prüft eine Laufkennung ohne Bezug auf einen angemeldeten Key (Signatur, Ablauf,
+    /// Sperre) – z. B. für den Egress-Proxy, der sich mit der Kennung anmeldet.
+    pub fn verify_standalone(&self, token: &str) -> Result<RunClaims, RunReject> {
+        self.verify_token(token, &AuthContext::default())
+            .map(|r| r.claims.clone())
+    }
+
+    /// Gespeicherter Zustand eines Laufs (Flags im Speicher ergänzt).
+    pub async fn state_of(&self, id: Id) -> Result<Option<aigw_core::runs::RunStateRow>, String> {
+        let row = self.store.run_state(id).await?;
+        let cached = self.flags.get(&id).map_or(0, |v| *v);
+        Ok(row.map(|mut r| {
+            r.tainted |= cached & FLAG_TAINTED != 0;
+            r.sensitive |= cached & FLAG_SENSITIVE != 0;
+            r.revoked |= self.revoked.contains_key(&id);
+            r
+        }))
+    }
+
+    /// Ereignis eines Laufs puffern (z. B. Egress-Verbindungen); zählt als Aufruf.
+    pub fn note_event(&self, ev: RunEvent) {
+        self.push(Some(ev.run_id), |_| {}, Some(ev));
+    }
+
     /// Ist der Lauf (laut Speicher der Instanz) gesperrt?
     pub fn is_revoked(&self, run: Id) -> bool {
         self.revoked.contains_key(&run)
@@ -741,7 +754,21 @@ impl RunService {
         tool: &str,
         request_id: &str,
     ) -> Result<(), String> {
-        let id = run.id();
+        self.set_flag_id(run.id(), flag, server, tool, Some(request_id), "tool")
+            .await
+    }
+
+    /// Wie [`Self::set_flag`] für einen Lauf nach ID; `source` steht im Ereignis (`tool`,
+    /// `egress`).
+    pub async fn set_flag_id(
+        &self,
+        id: Id,
+        flag: RunFlag,
+        server: &str,
+        tool: &str,
+        request_id: Option<&str>,
+        source: &str,
+    ) -> Result<(), String> {
         if self.flags.get(&id).is_some_and(|v| *v & bit(flag) != 0) {
             return Ok(());
         }
@@ -752,8 +779,8 @@ impl RunService {
         let mut ev = RunEvent::new(id, kind, now_ms());
         ev.server = Some(server.to_owned());
         ev.tool = Some(tool.to_owned());
-        ev.request_id = Some(request_id.to_owned());
-        ev.data = Some(serde_json::json!({"source": "tool"}));
+        ev.request_id = request_id.map(str::to_owned);
+        ev.data = Some(serde_json::json!({"source": source}));
         let new = self.store.set_flag(id, flag, ev).await?;
         *self.flags.entry(id).or_insert(0) |= bit(flag);
         if new {
@@ -1043,6 +1070,7 @@ mod tests {
             class,
             facts,
             grant_requires_run: false,
+            egress_target_checked: false,
         }
     }
 
@@ -1117,6 +1145,10 @@ mod tests {
                 ..
             }
         ));
+        // Eingebautes Egress-Werkzeug mit eigener Zielprüfung (web_fetch): nicht pauschal.
+        let mut i = input(cls(ToolSource::Untrusted, E::Egress), se);
+        i.egress_target_checked = true;
+        assert_eq!(decide_tool_call(&s, &idx, &i), ToolDecision::Allow);
         // Grant verlangt Lauf auch im Profil compat.
         let mut i = input(ToolClass::default(), RunFacts::NONE);
         i.grant_requires_run = true;
@@ -1231,17 +1263,5 @@ mod tests {
             }
         ));
         assert_eq!(idx.decide(&ToolCtx::default(), "x").effect, Effect::Allow);
-    }
-
-    #[test]
-    fn egress_allowlist_patterns() {
-        let s = RunSettings {
-            egress_allow: vec!["api.example.org".into(), "*.intern.example".into()],
-            ..RunSettings::default()
-        };
-        assert!(s.egress_allowed("API.example.org."));
-        assert!(s.egress_allowed("a.b.intern.example"));
-        assert!(!s.egress_allowed("intern.example"));
-        assert!(!s.egress_allowed("evil.org"));
     }
 }

@@ -371,6 +371,12 @@ fn serve(
             &config,
             aigw_proxy::SnapshotAuthenticator::new(runtime_state.snapshot.clone())
                 .with_jwt(workload_verifier),
+            run_service.as_ref().map(|r| {
+                std::sync::Arc::new(egress::RunServiceEgress {
+                    runs: std::sync::Arc::clone(r),
+                    snapshot: runtime_state.snapshot.clone(),
+                }) as std::sync::Arc<dyn aigw_egress::RunControl>
+            }),
         )?;
         let egress_listener = match &egress_server {
             Some(e) => {

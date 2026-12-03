@@ -528,7 +528,6 @@ Abschnitt `runs:` (Beispiel in `config/aigw.example.yaml`, Konzept
 | `profile` | `compat` | `strict`: eingebaute Regeln, Laufkennung Pflicht, Tool-Richtlinien auch auf `/mcp` |
 | `require_run` | nach Profil | `tools/call` nur mit Laufkennung |
 | `rules.tainted_write` / `rules.sensitive_egress` | nach Profil | eingebaute Regeln einzeln |
-| `egress_allow` | `[]` | erlaubte Ziele trotz `sensitive` (eingebaute Egress-Werkzeuge) |
 
 Die Laufkennung wird mit einem aus dem Master-Key abgeleiteten Schlüssel signiert – alle
 Instanzen brauchen denselben Master-Key (wie für die Zugangsdaten ohnehin). Für Claude Code:

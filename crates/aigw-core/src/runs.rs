@@ -504,6 +504,8 @@ pub enum RunEventKind {
     Denied,
     /// Tool-Aufruf (Verweis auf das Request-Log, Einstufung, Ergebnisklasse).
     ToolCall,
+    /// Verbindung über den Egress-Proxy (Ziel, Entscheidung, Bytes – AIGW-138).
+    Egress,
 }
 
 impl RunEventKind {
@@ -516,6 +518,7 @@ impl RunEventKind {
             Self::Sensitive => "sensitive",
             Self::Denied => "denied",
             Self::ToolCall => "tool-call",
+            Self::Egress => "egress",
         }
     }
 
@@ -528,6 +531,7 @@ impl RunEventKind {
             "sensitive" => Self::Sensitive,
             "denied" => Self::Denied,
             "tool-call" => Self::ToolCall,
+            "egress" => Self::Egress,
             _ => return None,
         })
     }

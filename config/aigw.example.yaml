@@ -359,4 +359,3 @@ runs:
   rules:
     tainted_write: null            # tainted + effect write → Freigabe erforderlich (null = nach profile)
     sensitive_egress: null         # sensitive + effect egress → gesperrt (null = nach profile)
-  egress_allow: []                 # erlaubte Ziele trotz sensitive (eingebaute Egress-Werkzeuge)
