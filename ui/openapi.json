@@ -8453,6 +8453,15 @@
             }
           },
           {
+            "name": "runId",
+            "in": "query",
+            "description": "Nur Anfragen dieses Laufs (Laufkennung, AIGW-129).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "parentRequestId",
             "in": "query",
             "description": "Nur Folgeanfragen dieser Anfrage (F191, z. B. Embeddings des semantischen Caches).",
@@ -8692,6 +8701,380 @@
           },
           "404": {
             "description": "Anfrage unbekannt oder kein Payload gespeichert",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/runs": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Listet Läufe (neueste zuerst).",
+        "operationId": "list_runs",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Seitengröße (1–500, Standard 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Fortsetzung (`nextCursor` der vorigen Seite).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "apiKey",
+            "in": "query",
+            "description": "API-Key (Name).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "query",
+            "description": "Team (Name).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Zustand.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RunStatus"
+            }
+          },
+          {
+            "name": "tainted",
+            "in": "query",
+            "description": "Nur `tainted` bzw. nicht.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "sensitive",
+            "in": "query",
+            "description": "Nur `sensitive` bzw. nicht.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "triggerRef",
+            "in": "query",
+            "description": "Bezug des Auslösers (genau; `*` am Ende = Präfix, z. B. `OPS-*`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "description": "Agent.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subject",
+            "in": "query",
+            "description": "Subjekt.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Seite",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ungültige Parameter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unbekannter Key oder unbekanntes Team",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/runs/{id}": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Detail eines Laufs mit Flags, Taint-Quellen, Zählern und Ereignissen.",
+        "operationId": "get_run",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Lauf-ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lauf",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/runs/{id}/revoke": {
+      "post": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Sperrt einen Lauf: weder Tools noch Modelle (alle Instanzen innerhalb von\n`runs.sync_interval_ms`).",
+        "operationId": "revoke_run",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Lauf-ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Grund (optional)",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeRun"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Gesperrt (auch wenn schon gesperrt)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Keine Berechtigung",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/runs:revoke-all": {
+      "post": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Not-Aus: sperrt alle aktiven Läufe eines API-Keys oder Teams.",
+        "operationId": "revoke_all_runs",
+        "requestBody": {
+          "description": "apiKey oder team",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeAllRuns"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Gesperrt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeAllResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Weder bzw. beide Ziele angegeben",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Keine Berechtigung",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unbekannter Key oder unbekanntes Team",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -15636,6 +16019,10 @@
           "subject"
         ],
         "properties": {
+          "requireRun": {
+            "type": "boolean",
+            "description": "Tool-Aufrufe dieses Servers nur mit gültiger Laufkennung (`x-aigw-run`, AIGW-129).\nGilt, sobald eine anwendbare Freigabe (Team oder Key) es verlangt."
+          },
           "server": {
             "type": "string",
             "description": "MCP-Server (Name)."
@@ -15724,6 +16111,17 @@
           "url"
         ],
         "properties": {
+          "classification": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolClassification",
+                "description": "Einstufung der Tools (`source`/`effect`, AIGW-130). Fehlt sie, gilt für alle Tools\nkonservativ `untrusted` + `write`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "credential": {
             "type": [
               "string",
@@ -16751,6 +17149,14 @@
             "description": "Wert; `null` ohne Anfragen (Quoten, Latenzen). Kosten in Währungseinheiten (gerundet)."
           }
         }
+      },
+      "PolicyTarget": {
+        "type": "string",
+        "description": "Wirkungsort einer Tool-Richtlinie.",
+        "enum": [
+          "llm",
+          "mcp"
+        ]
       },
       "Price": {
         "type": "object",
@@ -17930,6 +18336,13 @@
             "format": "int64",
             "description": "Reasoning-Tokens."
           },
+          "runId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lauf (Laufkennung, AIGW-129)."
+          },
           "status": {
             "type": "integer",
             "format": "int64",
@@ -18050,6 +18463,70 @@
           "ToolPolicy"
         ]
       },
+      "RevokeAllResult": {
+        "type": "object",
+        "description": "Ergebnis des Not-Aus.",
+        "required": [
+          "revoked",
+          "runIds"
+        ],
+        "properties": {
+          "revoked": {
+            "type": "integer",
+            "description": "Anzahl gesperrter Läufe.",
+            "minimum": 0
+          },
+          "runIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Gesperrte Läufe."
+          }
+        }
+      },
+      "RevokeAllRuns": {
+        "type": "object",
+        "description": "Not-Aus: alle aktiven Läufe eines Keys oder Teams sperren (genau eines angeben).",
+        "properties": {
+          "apiKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "API-Key (Name)."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Grund."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Team (Name)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "RevokeRun": {
+        "type": "object",
+        "description": "Sperre eines Laufs.",
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Grund (Audit, Zeitleiste)."
+          }
+        },
+        "additionalProperties": false
+      },
       "Role": {
         "type": "string",
         "description": "Rolle eines Nutzers (§15).",
@@ -18141,6 +18618,347 @@
           "cost",
           "budget-balanced"
         ]
+      },
+      "Run": {
+        "type": "object",
+        "description": "Ein Lauf.",
+        "required": [
+          "id",
+          "status",
+          "apiKey",
+          "apiKeyId",
+          "trigger",
+          "createdAt",
+          "expiresAt",
+          "tainted",
+          "sensitive",
+          "toolCalls",
+          "llmCalls",
+          "denied"
+        ],
+        "properties": {
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Agent."
+          },
+          "apiKey": {
+            "type": "string",
+            "description": "API-Key (Name bei der Ausstellung)."
+          },
+          "apiKeyId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "API-Key (ID)."
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "Ausgestellt."
+          },
+          "denied": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ablehnungen."
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "Ablauf."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Lauf-ID (`run_id`)."
+          },
+          "lastCallAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Letzter Aufruf."
+          },
+          "llmCalls": {
+            "type": "integer",
+            "format": "int64",
+            "description": "LLM-Anfragen."
+          },
+          "organization": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Organisation."
+          },
+          "revokeReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Grund der Sperre."
+          },
+          "revokedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Gesperrt."
+          },
+          "revokedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Gesperrt von."
+          },
+          "sensitive": {
+            "type": "boolean",
+            "description": "Lauf hat vertrauliche Daten gesehen."
+          },
+          "sensitiveAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Seit."
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus",
+            "description": "Zustand."
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Mensch, in dessen Auftrag."
+          },
+          "tainted": {
+            "type": "boolean",
+            "description": "Lauf hat nicht vertrauenswürdige Inhalte gesehen."
+          },
+          "taintedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Seit."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Team."
+          },
+          "toolCalls": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Tool-Aufrufe über `/mcp`."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/RunTriggerInfo",
+            "description": "Auslöser."
+          },
+          "workload": {
+            "type": "object",
+            "description": "Workload-Identität (falls mit Access-Token ausgestellt)."
+          }
+        }
+      },
+      "RunDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Run",
+            "description": "Lauf."
+          },
+          {
+            "type": "object",
+            "required": [
+              "flagSources",
+              "events"
+            ],
+            "properties": {
+              "events": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RunEventInfo"
+                },
+                "description": "Ereignisse (älteste zuerst, höchstens 1000)."
+              },
+              "flagSources": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RunFlagSource"
+                },
+                "description": "Quellen der Flags `tainted`/`sensitive`."
+              }
+            }
+          }
+        ],
+        "description": "Detail eines Laufs."
+      },
+      "RunEventInfo": {
+        "type": "object",
+        "description": "Ereignis eines Laufs (nur Metadaten).",
+        "required": [
+          "id",
+          "at",
+          "kind"
+        ],
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Akteur."
+          },
+          "at": {
+            "type": "string",
+            "description": "Zeitpunkt."
+          },
+          "data": {
+            "type": "object",
+            "description": "Metadaten (Einstufung, Entscheidung, Regel, Quelle …)."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Ereignis-ID."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RunEventKind",
+            "description": "Art."
+          },
+          "requestId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Request-ID (Log-Explorer)."
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "MCP-Server."
+          },
+          "tool": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Tool."
+          }
+        }
+      },
+      "RunEventKind": {
+        "type": "string",
+        "description": "Art eines Lauf-Ereignisses (append-only Zeitleiste).",
+        "enum": [
+          "issued",
+          "revoked",
+          "tainted",
+          "sensitive",
+          "denied",
+          "tool-call"
+        ]
+      },
+      "RunFlagSource": {
+        "type": "object",
+        "description": "Quelle eines Flags (Taint-Quelle).",
+        "required": [
+          "flag",
+          "at",
+          "source"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "Zeitpunkt."
+          },
+          "flag": {
+            "$ref": "#/components/schemas/RunEventKind",
+            "description": "Flag (`tainted` | `sensitive`)."
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Server (fehlt bei Auslöser)."
+          },
+          "source": {
+            "type": "string",
+            "description": "`tool` oder `trigger`."
+          },
+          "tool": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Tool."
+          }
+        }
+      },
+      "RunList": {
+        "type": "object",
+        "description": "Seite der Läufe.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            },
+            "description": "Läufe (neueste zuerst)."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Fortsetzung."
+          }
+        }
+      },
+      "RunStatus": {
+        "type": "string",
+        "description": "Zustand eines Laufs.",
+        "enum": [
+          "active",
+          "revoked",
+          "expired"
+        ]
+      },
+      "RunTriggerInfo": {
+        "type": "object",
+        "description": "Auslöser eines Laufs.",
+        "required": [
+          "kind",
+          "trusted"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TriggerKind",
+            "description": "Art."
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bezug (z. B. Ticket-Schlüssel)."
+          },
+          "trusted": {
+            "type": "boolean",
+            "description": "Vertrauenswürdig."
+          }
+        }
       },
       "Scope": {
         "type": "object",
@@ -19050,6 +19868,99 @@
           "require-approval"
         ]
       },
+      "ToolClass": {
+        "type": "object",
+        "description": "Wirksame Einstufung eines Tools.",
+        "required": [
+          "source",
+          "effect"
+        ],
+        "properties": {
+          "effect": {
+            "$ref": "#/components/schemas/ToolEffect",
+            "description": "Wirkung."
+          },
+          "source": {
+            "$ref": "#/components/schemas/ToolSource",
+            "description": "Herkunft der Daten."
+          }
+        }
+      },
+      "ToolClassRule": {
+        "type": "object",
+        "description": "Regel einer Einstufung: Tool-Muster → Herkunft/Wirkung (fehlende Felder: Server-Standard).",
+        "required": [
+          "tools"
+        ],
+        "properties": {
+          "effect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolEffect",
+                "description": "Wirkung."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolSource",
+                "description": "Herkunft."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Glob-Muster (`*`, `?`) auf den Tool-Namen beim Upstream; `!muster` schließt aus."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ToolClassification": {
+        "type": "object",
+        "description": "`McpServer.spec.classification` (AIGW-130): Server-Standard und Regeln je Tool-Muster. Die\n**erste** passende Regel gilt; ohne passende Regel der Server-Standard; ohne Angabe\n`untrusted` + `write` (konservativ).",
+        "properties": {
+          "effect": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolEffect",
+                "description": "Standard-Wirkung aller Tools des Servers (fehlend: `write`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolClassRule"
+            },
+            "description": "Regeln je Tool-Muster (Reihenfolge zählt)."
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolSource",
+                "description": "Standard-Herkunft aller Tools des Servers (fehlend: `untrusted`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "ToolDecision": {
         "type": "object",
         "description": "Ergebnis einer Entscheidung.",
@@ -19139,6 +20050,15 @@
             "description": "Tool."
           }
         }
+      },
+      "ToolEffect": {
+        "type": "string",
+        "description": "Wirkung eines Tools.",
+        "enum": [
+          "read",
+          "write",
+          "egress"
+        ]
       },
       "ToolHistoryItem": {
         "type": "object",
@@ -19233,6 +20153,17 @@
             ],
             "format": "date-time",
             "description": "Zeitpunkt der letzten Änderung."
+          },
+          "classification": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolClass",
+                "description": "Einstufung laut `McpServer.spec.classification` (nur bei `gatewayMcp`, AIGW-130)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "client": {
             "type": [
@@ -19428,6 +20359,13 @@
             "$ref": "#/components/schemas/ToolAction",
             "description": "Aktion."
           },
+          "appliesTo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyTarget"
+            },
+            "description": "Wo die Richtlinie wirkt: `llm` (Tools in LLM-Anfragen), `mcp` (`/mcp tools/call`).\nLeer = Standard: mit `when` nur `mcp`; ohne `when` nur `llm` – im Profil\n`runs.profile: strict` zusätzlich `mcp`."
+          },
           "description": {
             "type": [
               "string",
@@ -19471,9 +20409,71 @@
                 "type": "null"
               }
             ]
+          },
+          "when": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToolPolicyWhen",
+                "description": "Bedingungen auf Laufzustand und Einstufung (AIGW-131; nur `/mcp tools/call`). Die\nRichtlinie greift nur, wenn alle angegebenen Bedingungen zutreffen."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
+      },
+      "ToolPolicyWhen": {
+        "type": "object",
+        "description": "Bedingungen einer Tool-Richtlinie (`spec.when`, AIGW-131). Fehlende Felder gelten als\nerfüllt; Listen: der Wert muss enthalten sein.",
+        "properties": {
+          "effect": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolEffect"
+            },
+            "description": "Wirkung des Tools laut Einstufung."
+          },
+          "requireRun": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`true`: greift nur bei Aufrufen **ohne** gültige Laufkennung (z. B. mit\n`action: block-reject` = „diese Tools nur innerhalb eines Laufs“); `false`: nur mit."
+          },
+          "runSensitive": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Lauf ist `sensitive` (`true`) bzw. nicht (`false`)."
+          },
+          "runTainted": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Lauf ist `tainted` (`true`) bzw. nicht (`false`)."
+          },
+          "source": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolSource"
+            },
+            "description": "Herkunft des Tools laut Einstufung."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ToolSource": {
+        "type": "string",
+        "description": "Herkunft der Daten, die ein Tool liefert.",
+        "enum": [
+          "untrusted",
+          "internal",
+          "sensitive"
+        ]
       },
       "ToolStatus": {
         "type": "string",
@@ -19583,6 +20583,16 @@
             "description": "Einheit."
           }
         }
+      },
+      "TriggerKind": {
+        "type": "string",
+        "description": "Art des Auslösers eines Laufs.",
+        "enum": [
+          "ticket",
+          "mail",
+          "webhook",
+          "manual"
+        ]
       },
       "UnapprovedAction": {
         "type": "string",
@@ -20103,6 +21113,10 @@
     {
       "name": "tool-policies",
       "description": "Tool-Richtlinien: Freigeben, Sperren, Beobachten von Tools, die Anwendungen mitschicken (AIGW-87)"
+    },
+    {
+      "name": "runs",
+      "description": "Läufe der Lauf-Kontrolle: Laufkennungen, Zustand (tainted/sensitive), Ereignisse, Sperren und Not-Aus (AIGW-129/131)"
     },
     {
       "name": "tools",

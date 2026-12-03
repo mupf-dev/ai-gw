@@ -856,6 +856,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Listet Läufe (neueste zuerst). */
+        get: operations["list_runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Detail eines Laufs mit Flags, Taint-Quellen, Zählern und Ereignissen. */
+        get: operations["get_run"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/runs/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sperrt einen Lauf: weder Tools noch Modelle (alle Instanzen innerhalb von
+         *     `runs.sync_interval_ms`).
+         */
+        post: operations["revoke_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/runs:revoke-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Not-Aus: sperrt alle aktiven Läufe eines API-Keys oder Teams. */
+        post: operations["revoke_all_runs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/secrets": {
         parameters: {
             query?: never;
@@ -2657,6 +2728,11 @@ export interface components {
         };
         /** @description Freigabe von MCP-Tools für einen API-Key oder ein Team. */
         McpGrantSpec: {
+            /**
+             * @description Tool-Aufrufe dieses Servers nur mit gültiger Laufkennung (`x-aigw-run`, AIGW-129).
+             *     Gilt, sobald eine anwendbare Freigabe (Team oder Key) es verlangt.
+             */
+            requireRun?: boolean;
             /** @description MCP-Server (Name). */
             server: string;
             /** @description Empfänger der Freigabe (`level` = `team` oder `api-key`). */
@@ -2689,6 +2765,7 @@ export interface components {
         };
         /** @description Upstream-MCP-Server. */
         McpServerSpec: {
+            classification?: components["schemas"]["ToolClassification"] | null;
             /** @description Zugangsdaten (Name einer `ProviderCredential`; älterer Weg, bevorzugt `secret`). */
             credential?: string | null;
             /** @description Aktiv? */
@@ -3112,6 +3189,11 @@ export interface components {
              */
             v?: number | null;
         };
+        /**
+         * @description Wirkungsort einer Tool-Richtlinie.
+         * @enum {string}
+         */
+        PolicyTarget: "llm" | "mcp";
         Price: {
             /**
              * Format: uuid
@@ -3524,6 +3606,8 @@ export interface components {
              * @description Reasoning-Tokens.
              */
             reasoningTokens: number;
+            /** @description Lauf (Laufkennung, AIGW-129). */
+            runId?: string | null;
             /**
              * Format: int64
              * @description HTTP-Status an den Client.
@@ -3567,6 +3651,27 @@ export interface components {
          * @enum {string}
          */
         ResourceKind: "Organization" | "Team" | "User" | "ApiKey" | "ProviderCredential" | "Secret" | "ModelGroup" | "Deployment" | "Price" | "PluginBinding" | "McpServer" | "McpGrant" | "ToolPolicy";
+        /** @description Ergebnis des Not-Aus. */
+        RevokeAllResult: {
+            /** @description Anzahl gesperrter Läufe. */
+            revoked: number;
+            /** @description Gesperrte Läufe. */
+            runIds: string[];
+        };
+        /** @description Not-Aus: alle aktiven Läufe eines Keys oder Teams sperren (genau eines angeben). */
+        RevokeAllRuns: {
+            /** @description API-Key (Name). */
+            apiKey?: string | null;
+            /** @description Grund. */
+            reason?: string | null;
+            /** @description Team (Name). */
+            team?: string | null;
+        };
+        /** @description Sperre eines Laufs. */
+        RevokeRun: {
+            /** @description Grund (Audit, Zeitleiste). */
+            reason?: string | null;
+        };
         /**
          * @description Rolle eines Nutzers (§15).
          * @enum {string}
@@ -3603,6 +3708,138 @@ export interface components {
          * @enum {string}
          */
         RoutingStrategy: "weighted" | "least-latency" | "least-busy" | "cost" | "budget-balanced";
+        /** @description Ein Lauf. */
+        Run: {
+            /** @description Agent. */
+            agent?: string | null;
+            /** @description API-Key (Name bei der Ausstellung). */
+            apiKey: string;
+            /**
+             * Format: uuid
+             * @description API-Key (ID).
+             */
+            apiKeyId: string;
+            /** @description Ausgestellt. */
+            createdAt: string;
+            /**
+             * Format: int64
+             * @description Ablehnungen.
+             */
+            denied: number;
+            /** @description Ablauf. */
+            expiresAt: string;
+            /**
+             * Format: uuid
+             * @description Lauf-ID (`run_id`).
+             */
+            id: string;
+            /** @description Letzter Aufruf. */
+            lastCallAt?: string | null;
+            /**
+             * Format: int64
+             * @description LLM-Anfragen.
+             */
+            llmCalls: number;
+            /** @description Organisation. */
+            organization?: string | null;
+            /** @description Grund der Sperre. */
+            revokeReason?: string | null;
+            /** @description Gesperrt. */
+            revokedAt?: string | null;
+            /** @description Gesperrt von. */
+            revokedBy?: string | null;
+            /** @description Lauf hat vertrauliche Daten gesehen. */
+            sensitive: boolean;
+            /** @description Seit. */
+            sensitiveAt?: string | null;
+            /** @description Zustand. */
+            status: components["schemas"]["RunStatus"];
+            /** @description Mensch, in dessen Auftrag. */
+            subject?: string | null;
+            /** @description Lauf hat nicht vertrauenswürdige Inhalte gesehen. */
+            tainted: boolean;
+            /** @description Seit. */
+            taintedAt?: string | null;
+            /** @description Team. */
+            team?: string | null;
+            /**
+             * Format: int64
+             * @description Tool-Aufrufe über `/mcp`.
+             */
+            toolCalls: number;
+            /** @description Auslöser. */
+            trigger: components["schemas"]["RunTriggerInfo"];
+            /** @description Workload-Identität (falls mit Access-Token ausgestellt). */
+            workload?: Record<string, never>;
+        };
+        /** @description Detail eines Laufs. */
+        RunDetail: components["schemas"]["Run"] & {
+            /** @description Ereignisse (älteste zuerst, höchstens 1000). */
+            events: components["schemas"]["RunEventInfo"][];
+            /** @description Quellen der Flags `tainted`/`sensitive`. */
+            flagSources: components["schemas"]["RunFlagSource"][];
+        };
+        /** @description Ereignis eines Laufs (nur Metadaten). */
+        RunEventInfo: {
+            /** @description Akteur. */
+            actor?: string | null;
+            /** @description Zeitpunkt. */
+            at: string;
+            /** @description Metadaten (Einstufung, Entscheidung, Regel, Quelle …). */
+            data?: Record<string, never>;
+            /**
+             * Format: uuid
+             * @description Ereignis-ID.
+             */
+            id: string;
+            /** @description Art. */
+            kind: components["schemas"]["RunEventKind"];
+            /** @description Request-ID (Log-Explorer). */
+            requestId?: string | null;
+            /** @description MCP-Server. */
+            server?: string | null;
+            /** @description Tool. */
+            tool?: string | null;
+        };
+        /**
+         * @description Art eines Lauf-Ereignisses (append-only Zeitleiste).
+         * @enum {string}
+         */
+        RunEventKind: "issued" | "revoked" | "tainted" | "sensitive" | "denied" | "tool-call";
+        /** @description Quelle eines Flags (Taint-Quelle). */
+        RunFlagSource: {
+            /** @description Zeitpunkt. */
+            at: string;
+            /** @description Flag (`tainted` | `sensitive`). */
+            flag: components["schemas"]["RunEventKind"];
+            /** @description Server (fehlt bei Auslöser). */
+            server?: string | null;
+            /** @description `tool` oder `trigger`. */
+            source: string;
+            /** @description Tool. */
+            tool?: string | null;
+        };
+        /** @description Seite der Läufe. */
+        RunList: {
+            /** @description Läufe (neueste zuerst). */
+            items: components["schemas"]["Run"][];
+            /** @description Fortsetzung. */
+            nextCursor?: string | null;
+        };
+        /**
+         * @description Zustand eines Laufs.
+         * @enum {string}
+         */
+        RunStatus: "active" | "revoked" | "expired";
+        /** @description Auslöser eines Laufs. */
+        RunTriggerInfo: {
+            /** @description Art. */
+            kind: components["schemas"]["TriggerKind"];
+            /** @description Bezug (z. B. Ticket-Schlüssel). */
+            ref?: string | null;
+            /** @description Vertrauenswürdig. */
+            trusted: boolean;
+        };
         /** @description Ziel einer Bindung: Ebene + Name des Ziels (bei `global` ohne Ziel). */
         Scope: {
             /** @description Ebene. */
@@ -3928,6 +4165,31 @@ export interface components {
          * @enum {string}
          */
         ToolAction: "allow" | "block-strip" | "block-reject" | "observe" | "require-approval";
+        /** @description Wirksame Einstufung eines Tools. */
+        ToolClass: {
+            /** @description Wirkung. */
+            effect: components["schemas"]["ToolEffect"];
+            /** @description Herkunft der Daten. */
+            source: components["schemas"]["ToolSource"];
+        };
+        /** @description Regel einer Einstufung: Tool-Muster → Herkunft/Wirkung (fehlende Felder: Server-Standard). */
+        ToolClassRule: {
+            effect?: components["schemas"]["ToolEffect"] | null;
+            source?: components["schemas"]["ToolSource"] | null;
+            /** @description Glob-Muster (`*`, `?`) auf den Tool-Namen beim Upstream; `!muster` schließt aus. */
+            tools: string[];
+        };
+        /**
+         * @description `McpServer.spec.classification` (AIGW-130): Server-Standard und Regeln je Tool-Muster. Die
+         *     **erste** passende Regel gilt; ohne passende Regel der Server-Standard; ohne Angabe
+         *     `untrusted` + `write` (konservativ).
+         */
+        ToolClassification: {
+            effect?: components["schemas"]["ToolEffect"] | null;
+            /** @description Regeln je Tool-Muster (Reihenfolge zählt). */
+            rules?: components["schemas"]["ToolClassRule"][];
+            source?: components["schemas"]["ToolSource"] | null;
+        };
         /** @description Ergebnis einer Entscheidung. */
         ToolDecision: {
             /** @description Geschriebene Richtlinie. */
@@ -3953,6 +4215,11 @@ export interface components {
             /** @description Tool. */
             tool: components["schemas"]["ToolItem"];
         };
+        /**
+         * @description Wirkung eines Tools.
+         * @enum {string}
+         */
+        ToolEffect: "read" | "write" | "egress";
         /** @description Eintrag im Verlauf. */
         ToolHistoryItem: {
             /** @description Client. */
@@ -3992,6 +4259,7 @@ export interface components {
              * @description Zeitpunkt der letzten Änderung.
              */
             changedAt?: string | null;
+            classification?: components["schemas"]["ToolClass"] | null;
             /** @description Letzter Client (User-Agent bzw. Anwendungs-Header, gekürzt). */
             client?: string | null;
             /** @description Hash der Beschreibung (BLAKE3, 128 Bit, hex). */
@@ -4078,6 +4346,12 @@ export interface components {
         ToolPolicySpec: {
             /** @description Aktion. */
             action: components["schemas"]["ToolAction"];
+            /**
+             * @description Wo die Richtlinie wirkt: `llm` (Tools in LLM-Anfragen), `mcp` (`/mcp tools/call`).
+             *     Leer = Standard: mit `when` nur `mcp`; ohne `when` nur `llm` – im Profil
+             *     `runs.profile: strict` zusätzlich `mcp`.
+             */
+            appliesTo?: components["schemas"]["PolicyTarget"][];
             /** @description Beschreibung (Anzeige). */
             description?: string | null;
             /** @description Aktiv? */
@@ -4098,7 +4372,32 @@ export interface components {
              */
             tools?: string[];
             unapproved?: components["schemas"]["UnapprovedAction"] | null;
+            when?: components["schemas"]["ToolPolicyWhen"] | null;
         };
+        /**
+         * @description Bedingungen einer Tool-Richtlinie (`spec.when`, AIGW-131). Fehlende Felder gelten als
+         *     erfüllt; Listen: der Wert muss enthalten sein.
+         */
+        ToolPolicyWhen: {
+            /** @description Wirkung des Tools laut Einstufung. */
+            effect?: components["schemas"]["ToolEffect"][];
+            /**
+             * @description `true`: greift nur bei Aufrufen **ohne** gültige Laufkennung (z. B. mit
+             *     `action: block-reject` = „diese Tools nur innerhalb eines Laufs“); `false`: nur mit.
+             */
+            requireRun?: boolean | null;
+            /** @description Lauf ist `sensitive` (`true`) bzw. nicht (`false`). */
+            runSensitive?: boolean | null;
+            /** @description Lauf ist `tainted` (`true`) bzw. nicht (`false`). */
+            runTainted?: boolean | null;
+            /** @description Herkunft des Tools laut Einstufung. */
+            source?: components["schemas"]["ToolSource"][];
+        };
+        /**
+         * @description Herkunft der Daten, die ein Tool liefert.
+         * @enum {string}
+         */
+        ToolSource: "untrusted" | "internal" | "sensitive";
         /**
          * @description Wirksamer Status eines Tools im Bereich seines Keys (Richtlinien auf Modellgruppen-Ebene
          *     bleiben unberücksichtigt).
@@ -4145,6 +4444,11 @@ export interface components {
             /** @description Einheit. */
             unit: components["schemas"]["Unit"];
         };
+        /**
+         * @description Art des Auslösers eines Laufs.
+         * @enum {string}
+         */
+        TriggerKind: "ticket" | "mail" | "webhook" | "manual";
         /**
          * @description Behandlung nicht freigegebener Tools im Modus `require-approval`.
          * @enum {string}
@@ -9762,6 +10066,8 @@ export interface operations {
                 requestId?: string;
                 /** @description Genau diese Client-Request-ID (`x-request-id` / `x-client-request-id` des Clients). */
                 clientRequestId?: string;
+                /** @description Nur Anfragen dieses Laufs (Laufkennung, AIGW-129). */
+                runId?: string;
                 /** @description Nur Folgeanfragen dieser Anfrage (F191, z. B. Embeddings des semantischen Caches). */
                 parentRequestId?: string;
                 /** @description Genau diese Trace-ID (F100, 32 Hex-Zeichen). */
@@ -9922,6 +10228,231 @@ export interface operations {
             };
             /** @description Anfrage unbekannt oder kein Payload gespeichert */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_runs: {
+        parameters: {
+            query?: {
+                /** @description Seitengröße (1–500, Standard 50). */
+                limit?: number;
+                /** @description Fortsetzung (`nextCursor` der vorigen Seite). */
+                cursor?: string;
+                /** @description API-Key (Name). */
+                apiKey?: string;
+                /** @description Team (Name). */
+                team?: string;
+                /** @description Zustand. */
+                status?: components["schemas"]["RunStatus"];
+                /** @description Nur `tainted` bzw. nicht. */
+                tainted?: boolean;
+                /** @description Nur `sensitive` bzw. nicht. */
+                sensitive?: boolean;
+                /** @description Bezug des Auslösers (genau; `*` am Ende = Präfix, z. B. `OPS-*`). */
+                triggerRef?: string;
+                /** @description Agent. */
+                agent?: string;
+                /** @description Subjekt. */
+                subject?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Seite */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunList"];
+                };
+            };
+            /** @description Ungültige Parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unbekannter Key oder unbekanntes Team */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Lauf-ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Lauf */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunDetail"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revoke_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Lauf-ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description Grund (optional) */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeRun"];
+            };
+        };
+        responses: {
+            /** @description Gesperrt (auch wenn schon gesperrt) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revoke_all_runs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description apiKey oder team */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeAllRuns"];
+            };
+        };
+        responses: {
+            /** @description Gesperrt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeAllResult"];
+                };
+            };
+            /** @description Weder bzw. beide Ziele angegeben */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unbekannter Key oder unbekanntes Team */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
