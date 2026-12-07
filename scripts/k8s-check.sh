@@ -101,7 +101,9 @@ has() { grep -q "^kind: $2\$" "$OUT.$1" || { echo "FEHLER: $1 ohne $2" >&2; exit
 hasnt() { ! grep -q "^kind: $2\$" "$OUT.$1" || { echo "FEHLER: $1 mit $2" >&2; exit 1; }; }
 has sqlite PersistentVolumeClaim; hasnt sqlite PodDisruptionBudget; hasnt sqlite Ingress
 grep -q 'type: Recreate' "$OUT.sqlite"
-grep -q 'image: "ghcr.io/mupf-dev/ai-gw:0.1.0"' "$OUT.sqlite"
+# Image-Tag = appVersion des Charts (nicht fest verdrahten, sonst bricht jedes Release).
+APP_VERSION=$(sed -n 's/^appVersion: "\(.*\)"$/\1/p' "$CHART/Chart.yaml")
+grep -q "image: \"ghcr.io/mupf-dev/ai-gw:$APP_VERSION\"" "$OUT.sqlite" || { echo "FEHLER: sqlite ohne Image-Tag $APP_VERSION" >&2; exit 1; }
 has production PodDisruptionBudget; has production Ingress; has production ServiceMonitor
 hasnt production PersistentVolumeClaim
 grep -q 'type: RollingUpdate' "$OUT.production"
