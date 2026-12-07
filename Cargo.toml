@@ -104,8 +104,8 @@ tower-service = "0.3.3"
 divan = "0.1.21"
 # WASM-Plugins (AIGW-63): wasmtime mit Component Model, Cranelift und Pooling-Allocator;
 # WASI nur Preview 2 (ohne Netz/Dateisystem-Freigaben, siehe aigw-wasm).
-wasmtime = { version = "50.0.1", default-features = false, features = ["std", "runtime", "cranelift", "component-model", "pooling-allocator", "parallel-compilation"] }
-wasmtime-wasi = { version = "50.0.1", default-features = false, features = ["p2"] }
+wasmtime = { version = "50.0.4", default-features = false, features = ["std", "runtime", "cranelift", "component-model", "pooling-allocator", "parallel-compilation"] }
+wasmtime-wasi = { version = "50.0.4", default-features = false, features = ["p2"] }
 
 # Exakter Antwort-Cache (AIGW-39): Schlüssel = BLAKE3 über normalisierte Anfrage (schnell,
 # kryptografisch, CC0/Apache-2.0); ohne Rayon/Mmap.

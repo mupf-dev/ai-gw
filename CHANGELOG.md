@@ -113,6 +113,10 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 - Ein gesetzter, aber ungültiger Header `x-aigw-run` (falsch, abgelaufen, gesperrt, fremder Key)
   führt zu `403`. Ohne Header und im Profil `compat` (Standard) ändert sich nichts.
 
+### Sicherheit
+
+- wasmtime 50.0.3 → 50.0.4 (WASM-Plugins; RUSTSEC-2026-0648 und weitere wasmtime-/Cranelift-Meldungen).
+
 ## [0.1.0] – 2026-11-25
 
 Erste öffentliche Version: AI-Gateway, Admin-API und Admin-UI in einem Binary.
