@@ -7,6 +7,8 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+## [0.2.0] – 2026-12-07
+
 ### Hinzugefügt
 
 - **Warten auf Freigaben** (AIGW-140): eingebautes Werkzeug `aigw__approval_status`
@@ -116,6 +118,7 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 ### Sicherheit
 
 - wasmtime 50.0.3 → 50.0.4 (WASM-Plugins; RUSTSEC-2026-0648 und weitere wasmtime-/Cranelift-Meldungen).
+- serde_json 1.0.154 → 1.0.157 (Stapelüberlauf bei tief verschachteltem JSON, serde-rs/json#1383).
 
 ## [0.1.0] – 2026-11-25
 
@@ -549,5 +552,6 @@ Vorabständen):
 
 - GitOps-Manifeste: höchstens 1 024 YAML-Dokumente je Datei.
 
-[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.2.0
 [0.1.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.1.0
