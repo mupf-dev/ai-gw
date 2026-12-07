@@ -70,7 +70,7 @@ spec:
       - tools: ["create_*", "update_*"]
         effect: write
 ---
-# Eingebauter Server mit web_fetch (fest untrusted + egress).
+# Eingebauter Server: web_fetch (fest untrusted + egress), approval_status (fest internal + read).
 apiVersion: aigw/v1alpha1
 kind: McpServer
 metadata: {name: aigw}
@@ -102,7 +102,8 @@ metadata: {name: agents-web}
 spec:
   server: aigw
   subject: {level: team, target: agents}
-  tools: ["web_fetch"]
+  # approval_status (AIGW-140): Status eines eigenen Freigabeantrags abfragen bzw. warten.
+  tools: ["web_fetch", "approval_status"]
   requireRun: true
 ---
 # Ersetzt die eingebaute Regel tainted + write (runs.rules.tainted_write: false in aigw.yaml):

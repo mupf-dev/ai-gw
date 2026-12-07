@@ -59,6 +59,7 @@ use crate::runs::{
     ToolDecision,
 };
 
+mod approval_status;
 mod guard;
 pub use guard::{
     INJECTION_EVENT, InjectionHook, InjectionReport, McpGuard, McpGuardMetrics,
@@ -77,6 +78,8 @@ struct McpState {
     gateway: Arc<McpGateway>,
     /// Prüfung von Tool-Argumenten und -Ergebnissen (AIGW-134).
     guard: Arc<McpGuard>,
+    /// Wartende von `approval_status` (AIGW-140).
+    waiters: Arc<approval_status::Waiters>,
 }
 
 type St = State<Arc<McpState>>;
@@ -90,10 +93,18 @@ pub fn router(state: ProxyState, gateway: Arc<McpGateway>) -> Router {
 pub fn router_with(state: ProxyState, gateway: Arc<McpGateway>, guard: Arc<McpGuard>) -> Router {
     let max_body = state.config.max_body_bytes;
     let auth = Arc::clone(&state.auth);
+    let waiters = Arc::new(approval_status::Waiters::new(
+        gateway
+            .builtins()
+            .approval_status()
+            .cloned()
+            .unwrap_or_default(),
+    ));
     let st = Arc::new(McpState {
         proxy: state,
         gateway,
         guard,
+        waiters,
     });
     Router::new()
         .route(
@@ -605,6 +616,9 @@ async fn tool_call(
         }
     };
     rec.set_mcp(&target.server, &target.tool, McpOutcome::Cancelled);
+    // AIGW-140: Status-Werkzeug des eingebauten Servers (liest nur, löst nie eine Freigabe aus).
+    let status_tool =
+        target.is_builtin() && target.tool == aigw_mcp::builtin::approval_status::TOOL;
 
     // Limits des Keys (eine Anfrage, keine Tokens).
     match admit(st, &caller).await {
@@ -621,10 +635,14 @@ async fn tool_call(
         Some(runs) => match run_gate(
             runs,
             &caller,
-            &target.server,
-            &target.tool,
-            params.get("arguments"),
-            &rid.0,
+            &GateCall {
+                server: &target.server,
+                tool: &target.tool,
+                arguments: params.get("arguments"),
+                request_id: &rid.0,
+                status_tool,
+                status_ref: status_tool_ref(st, &caller),
+            },
         )
         .await
         {
@@ -674,6 +692,16 @@ async fn tool_call(
     let inflight = session.begin(id.clone());
     let gw = Arc::clone(&st.gateway);
     let request_id = rid.0.clone();
+    // AIGW-140: `approval_status` liest und wartet im Proxy (Bindung, Datenbank).
+    let status_call = match (&gate, status_tool) {
+        (Some(g), true) => Some(approval_status::StatusCall {
+            runs: Arc::clone(&g.runs),
+            waiters: Arc::clone(&st.waiters),
+            run_id: caller.run.as_ref().map(|r| r.id()),
+            api_key_id: caller.auth.api_key_id(),
+        }),
+        _ => None,
+    };
     let call = async move {
         let mut inflight = inflight;
         let mut rec = rec;
@@ -682,8 +710,20 @@ async fn tool_call(
         let call_ctx = aigw_mcp::CallCtx {
             sensitive: gate.as_ref().is_some_and(|g| g.sensitive),
         };
+        let exec = async {
+            match status_call {
+                Some(c) => {
+                    let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+                    c.call(&args).await
+                }
+                None => {
+                    gw.call_tool_with(&target, params, want_sse.then_some(notes_tx), &call_ctx)
+                        .await
+                }
+            }
+        };
         let outcome = tokio::select! {
-            r = gw.call_tool_with(&target, params, want_sse.then_some(notes_tx), &call_ctx) => Some(r),
+            r = exec => Some(r),
             _ = &mut inflight.cancelled => None,
         };
         let label = match &outcome {
@@ -846,21 +886,69 @@ impl Gate {
     }
 }
 
+/// Ein `tools/call` für die Lauf-Kontrolle.
+struct GateCall<'a> {
+    server: &'a str,
+    tool: &'a str,
+    arguments: Option<&'a Value>,
+    request_id: &'a str,
+    /// Eingebautes `approval_status` (AIGW-140): löst nie eine Freigabe aus.
+    status_tool: bool,
+    /// So erreicht der Agent `approval_status` (für den Hinweis in `approval_required`).
+    status_ref: Option<StatusToolRef>,
+}
+
+/// Name und Endpunkt des Status-Werkzeugs aus Sicht des Aufrufers.
+#[derive(Debug, Clone)]
+struct StatusToolRef {
+    name: String,
+    endpoint: String,
+}
+
+/// Ist `approval_status` für den Aufrufer sichtbar (eingeschaltet, Server `aigw` vorhanden
+/// und freigegeben)? Dann sein Name am aktuellen Endpunkt bzw. an `/mcp/aigw`.
+fn status_tool_ref(st: &McpState, caller: &Caller) -> Option<StatusToolRef> {
+    use aigw_core::mcp::BUILTIN_SERVER;
+    use aigw_mcp::builtin::approval_status::TOOL;
+    st.gateway.builtins().approval_status()?;
+    let ctx = caller.view.snap.mcp_servers.get(BUILTIN_SERVER)?;
+    if ctx.server.spec.transport != aigw_core::resource::McpTransport::Builtin
+        || !caller.view.access.server_allowed(BUILTIN_SERVER)
+        || !caller.view.access.tool_allowed(BUILTIN_SERVER, TOOL)
+    {
+        return None;
+    }
+    Some(match &caller.view.scope {
+        Scope::Aggregate => StatusToolRef {
+            name: format!("{BUILTIN_SERVER}__{TOOL}"),
+            endpoint: "/mcp".into(),
+        },
+        Scope::Server(_) => StatusToolRef {
+            name: TOOL.into(),
+            endpoint: format!("/mcp/{BUILTIN_SERVER}"),
+        },
+    })
+}
+
 /// Einstufung, Laufzustand, Entscheidung; `untrusted` setzt `tainted` **vor** der Ausführung.
 async fn run_gate(
     runs: &Arc<RunService>,
     caller: &Caller,
-    server: &str,
-    tool: &str,
-    arguments: Option<&Value>,
-    request_id: &str,
+    call: &GateCall<'_>,
 ) -> Result<Gate, GateReply> {
+    let GateCall {
+        server,
+        tool,
+        arguments,
+        request_id,
+        ..
+    } = *call;
     let snap = &caller.view.snap;
     let ctx = snap.mcp_servers.get(server);
     let builtin =
         ctx.is_some_and(|c| c.server.spec.transport == aigw_core::resource::McpTransport::Builtin);
     let class = if builtin {
-        builtin_class()
+        builtin_class(tool)
     } else {
         aigw_core::runs::classify(
             ctx.and_then(|c| c.server.spec.classification.as_ref()),
@@ -888,7 +976,12 @@ async fn run_gate(
         grant_requires_run: caller.view.access.requires_run(server),
         egress_target_checked: builtin,
     };
-    let decision = runs.decide_tool_call(&snap.tool_index, &input);
+    let decision = match runs.decide_tool_call(&snap.tool_index, &input) {
+        // AIGW-140: Das Status-Werkzeug liest nur und darf nie selbst eine Freigabe auslösen
+        // (auch nicht im Profil strict); Sperren gelten weiter.
+        ToolDecision::Approval { .. } if call.status_tool => ToolDecision::Allow,
+        d => d,
+    };
     let mut approved = None;
     let reply = match &decision {
         ToolDecision::Allow => None,
@@ -919,7 +1012,7 @@ async fn run_gate(
                     approved = Some((id, arguments));
                     None
                 }
-                Ok(Some(o)) => Some(approval_reply(rule, message, &o)),
+                Ok(Some(o)) => Some(approval_reply(rule, message, &o, call.status_ref.as_ref())),
                 // Ohne API-Key keine Bindung: nur der Hinweis.
                 Ok(None) => Some(GateReply::ToolError(json!({
                     "content": [{"type": "text", "text": message}],
@@ -1003,15 +1096,23 @@ async fn run_gate(
 
 /// Antwort für einen offenen bzw. abgelehnten Freigabeantrag (Tool-Ergebnis mit `isError`,
 /// für das Modell lesbar; `_meta.aigw` für Clients).
-fn approval_reply(rule: &str, message: &str, o: &ApprovalOutcome) -> GateReply {
-    let (text, meta) = match o {
+fn approval_reply(
+    rule: &str,
+    message: &str,
+    o: &ApprovalOutcome,
+    status: Option<&StatusToolRef>,
+) -> GateReply {
+    let (mut text, mut meta) = match o {
         ApprovalOutcome::Pending {
             id, expires_at_ms, ..
         } => {
             let until = rfc3339_ms(*expires_at_ms);
             (
                 format!(
-                    "Freigabe ausstehend – {message}. Antrag {id} wartet auf die Entscheidung                      eines Menschen (gültig bis {until}). Nach der Freigabe denselben Aufruf mit                      identischen Argumenten wiederholen; geänderte Argumente brauchen einen                      neuen Antrag."
+                    "Freigabe ausstehend – {message}. Antrag {id} wartet auf die Entscheidung \
+                     eines Menschen (gültig bis {until}). Nach der Freigabe denselben Aufruf mit \
+                     identischen Argumenten wiederholen; geänderte Argumente brauchen einen \
+                     neuen Antrag."
                 ),
                 json!({"code": "approval_required", "status": "pending", "rule": rule,
                        "approvalId": id, "expiresAt": until}),
@@ -1033,6 +1134,15 @@ fn approval_reply(rule: &str, message: &str, o: &ApprovalOutcome) -> GateReply {
         ),
         ApprovalOutcome::Execute { .. } => (String::new(), Value::Null),
     };
+    // AIGW-140: Status-Werkzeug nennen, falls der Key es sehen darf.
+    if let (Some(s), ApprovalOutcome::Pending { id, .. }) = (status, o) {
+        text.push_str(&format!(
+            " Status abfragen bzw. auf die Entscheidung warten: Werkzeug {} (Endpunkt {}) \
+             mit {{\"approvalId\": \"{id}\", \"waitSecs\": 60}}.",
+            s.name, s.endpoint
+        ));
+        meta["statusTool"] = json!({"name": s.name, "endpoint": s.endpoint});
+    }
     GateReply::ToolError(json!({
         "content": [{"type": "text", "text": text}],
         "isError": true,
@@ -1054,7 +1164,7 @@ fn rfc3339_ms(ms: i64) -> String {
 fn tool_class(snap: &Snapshot, server: &str, tool: &str) -> aigw_core::runs::ToolClass {
     let ctx = snap.mcp_servers.get(server);
     if ctx.is_some_and(|c| c.server.spec.transport == aigw_core::resource::McpTransport::Builtin) {
-        builtin_class()
+        builtin_class(tool)
     } else {
         aigw_core::runs::classify(
             ctx.and_then(|c| c.server.spec.classification.as_ref()),
@@ -1064,10 +1174,12 @@ fn tool_class(snap: &Snapshot, server: &str, tool: &str) -> aigw_core::runs::Too
 }
 
 /// Feste Einstufung der eingebauten Werkzeuge (Server `aigw`, AIGW-133: `web_fetch` =
-/// `untrusted`/`egress`); unlesbare Konstanten fallen auf den konservativen Standard zurück.
-fn builtin_class() -> aigw_core::runs::ToolClass {
-    let source = Value::String(aigw_mcp::builtin::WEB_FETCH_SOURCE.to_owned());
-    let effect = Value::String(aigw_mcp::builtin::WEB_FETCH_EFFECT.to_owned());
+/// `untrusted`/`egress`; AIGW-140: `approval_status` = `internal`/`read`); unlesbare
+/// Konstanten fallen auf den konservativen Standard zurück.
+fn builtin_class(tool: &str) -> aigw_core::runs::ToolClass {
+    let (source, effect) = aigw_mcp::builtin::classification(tool);
+    let source = Value::String(source.to_owned());
+    let effect = Value::String(effect.to_owned());
     aigw_core::runs::ToolClass {
         source: serde_json::from_value(source).unwrap_or_default(),
         effect: serde_json::from_value(effect).unwrap_or_default(),

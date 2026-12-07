@@ -1357,9 +1357,25 @@ async fn run_env_with(
     Arc<Mutex<Vec<Value>>>,
     Arc<Mutex<Vec<Value>>>,
 ) {
-    use aigw_core::runs::{ToolClassRule, ToolClassification, ToolEffect, ToolSource};
     let store = aigw_store::Store::connect("sqlite::memory:").await.unwrap();
     store.migrate().await.unwrap();
+    run_env_custom(profile, store, |_| {}).await
+}
+
+/// Wie [`run_env_with`] mit eigenem Store und zusätzlicher Anpassung des Snapshots.
+#[allow(clippy::type_complexity)]
+async fn run_env_custom(
+    profile: aigw_core::config::RunProfile,
+    store: aigw_store::Store,
+    extra: impl FnOnce(&mut Snapshot),
+) -> (
+    Env,
+    Arc<aigw_proxy::runs::RunService>,
+    aigw_store::Store,
+    Arc<Mutex<Vec<Value>>>,
+    Arc<Mutex<Vec<Value>>>,
+) {
+    use aigw_core::runs::{ToolClassRule, ToolClassification, ToolEffect, ToolSource};
     let denials = Arc::new(Mutex::new(Vec::new()));
     let seen = Arc::clone(&denials);
     let approvals = Arc::new(Mutex::new(Vec::new()));
@@ -1424,6 +1440,7 @@ async fn run_env_with(
             snap.mcp_servers.insert("other".into(), Arc::new(other));
             snap.mcp_grants
                 .push(grant("other", ScopeLevel::ApiKey, "key-a", &["echo"]));
+            extra(snap);
         },
     )
     .await;
@@ -1803,4 +1820,344 @@ async fn approval_bound_to_argument_hash_executes_once() {
         out.contains("aigw_run_approvals_deduplicated_total 1"),
         "{out}"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// AIGW-140: Status-Werkzeug `aigw__approval_status` (Warten auf eine Freigabe)
+// ---------------------------------------------------------------------------------------------
+
+/// Eingebauter Server `aigw`, `approval_status` für key-a und Team t1 (key-b) freigegeben.
+fn with_status_tool(snap: &mut Snapshot) {
+    let (_, ctx) = server(
+        aigw_core::mcp::BUILTIN_SERVER,
+        aigw_core::mcp::BUILTIN_URL.into(),
+        McpTransport::Builtin,
+    );
+    let mut ctx = (*ctx).clone();
+    ctx.credential = None;
+    ctx.server.spec.credential = None;
+    snap.mcp_servers
+        .insert(aigw_core::mcp::BUILTIN_SERVER.into(), Arc::new(ctx));
+    snap.mcp_grants.push(grant(
+        aigw_core::mcp::BUILTIN_SERVER,
+        ScopeLevel::ApiKey,
+        "key-a",
+        &["approval_status"],
+    ));
+    snap.mcp_grants.push(grant(
+        aigw_core::mcp::BUILTIN_SERVER,
+        ScopeLevel::Team,
+        "t1",
+        &["approval_status"],
+    ));
+}
+
+fn status_call(id: &str, wait: u64) -> Value {
+    json!({"name": "aigw__approval_status", "arguments": {"approvalId": id, "waitSecs": wait}})
+}
+
+/// Zweiter Client derselben Session (eigene Request-IDs ab `next`).
+fn same_session(c: &McpClient, next: i64) -> McpClient {
+    McpClient {
+        addr: c.addr,
+        path: c.path.clone(),
+        key: c.key.clone(),
+        session: c.session.clone(),
+        next,
+        run: c.run.clone(),
+    }
+}
+
+/// Startet einen wartenden `approval_status`-Aufruf im Hintergrund.
+fn spawn_wait(
+    c: &McpClient,
+    next: i64,
+    id: &str,
+    wait: u64,
+) -> tokio::task::JoinHandle<(Value, Duration)> {
+    let mut w = same_session(c, next);
+    let body = status_call(id, wait);
+    tokio::spawn(async move {
+        let t = std::time::Instant::now();
+        let r = w.call("tools/call", body).await;
+        (r, t.elapsed())
+    })
+}
+
+async fn issue_run(env: &Env, key: &str) -> (String, uuid::Uuid) {
+    let (st, issued) = post_json(
+        env,
+        "/v1/runs",
+        key,
+        None,
+        json!({"agent": "claude-code", "subject": "alice", "trigger": {"kind": "ticket", "ref": "OPS-140"}}),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED, "{issued}");
+    (
+        issued["token"].as_str().unwrap().to_owned(),
+        issued["runId"].as_str().unwrap().parse().unwrap(),
+    )
+}
+
+fn approval_id(r: &Value) -> String {
+    assert_eq!(r["result"]["_meta"]["aigw"]["status"], "pending", "{r}");
+    r["result"]["_meta"]["aigw"]["approvalId"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn approval_status_waits_for_decision() {
+    let store = aigw_store::Store::connect("sqlite::memory:").await.unwrap();
+    store.migrate().await.unwrap();
+    let (env, _runs, store, _denials, _events) = run_env_custom(
+        aigw_core::config::RunProfile::Strict,
+        store,
+        with_status_tool,
+    )
+    .await;
+    // Nicht vertrauenswürdiger Auslöser → tainted; gh__fail (internal/write) braucht Freigabe.
+    let (token, run_id) = issue_run(&env, KEY_A).await;
+    let mut c = McpClient::new(&env, "/mcp", Some(KEY_A));
+    c.run = Some(token);
+    c.initialize().await;
+
+    // Sichtbar, fest internal/read.
+    let r = c.call("tools/list", json!({})).await;
+    let t = r["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "aigw__approval_status")
+        .cloned()
+        .unwrap_or_else(|| panic!("approval_status fehlt: {r}"));
+    assert_eq!(t["_meta"]["aigw/source"], "internal");
+    assert_eq!(t["_meta"]["aigw/effect"], "read");
+    assert_eq!(t["annotations"]["readOnlyHint"], true);
+
+    // Antrag: Antwort nennt das Status-Werkzeug.
+    let call = |args: Value| json!({"name": "gh__fail", "arguments": args});
+    let r = c.call("tools/call", call(json!({"title": "A"}))).await;
+    let id = approval_id(&r);
+    assert_eq!(
+        r["result"]["_meta"]["aigw"]["statusTool"]["name"],
+        "aigw__approval_status"
+    );
+    assert!(
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("aigw__approval_status"),
+        "{r}"
+    );
+    let count = || async {
+        store
+            .list_approvals(&aigw_store::approvals::ApprovalListQuery {
+                limit: 100,
+                now_ms: now_ms(),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .len()
+    };
+    let approvals = count().await;
+
+    // Sofort (waitSecs 0): pending, ohne Argumente, kein Fehler – auch im tainted-Lauf.
+    let r = c.call("tools/call", status_call(&id, 0)).await;
+    assert_eq!(r["result"]["isError"], false, "{r}");
+    let sc = &r["result"]["structuredContent"];
+    assert_eq!(sc["status"], "pending");
+    assert_eq!(sc["server"], "gh");
+    assert_eq!(sc["tool"], "fail");
+    assert!(sc["argsHash"].as_str().is_some_and(|h| h.len() == 64));
+    assert!(sc.get("arguments").is_none());
+    assert!(!r.to_string().contains(r#""title":"A""#), "{r}");
+
+    // Warten: die Freigabe weckt den Wartenden sofort auf.
+    let h = spawn_wait(&c, 1000, &id, 30);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    store
+        .decide_approval(id.parse().unwrap(), true, "user:carol", None, now_ms())
+        .await
+        .unwrap();
+    let (r, took) = h.await.unwrap();
+    let sc = &r["result"]["structuredContent"];
+    assert_eq!(sc["status"], "approved", "{r}");
+    assert!(sc["decidedAt"].is_string());
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("identischen Aufruf jetzt wiederholen")
+    );
+    // Das Status-Werkzeug hat selbst keinen Antrag ausgelöst (strict, tainted).
+    assert_eq!(count().await, approvals);
+
+    // Ausführung bleibt die Wiederholung des identischen Aufrufs – genau einmal.
+    let upstream = || env.fake.calls.lock().unwrap().len();
+    let before = upstream();
+    let r = c.call("tools/call", call(json!({"title": "A"}))).await;
+    assert_eq!(r["result"]["content"][0]["text"], "kaputt", "{r}");
+    assert_eq!(upstream(), before + 1);
+    let r = c.call("tools/call", status_call(&id, 5)).await;
+    assert_eq!(
+        r["result"]["structuredContent"]["status"], "executed",
+        "{r}"
+    );
+    assert_eq!(upstream(), before + 1);
+
+    // Zeitlimit: ohne Entscheidung endet das Warten nach waitSecs mit pending.
+    let r = c.call("tools/call", call(json!({"title": "B"}))).await;
+    let id_b = approval_id(&r);
+    let t = std::time::Instant::now();
+    let r = c.call("tools/call", status_call(&id_b, 1)).await;
+    assert_eq!(r["result"]["structuredContent"]["status"], "pending", "{r}");
+    assert!(t.elapsed() >= Duration::from_secs(1));
+    assert!(
+        r["result"]["structuredContent"]["waitedMs"]
+            .as_u64()
+            .unwrap()
+            >= 1000
+    );
+
+    // Ablehnung mit Kommentar während des Wartens.
+    let h = spawn_wait(&c, 2000, &id_b, 30);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    store
+        .decide_approval(
+            id_b.parse().unwrap(),
+            false,
+            "user:carol",
+            Some("zu riskant"),
+            now_ms(),
+        )
+        .await
+        .unwrap();
+    let (r, took) = h.await.unwrap();
+    assert_eq!(
+        r["result"]["structuredContent"]["status"], "rejected",
+        "{r}"
+    );
+    assert_eq!(r["result"]["structuredContent"]["comment"], "zu riskant");
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("nicht wiederholen")
+    );
+
+    // Fremder Lauf (gleicher Key), fremder Key, unbekannte ID: alle „nicht gefunden“ – kein
+    // Existenz-Leak. (Ohne Laufkennung verlangt das Profil strict einen Lauf.)
+    let not_found = |r: &Value| {
+        assert_eq!(r["result"]["isError"], true, "{r}");
+        assert_eq!(
+            r["result"]["_meta"]["aigw"]["code"], "approval_not_found",
+            "{r}"
+        );
+    };
+    let (token2, _) = issue_run(&env, KEY_A).await;
+    let mut other_run = McpClient::new(&env, "/mcp", Some(KEY_A));
+    other_run.run = Some(token2);
+    other_run.initialize().await;
+    not_found(&other_run.call("tools/call", status_call(&id, 0)).await);
+    let (token_b, _) = issue_run(&env, KEY_B).await;
+    let mut key_b = McpClient::new(&env, "/mcp", Some(KEY_B));
+    key_b.run = Some(token_b);
+    key_b.initialize().await;
+    let foreign = key_b.call("tools/call", status_call(&id, 2)).await;
+    not_found(&foreign);
+    let unknown_id = uuid::Uuid::now_v7().to_string();
+    let unknown = key_b.call("tools/call", status_call(&unknown_id, 0)).await;
+    not_found(&unknown);
+    assert_eq!(
+        foreign["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .replace(&id, "ID"),
+        unknown["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .replace(&unknown_id, "ID"),
+        "gleiche Antwort für fremde und unbekannte IDs"
+    );
+    // Ungültige Eingabe.
+    let r = c
+        .call(
+            "tools/call",
+            json!({"name": "aigw__approval_status", "arguments": {"approvalId": "x"}}),
+        )
+        .await;
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert_eq!(r["result"]["_meta"]["aigw"]["code"], "invalid_arguments");
+
+    // Sperre des Laufs beendet das Warten.
+    let r = c.call("tools/call", call(json!({"title": "C"}))).await;
+    let id_c = approval_id(&r);
+    let h = spawn_wait(&c, 3000, &id_c, 30);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    store
+        .revoke_run(run_id, "user:test", None, now_ms())
+        .await
+        .unwrap();
+    let (r, took) = h.await.unwrap();
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    assert_eq!(r["result"]["_meta"]["aigw"]["code"], "run_revoked", "{r}");
+    assert!(took < Duration::from_secs(5), "{took:?}");
+
+    // Request-Log: Server `aigw`, Tool `approval_status`.
+    assert!(env.records.0.lock().unwrap().iter().any(|r| {
+        r.mcp
+            .as_ref()
+            .is_some_and(|m| m.server == "aigw" && m.tool == "approval_status")
+    }));
+}
+
+/// Entscheidung auf einer anderen Instanz (eigener Store auf derselben SQLite-Datei, also kein
+/// Weckruf im Prozess): Die Fallback-Abfrage weckt den Wartenden.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn approval_status_decided_on_other_instance() {
+    let path = std::env::temp_dir().join(format!(
+        "aigw-approval-wait-{}.db",
+        uuid::Uuid::now_v7().simple()
+    ));
+    let url = format!("sqlite://{}?mode=rwc", path.display());
+    let mine = aigw_store::Store::connect(&url).await.unwrap();
+    mine.migrate().await.unwrap();
+    let other = aigw_store::Store::connect(&url).await.unwrap();
+    let (env, _runs, _store, _denials, _events) = run_env_custom(
+        aigw_core::config::RunProfile::Strict,
+        mine,
+        with_status_tool,
+    )
+    .await;
+    let (token, _) = issue_run(&env, KEY_A).await;
+    let mut c = McpClient::new(&env, "/mcp", Some(KEY_A));
+    c.run = Some(token);
+    c.initialize().await;
+    let r = c
+        .call(
+            "tools/call",
+            json!({"name": "gh__fail", "arguments": {"title": "remote"}}),
+        )
+        .await;
+    let id = approval_id(&r);
+    let h = spawn_wait(&c, 1000, &id, 30);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    other
+        .decide_approval(id.parse().unwrap(), true, "user:carol", None, now_ms())
+        .await
+        .unwrap();
+    let (r, took) = h.await.unwrap();
+    assert_eq!(
+        r["result"]["structuredContent"]["status"], "approved",
+        "{r}"
+    );
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    other.close().await;
+    let _ = std::fs::remove_file(&path);
 }

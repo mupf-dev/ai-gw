@@ -142,6 +142,43 @@ pub fn binding(run_id: Option<Id>, api_key_id: Id) -> String {
     }
 }
 
+/// Zustand eines Antrags für den Agenten (Werkzeug `approval_status`, AIGW-140) – **ohne**
+/// Argumente und ohne Angaben zu Personen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalState {
+    /// Antrag.
+    pub id: Id,
+    /// Wirksamer Zustand (abgelaufene offene/freigegebene Anträge: `expired`).
+    pub status: ApprovalStatus,
+    /// Server.
+    pub server: String,
+    /// Tool (Name beim Upstream).
+    pub tool: String,
+    /// SHA-256 der kanonischen Argumente.
+    pub args_hash: String,
+    /// Ablauf (Unix-ms).
+    pub expires_at_ms: i64,
+    /// Entschieden (Unix-ms).
+    pub decided_at_ms: Option<i64>,
+    /// Kommentar zur Entscheidung.
+    pub comment: Option<String>,
+    /// Ausgeführt (Unix-ms).
+    pub executed_at_ms: Option<i64>,
+    /// Der gebundene Lauf ist gesperrt (Not-Aus, Sperre).
+    pub run_revoked: bool,
+}
+
+/// Zeitpunkt (Unix-ms) als RFC 3339 (leer, falls nicht darstellbar).
+pub fn rfc3339_ms(ms: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
+        .ok()
+        .and_then(|t| {
+            t.format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_default()
+}
+
 /// Bestehender Antrag zu einem Aufruf (gleiche Bindung, Server, Tool, Hash).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalMatch {

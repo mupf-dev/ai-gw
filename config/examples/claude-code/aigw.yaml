@@ -23,6 +23,11 @@ mcp:
       deny_domains: ["paste.example.org"]
       # Nachdem der Lauf vertrauliche Daten gesehen hat (sensitive): nur noch interne Doku.
       allow_when_sensitive: ["docs.intern.example"]
+    # Status/Warten auf Freigaben (AIGW-140, Standard an): Long-Poll bis 60 s.
+    approval_status:
+      max_wait_secs: 60
+      max_waiters: 256
+      max_waiters_per_key: 8
   guard:
     # Ergebnisse von sensitive-Werkzeugen maskiert (PII) – Standard im Profil strict.
     sensitive_pii:

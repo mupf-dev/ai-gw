@@ -1,5 +1,8 @@
 {
   "permissions": {
+    "allow": [
+      "mcp__aigw__aigw__approval_status"
+    ],
     "deny": [
       "WebFetch",
       "WebSearch",

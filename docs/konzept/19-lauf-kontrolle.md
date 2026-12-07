@@ -379,7 +379,8 @@ Mensch (Admin-UI/-API) ──▶ approve/reject {comment} ──▶ Audit, Webho
   `_meta.aigw = {code: "approval_required", status: "pending", rule, approvalId, expiresAt}` bzw.
   `{code: "approval_rejected", status: "rejected", rule, approvalId, comment}`. Der Text sagt dem
   Modell, dass es nach der Freigabe denselben Aufruf mit identischen Argumenten wiederholen
-  soll. Die Status-Abfrage ist genau diese Wiederholung (kein Long-Poll, kein eigenes Werkzeug).
+  soll. Ist das Status-Werkzeug für den Key sichtbar (§7.7), nennt der Text es zusätzlich und
+  `_meta.aigw.statusTool = {name, endpoint}` (z. B. `aigw__approval_status`, `/mcp`).
 - Speicherfehler → JSON-RPC-Fehler `approval_unavailable` (fail closed, keine Ausführung);
   zu große Argumente → `approval_args_too_large`.
 - Die Ablehnung bleibt ein Sicherheitsereignis wie bisher (§5.4: Metrik
@@ -441,6 +442,58 @@ Team, Organisation, Subjekt, Agent, Auslöser, Server, Tool, `arguments` (kanoni
 `(binding, server, tool, args_hash) WHERE status = 'pending'`. Aufgeräumt mit den Läufen
 (`runs.retention_days`).
 
+### 7.7 Status-Werkzeug `approval_status` (AIGW-140)
+
+Statt den Aufruf blind zu wiederholen, fragt der Agent den Status seines Antrags ab bzw.
+wartet auf die Entscheidung. Werkzeug des eingebauten Servers `aigw` (§8): `aigw__approval_status`
+am aggregierten Endpunkt, `approval_status` an `/mcp/aigw`, in Claude Code
+`mcp__aigw__aigw__approval_status`.
+
+- **Eingabe:** `{"approvalId": "<uuid>", "waitSecs": 0–60}` (`waitSecs` optional, Standard 0;
+  Werte über `mcp.builtin.approval_status.max_wait_secs` werden gekürzt).
+- **Ausgabe** (`structuredContent` und `_meta.aigw` mit `code: approval_status`): `approvalId`,
+  `status` (`pending`/`approved`/`rejected`/`executed`/`expired`, wirksamer Zustand),
+  `comment`, `decidedAt`, `expiresAt`, `executedAt`, `server`, `tool`, `argsHash`, `hint`,
+  `waitedMs`. **Keine Argumente**, keine Personenangaben. Der Hinweis bei `approved` lautet
+  „identischen Aufruf jetzt wiederholen“, bei `rejected` „nicht wiederholen“.
+- **Long-Poll:** Ist der Antrag `pending` und `waitSecs > 0`, antwortet das Werkzeug bei der
+  Entscheidung (bzw. Ausführung, Ablauf) sofort, sonst nach `waitSecs` mit `pending`.
+  Geweckt wird über Weckrufe des Speichers: im eigenen Prozess direkt, zwischen Instanzen über
+  Postgres `NOTIFY aigw_approval, '<id>'` (in der Transaktion von Entscheidung, Verbrauch und
+  Sperre; eigene `LISTEN`-Verbindung mit Neuaufbau). Zusätzlich fragt der Wartende im Takt
+  `poll_interval_ms` (Standard 1 s) selbst ab – ohne Postgres und bei Verbindungsausfall gilt
+  nur dieser Weg.
+- **Abbruch:** Trennt der Client die Verbindung bzw. sendet `notifications/cancelled`, endet das
+  Warten sofort. Sperre oder Not-Aus des Laufs wecken (die Lauf-ID ist ebenfalls ein Weckruf)
+  und beenden das Warten mit `isError`, `_meta.aigw.code = run_revoked`.
+- **Ressourcen:** höchstens `max_waiters` (Standard 256) Wartende je Instanz und
+  `max_waiters_per_key` (8) je API-Key; darüber antwortet das Werkzeug ohne Warten mit dem
+  aktuellen Status und dem Hinweis, später erneut abzufragen. Jeder Aufruf zählt als eine
+  Anfrage gegen die Limits des Keys; seine `concurrency` belegt er bis zur Antwort.
+- **Zugriff:** nur Anträge **derselben Bindung** (§7.1): gleicher Lauf bzw. ohne Laufkennung
+  gleicher API-Key. Fremde und unbekannte IDs erhalten dieselbe Antwort
+  `approval_not_found` (kein Existenz-Leak). Die Abfrage `WHERE id = $1 AND binding = $2`
+  prüft das in der Datenbank.
+- **Einstufung:** fest `internal`/`read`; das Werkzeug löst **nie** selbst eine Freigabe aus
+  (auch nicht im Profil `strict` oder über eine `require-approval`-Richtlinie) und funktioniert
+  bei `tainted` und `sensitive`. Sperren (`deny`-Richtlinie, `requireRun`) gelten weiter.
+- **Ausführung unverändert:** Das Werkzeug liest nur. Ausgeführt wird ausschließlich durch die
+  Wiederholung des identischen Aufrufs – genau einmal (§7.2).
+- **Sichtbarkeit:** eingeschaltet (`mcp.builtin.approval_status.enabled`, Standard an), Server
+  `aigw` vorhanden und per `McpGrant` mit `approval_status` freigegeben. Nur dann nennt die
+  Antwort `approval_required` das Werkzeug. Ohne Lauf-Kontrolle (`runs.enabled: false`) gibt
+  es keine Anträge; das Werkzeug antwortet dann mit `approval_unavailable`.
+- Request-Log, Metriken und Zeitleiste wie bei jedem Werkzeug (`server = aigw`,
+  `tool = approval_status`).
+
+| Feld (`mcp.builtin.approval_status`) | Standard | Bedeutung |
+|---|---|---|
+| `enabled` | `true` | Werkzeug anbieten |
+| `max_wait_secs` | `60` | Obergrenze für `waitSecs` (0–300) |
+| `max_waiters` | `256` | gleichzeitig Wartende je Instanz |
+| `max_waiters_per_key` | `8` | gleichzeitig Wartende je API-Key und Instanz |
+| `poll_interval_ms` | `1000` | Fallback-Abfrage während des Wartens (100–10000) |
+
 ## 8. Eingebautes Egress-Werkzeug `web_fetch` (AIGW-133)
 
 ### Zweck
@@ -462,7 +515,10 @@ freigegeben, begrenzt und protokolliert.
 - **Standard: aus.** Das Werkzeug gibt es nur, wenn der Betreiber es in der
   Startkonfiguration einschaltet (`mcp.builtin.web_fetch.enabled: true`) – wie bei stdio
   genügt kein Admin-Recht, um ausgehende Abrufe zu ermöglichen. Ohne Freischaltung listet der
-  Server `aigw` keine Werkzeuge (`tools/call` → `404 tool_not_found`).
+  Server `aigw` `web_fetch` nicht (`tools/call` → `404 tool_not_found`).
+- Zweites Werkzeug: `approval_status` (§7.7, AIGW-140) – nur lesend, fest `internal`/`read`,
+  Standard an (`mcp.builtin.approval_status.enabled`); erreichbar ebenfalls nur über eine
+  `McpGrant` des Servers `aigw`.
 - `settings` des Servers: nur `timeoutMs` (zusätzliches Zeitlimit je Aufruf); keine
   Zugangsdaten.
 
@@ -907,8 +963,8 @@ Zeitleiste kamen mit AIGW-139 (§14.5).
 - Kurzes Zeitfenster zwischen Not-Aus und gleichzeitig ausgestellter Kennung (Ausstellung
   wenige Millisekunden vor dem Not-Aus, Eintrag danach) – Gegenmittel: Key sperren.
 - Läufe in GitOps sind bewusst kein Ressourcentyp (Laufzeitdaten); Freigabeanträge ebenso.
-- Freigaben: Long-Poll/Status-Werkzeug für Agenten (heute: identischen Aufruf wiederholen),
-  Argumente optional im Webhook (heute bewusst nicht), mehrstufige Freigaben (zwei Personen).
+- Freigaben: Argumente optional im Webhook (heute bewusst nicht), mehrstufige Freigaben (zwei
+  Personen).
 
 ## 13. Tests
 
@@ -934,6 +990,14 @@ Zeitleiste kamen mit AIGW-139 (§14.5).
 - `aigw-admin/tests/approvals_api.rs` (SQLite, Postgres): Liste/Filter/Cursor, Detail,
   Kommentar-Prüfung, Vier-Augen-Prinzip (Subjekt, Inhaber, Admin-Key als zweite Person),
   `409` bei Doppelentscheidung und gesperrtem Lauf, Audit, Webhook, Metrik.
+- `aigw-proxy/tests/mcp.rs` (AIGW-140, `approval_status_*`): Status-Werkzeug sichtbar mit
+  fester Einstufung, Hinweis in `approval_required`, Abfrage ohne Argumente, Warten →
+  Freigabe weckt sofort, keine Ausführung und kein neuer Antrag durch das Werkzeug, Zeitlimit,
+  Ablehnung mit Kommentar, fremder Lauf/fremder Key/unbekannte ID gleich „nicht gefunden“,
+  Sperre beendet das Warten; Entscheidung über einen zweiten Store (andere Instanz) weckt über
+  die Fallback-Abfrage. `aigw-store/tests/approvals.rs`: Status nur in der Bindung, Weckrufe
+  bei Entscheidung und Sperre, Postgres `LISTEN` zwischen zwei Stores. Unit: Eingabe,
+  Darstellung, Warteplätze.
 - `ui/e2e/tests/aigw132.spec.js`: Antrag über `/mcp` (eingebautes `web_fetch`), Seite
   „Freigaben“ mit Hash und Vier-Augen-Hinweis, Freigabe mit Kommentar, genau einmal
   ausgeführt, „Erledigt“-Filter; Einstufung im MCP-Server-Formular.

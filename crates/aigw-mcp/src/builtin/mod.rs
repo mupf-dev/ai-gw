@@ -11,12 +11,13 @@
 //! (`mcp.builtin.*`, jedes Werkzeug standardmäßig aus) – kein Admin-Recht genügt, um
 //! ausgehende Abrufe einzuschalten.
 //!
-//! Werkzeuge: [`web_fetch`].
+//! Werkzeuge: [`web_fetch`], [`approval_status`] (AIGW-140).
 
+pub mod approval_status;
 pub mod html;
 pub mod web_fetch;
 
-use aigw_core::config::McpBuiltinConfig;
+use aigw_core::config::{ApprovalStatusConfig, McpBuiltinConfig};
 use serde_json::{Value, json};
 
 use crate::client::{ClientError, ServerStatus};
@@ -44,6 +45,16 @@ pub fn classification_meta() -> Value {
     json!({ "aigw/source": WEB_FETCH_SOURCE, "aigw/effect": WEB_FETCH_EFFECT })
 }
 
+/// Feste Einstufung eines eingebauten Werkzeugs (Quelle, Wirkung): `web_fetch` =
+/// `untrusted`/`egress`, `approval_status` = `internal`/`read` (AIGW-140). Unbekannte Namen
+/// erhalten die Einstufung von `web_fetch` (konservativ).
+pub fn classification(tool: &str) -> (&'static str, &'static str) {
+    match tool {
+        approval_status::TOOL => (approval_status::SOURCE, approval_status::EFFECT),
+        _ => (WEB_FETCH_SOURCE, WEB_FETCH_EFFECT),
+    }
+}
+
 /// Kontext eines Aufrufs – **Andockstelle AIGW-131 (Laufzustand):** Der Proxy setzt hier den
 /// Zustand des Laufs (Run-Token), sobald es ihn gibt. Bis dahin immer
 /// `CallCtx::default()` (nicht `sensitive`).
@@ -58,6 +69,8 @@ pub struct CallCtx {
 #[derive(Debug, Clone, Default)]
 pub struct Builtins {
     web_fetch: Option<WebFetch>,
+    /// `approval_status` (AIGW-140), falls eingeschaltet.
+    approval_status: Option<ApprovalStatusConfig>,
 }
 
 impl Builtins {
@@ -73,7 +86,19 @@ impl Builtins {
         } else {
             None
         };
-        Ok(Self { web_fetch })
+        let approval_status = cfg
+            .approval_status
+            .enabled
+            .then(|| cfg.approval_status.clone());
+        Ok(Self {
+            web_fetch,
+            approval_status,
+        })
+    }
+
+    /// Einstellungen von `approval_status`, falls eingeschaltet (AIGW-140).
+    pub fn approval_status(&self) -> Option<&ApprovalStatusConfig> {
+        self.approval_status.as_ref()
     }
 
     /// `web_fetch`, falls eingeschaltet.
@@ -83,13 +108,22 @@ impl Builtins {
 
     /// Ist überhaupt ein Werkzeug eingeschaltet?
     pub fn any_enabled(&self) -> bool {
-        self.web_fetch.is_some()
+        self.web_fetch.is_some() || self.approval_status.is_some()
     }
 
     /// Liste für `tools/list` (andere Listen sind leer).
     pub fn list(&self, kind: ListKind) -> Vec<Value> {
         match kind {
-            ListKind::Tools => self.web_fetch.iter().map(WebFetch::descriptor).collect(),
+            ListKind::Tools => self
+                .web_fetch
+                .iter()
+                .map(WebFetch::descriptor)
+                .chain(
+                    self.approval_status
+                        .iter()
+                        .map(|c| approval_status::descriptor(c.max_wait_secs)),
+                )
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -107,6 +141,14 @@ impl Builtins {
             .unwrap_or_else(|| json!({}));
         match (tool, &self.web_fetch) {
             (web_fetch::TOOL, Some(w)) => Ok(w.call(&args, ctx).await),
+            // Lesen und Warten übernimmt der Proxy (Bindung, Datenbank); ohne Lauf-Kontrolle
+            // (`runs.enabled: false`) gibt es keine Anträge.
+            (approval_status::TOOL, _) if self.approval_status.is_some() => {
+                Ok(approval_status::tool_error(
+                    "approval_unavailable",
+                    "Freigaben sind auf diesem Gateway nicht aktiv (runs.enabled).",
+                ))
+            }
             _ => Err(ClientError::Rpc(RpcError::gateway(
                 INVALID_PARAMS,
                 404,

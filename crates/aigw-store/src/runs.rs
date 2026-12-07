@@ -569,7 +569,10 @@ impl Store {
         ev.actor = Some(actor.to_owned());
         ev.data = Some(serde_json::json!({"reason": reason, "scope": "run"}));
         event_query(&ev)?.execute(&mut tx).await?;
+        // AIGW-140: Wartende des Laufs wecken (Warten endet).
+        self.notify_signal(&mut tx, id).await?;
         tx.commit().await?;
+        self.signal_local(id);
         Ok(Some(true))
     }
 
@@ -611,8 +614,12 @@ impl Store {
             ev.actor = Some(actor.to_owned());
             ev.data = Some(serde_json::json!({"reason": reason, "scope": scope}));
             event_query(&ev)?.execute(&mut tx).await?;
+            self.notify_signal(&mut tx, *run).await?;
         }
         tx.commit().await?;
+        for run in &ids {
+            self.signal_local(*run);
+        }
         Ok(ids)
     }
 }
@@ -850,5 +857,26 @@ impl RunStore for Store {
                 .await
                 .map_err(err)
         })
+    }
+
+    fn approval_state<'a>(
+        &'a self,
+        id: Id,
+        binding: &'a str,
+        now_ms: i64,
+    ) -> BoxFuture<'a, Result<Option<aigw_core::approvals::ApprovalState>, String>> {
+        Box::pin(async move {
+            Store::approval_state(self, id, binding, now_ms)
+                .await
+                .map_err(err)
+        })
+    }
+
+    fn approval_signals(&self) -> Option<tokio::sync::broadcast::Receiver<Id>> {
+        Some(self.subscribe_approval_signals())
+    }
+
+    fn spawn_signal_listener(&self) -> Option<tokio::task::JoinHandle<()>> {
+        self.spawn_approval_listener()
     }
 }

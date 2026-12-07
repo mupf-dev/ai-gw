@@ -81,7 +81,7 @@ Ressourcen [`resources.yaml`](../../config/examples/claude-code/resources.yaml) 
 |---|---|---|---|
 | `tickets` | `internal` / `write` | `get_comments` → `untrusted`/`read`; `get_*`, `list_*`, `search_*` → `read` | Ticketsystem: interne Daten, Kommentare Dritter sind fremde Inhalte |
 | `crm` | `sensitive` / `read` | `create_*`, `update_*` → `write` | Kundendaten: nach dem Lesen kein Abfluss mehr |
-| `aigw` (eingebaut) | fest `untrusted` / `egress` | – | `web_fetch` |
+| `aigw` (eingebaut) | fest `untrusted` / `egress` | `approval_status` fest `internal` / `read` | `web_fetch`, Status von Freigaben |
 
 Ohne Einstufung gilt `untrusted` + `write` – konservativ.
 
@@ -291,9 +291,21 @@ Helfers, aber keinen Egress (kein Proxy – die Firewall sperrt).
    Ticket, ohne Argumente) mit Link `/admin/approvals?id=…`.
 3. Ein **zweiter Mensch** (nicht der Entwickler = Subjekt, nicht der Key-Inhaber) prüft
    Argumente und SHA-256 in der Admin-UI „Freigaben“ und gibt frei oder lehnt ab.
-4. Der Entwickler sagt Claude Code „Freigabe erteilt, bitte erneut ausführen“. Der
-   **identische** Aufruf läuft genau einmal (mit den gespeicherten Argumenten); geänderte
-   Argumente ergeben einen neuen Antrag, ein weiterer identischer Aufruf ebenfalls.
+4. Claude Code wartet mit `mcp__aigw__aigw__approval_status`
+   (`{"approvalId": "…", "waitSecs": 60}`, AIGW-140) auf die Entscheidung – die Antwort
+   `approval_required` nennt das Werkzeug. Bei `approved` wiederholt es den **identischen**
+   Aufruf; er läuft genau einmal (mit den gespeicherten Argumenten). Geänderte Argumente
+   ergeben einen neuen Antrag, ein weiterer identischer Aufruf ebenfalls. Bei `rejected` sieht
+   es den Kommentar und wiederholt nicht. Ohne das Werkzeug genügt weiterhin „Freigabe
+   erteilt, bitte erneut ausführen“.
+
+Das Status-Werkzeug liest nur (fest `internal`/`read`), sieht nur Anträge des eigenen Laufs und
+löst selbst nie eine Freigabe aus. Freigegeben wird es in
+[`resources.yaml`](../../config/examples/claude-code/resources.yaml) (`McpGrant` `agents-web`:
+`approval_status`); [`managed-settings.json`](../../config/examples/claude-code/managed-settings.json)
+erlaubt es ohne Rückfrage (`permissions.allow: ["mcp__aigw__aigw__approval_status"]`), damit
+das Warten den Entwickler nicht unterbricht. Grenzen: `mcp.builtin.approval_status` in
+`aigw.yaml` (Standard 60 s, 256 Wartende je Instanz, 8 je Key).
 
 Harmlose Schreibaktionen (`add_comment`) laufen ohne Freigabe, Löschen nie.
 

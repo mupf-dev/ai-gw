@@ -1119,12 +1119,66 @@ impl InjectionAction {
 pub struct McpBuiltinConfig {
     /// `web_fetch`: Webseiten über das Gateway lesen.
     pub web_fetch: WebFetchConfig,
+    /// `approval_status`: Status eines Freigabeantrags abfragen bzw. darauf warten (AIGW-140).
+    pub approval_status: ApprovalStatusConfig,
 }
 
 impl McpBuiltinConfig {
     /// Prüft die Einstellungen (Startabbruch bei Fehlern).
     pub fn validate(&self) -> std::result::Result<(), String> {
-        self.web_fetch.validate()
+        self.web_fetch.validate()?;
+        self.approval_status.validate()
+    }
+}
+
+/// `mcp.builtin.approval_status` (AIGW-140): Agenten fragen den Status eines eigenen
+/// Freigabeantrags ab bzw. warten darauf (Long-Poll). Nur lesend, nur Anträge derselben
+/// Bindung (Lauf bzw. API-Key). Siehe `docs/konzept/19-lauf-kontrolle.md` §7.7.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ApprovalStatusConfig {
+    /// Werkzeug anbieten (zusätzlich braucht es den `McpServer` `aigw` und eine `McpGrant`).
+    pub enabled: bool,
+    /// Obergrenze für `waitSecs` (größere Werte werden gekürzt; 0 = nie warten).
+    pub max_wait_secs: u64,
+    /// Höchstzahl gleichzeitig wartender Aufrufe je Instanz (weitere antworten sofort).
+    pub max_waiters: u32,
+    /// Höchstzahl gleichzeitig wartender Aufrufe je API-Key und Instanz.
+    pub max_waiters_per_key: u32,
+    /// Abstand der Fallback-Abfrage während des Wartens (ms); `NOTIFY` weckt früher.
+    pub poll_interval_ms: u64,
+}
+
+impl Default for ApprovalStatusConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_wait_secs: 60,
+            max_waiters: 256,
+            max_waiters_per_key: 8,
+            poll_interval_ms: 1000,
+        }
+    }
+}
+
+impl ApprovalStatusConfig {
+    /// Prüft die Grenzen.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.max_wait_secs > 300 {
+            return Err("mcp.builtin.approval_status.max_wait_secs: 0–300".into());
+        }
+        if !(1..=100_000).contains(&self.max_waiters) {
+            return Err("mcp.builtin.approval_status.max_waiters: 1–100000".into());
+        }
+        if self.max_waiters_per_key == 0 || self.max_waiters_per_key > self.max_waiters {
+            return Err(
+                "mcp.builtin.approval_status.max_waiters_per_key: 1 bis max_waiters".into(),
+            );
+        }
+        if !(100..=10_000).contains(&self.poll_interval_ms) {
+            return Err("mcp.builtin.approval_status.poll_interval_ms: 100–10000".into());
+        }
+        Ok(())
     }
 }
 
@@ -2433,6 +2487,41 @@ counters:
             WebFetchConfig {
                 content_types: vec!["text".into()],
                 ..WebFetchConfig::default()
+            },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn approval_status_config_defaults_and_validation() {
+        let a = ApprovalStatusConfig::default();
+        assert!(a.enabled);
+        assert_eq!(a.max_wait_secs, 60);
+        a.validate().unwrap();
+        let c = Config::from_yaml(
+            "mcp:\n  builtin:\n    approval_status:\n      max_wait_secs: 30\n      max_waiters: 10\n",
+        )
+        .unwrap();
+        assert_eq!(c.mcp.builtin.approval_status.max_wait_secs, 30);
+        c.mcp.builtin.validate().unwrap();
+        for bad in [
+            ApprovalStatusConfig {
+                max_wait_secs: 301,
+                ..ApprovalStatusConfig::default()
+            },
+            ApprovalStatusConfig {
+                max_waiters: 0,
+                ..ApprovalStatusConfig::default()
+            },
+            ApprovalStatusConfig {
+                max_waiters: 4,
+                max_waiters_per_key: 5,
+                ..ApprovalStatusConfig::default()
+            },
+            ApprovalStatusConfig {
+                poll_interval_ms: 50,
+                ..ApprovalStatusConfig::default()
             },
         ] {
             assert!(bad.validate().is_err(), "{bad:?}");

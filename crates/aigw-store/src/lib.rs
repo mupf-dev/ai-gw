@@ -152,6 +152,8 @@ pub struct Store {
     pub(crate) pool: Pool,
     /// Zuletzt in diesem Prozess committete `config_version` (Auslöser für den Reloader).
     commits: Arc<watch::Sender<i64>>,
+    /// Weckrufe für auf Freigaben Wartende (AIGW-140): Antrag bzw. gesperrter Lauf.
+    pub(crate) approval_signals: Arc<tokio::sync::broadcast::Sender<aigw_core::resource::Id>>,
 }
 
 /// Migrationssatz für SQLite (`migrations/sqlite/`): (Version, Beschreibung, SQL).
@@ -449,6 +451,9 @@ impl Store {
         Ok(Self {
             pool,
             commits: Arc::new(watch::Sender::new(0)),
+            approval_signals: Arc::new(tokio::sync::broadcast::Sender::new(
+                approvals::SIGNAL_BUFFER,
+            )),
         })
     }
 

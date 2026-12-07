@@ -683,6 +683,29 @@ pub trait RunStore: Send + Sync + fmt::Debug + 'static {
         request_id: &'a str,
         now_ms: i64,
     ) -> BoxFuture<'a, Result<Option<String>, String>>;
+
+    /// Zustand eines Antrags **derselben Bindung** (AIGW-140, Werkzeug `approval_status`):
+    /// `None`, wenn er nicht existiert oder zu einer anderen Bindung gehört (kein
+    /// Existenz-Leak).
+    fn approval_state<'a>(
+        &'a self,
+        id: Id,
+        binding: &'a str,
+        now_ms: i64,
+    ) -> BoxFuture<'a, Result<Option<crate::approvals::ApprovalState>, String>>;
+
+    /// Weckrufe für Wartende (AIGW-140): ID eines Antrags, dessen Zustand sich geändert hat,
+    /// bzw. eines gesperrten Laufs. Kommen aus diesem Prozess und – bei Postgres – über
+    /// `LISTEN` von anderen Instanzen; verpasste Rufe holt die Fallback-Abfrage nach.
+    fn approval_signals(&self) -> Option<tokio::sync::broadcast::Receiver<Id>> {
+        None
+    }
+
+    /// Startet den Empfang der Weckrufe anderer Instanzen (Postgres `LISTEN`); `None`, wenn
+    /// das Backend keinen hat.
+    fn spawn_signal_listener(&self) -> Option<tokio::task::JoinHandle<()>> {
+        None
+    }
 }
 
 #[cfg(test)]

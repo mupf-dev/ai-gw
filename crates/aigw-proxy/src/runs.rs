@@ -1016,14 +1016,32 @@ impl RunService {
     pub fn spawn(self: &Arc<Self>) -> RunTask {
         let me = Arc::clone(self);
         let every = Duration::from_millis(self.settings.sync_interval_ms.max(100));
-        RunTask(Some(tokio::spawn(async move {
+        let mut tasks = vec![tokio::spawn(async move {
             let mut tick = tokio::time::interval(every);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 tick.tick().await;
                 me.sync().await;
             }
-        })))
+        })];
+        // AIGW-140: Weckrufe anderer Instanzen für Wartende (Postgres `LISTEN`).
+        tasks.extend(self.store.spawn_signal_listener());
+        RunTask(tasks)
+    }
+
+    /// Zustand eines Antrags derselben Bindung (AIGW-140, `approval_status`); `None` bei
+    /// unbekannter oder fremder ID.
+    pub async fn approval_state(
+        &self,
+        id: Id,
+        binding: &str,
+    ) -> Result<Option<aigw_core::approvals::ApprovalState>, String> {
+        self.store.approval_state(id, binding, now_ms()).await
+    }
+
+    /// Weckrufe für Wartende (Antrag geändert, Lauf gesperrt), falls der Speicher sie liefert.
+    pub fn approval_signals(&self) -> Option<tokio::sync::broadcast::Receiver<Id>> {
+        self.store.approval_signals()
     }
 }
 
@@ -1246,11 +1264,11 @@ fn approval_payload(a: &aigw_core::approvals::NewApproval) -> serde_json::Value 
 
 /// Hintergrund-Abgleich; endet beim Fallenlassen.
 #[derive(Debug)]
-pub struct RunTask(Option<tokio::task::JoinHandle<()>>);
+pub struct RunTask(Vec<tokio::task::JoinHandle<()>>);
 
 impl Drop for RunTask {
     fn drop(&mut self) {
-        if let Some(h) = self.0.take() {
+        for h in self.0.drain(..) {
             h.abort();
         }
     }

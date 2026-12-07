@@ -412,6 +412,14 @@ fn claude_code_example_files_are_consistent() {
         );
     }
     let settings = read("managed-settings.json");
+    // AIGW-140: Status-Werkzeug (nur lesend) ohne Rückfrage.
+    assert!(
+        settings["permissions"]["allow"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "mcp__aigw__aigw__approval_status")
+    );
     let deny: Vec<&str> = settings["permissions"]["deny"]
         .as_array()
         .unwrap()
@@ -747,6 +755,18 @@ egress:
     assert!(tool_text(&r).contains("Freigabe ausstehend"), "{}", r.json);
     let approval = meta["approvalId"].as_str().unwrap().to_owned();
     assert_eq!(fake.count("create_issue"), 0);
+    // AIGW-140: Antwort nennt das Status-Werkzeug; Status abfragen statt blind wiederholen.
+    assert_eq!(
+        meta["statusTool"]["name"], "aigw__approval_status",
+        "{}",
+        r.json
+    );
+    let status = |r: &Reply| r.json["result"]["structuredContent"]["status"].clone();
+    let r = mcp
+        .call("aigw__approval_status", json!({"approvalId": approval}))
+        .await;
+    assert_eq!(status(&r), "pending", "{}", r.json);
+    assert_eq!(fake.count("create_issue"), 0);
     // Freigabe durch einen zweiten Menschen (Bootstrap-Admin ≠ Subjekt alice).
     let r = http
         .json(
@@ -758,6 +778,19 @@ egress:
         .await;
     assert_eq!(r.status, 200, "{}", r.json);
     assert_eq!(r.json["status"], "approved");
+    let r = mcp
+        .call(
+            "aigw__approval_status",
+            json!({"approvalId": approval, "waitSecs": 5}),
+        )
+        .await;
+    assert_eq!(status(&r), "approved", "{}", r.json);
+    assert!(tool_text(&r).contains("identischen Aufruf jetzt wiederholen"));
+    assert_eq!(
+        fake.count("create_issue"),
+        0,
+        "Status-Werkzeug führt nie aus"
+    );
     // Identischer Aufruf (andere Schlüsselreihenfolge) → genau einmal ausgeführt.
     let r = mcp
         .call(

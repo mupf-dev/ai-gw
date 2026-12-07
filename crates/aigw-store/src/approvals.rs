@@ -12,17 +12,28 @@
 //!
 //! Jeder Zustandswechsel eines Antrags mit Lauf schreibt ein Lauf-Ereignis
 //! (`approval-requested`, `approval-decided`, `approval-executed`) in derselben Transaktion.
+//!
+//! Warten auf eine Entscheidung (AIGW-140, Werkzeug `approval_status`): [`Store::approval_state`]
+//! liest einen Antrag nur innerhalb seiner Bindung; Entscheidung, Verbrauch und Sperren eines
+//! Laufs senden einen Weckruf ([`Store::subscribe_approval_signals`]) – im eigenen Prozess
+//! direkt, bei Postgres zusätzlich `NOTIFY aigw_approval` in derselben Transaktion (andere
+//! Instanzen: [`Store::spawn_approval_listener`]).
 
 use std::fmt::Write as _;
 
-use aigw_core::approvals::{ApprovalMatch, ApprovalStatus, NewApproval};
+use aigw_core::approvals::{ApprovalMatch, ApprovalState, ApprovalStatus, NewApproval};
 use aigw_core::resource::Id;
 use aigw_core::runs::{RunEvent, RunEventKind};
 use uuid::Uuid;
 
-use crate::db::{DbRow, Q, Val};
+use crate::db::{DbRow, Q, Tx, Val};
 use crate::runs::{RunScope, event_query};
-use crate::{Store, StoreError};
+use crate::{Backend, Store, StoreError};
+
+/// Postgres-Kanal der Weckrufe für Wartende (Nutzlast: ID des Antrags bzw. Laufs).
+pub const SIGNAL_CHANNEL: &str = "aigw_approval";
+/// Puffer der Weckrufe im Prozess (Überlauf: Wartende lesen neu, nichts geht verloren).
+pub const SIGNAL_BUFFER: usize = 1024;
 
 /// Ein Freigabeantrag (Admin-API).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -338,6 +349,7 @@ impl Store {
         .fetch_one(&mut tx)
         .await?;
         let args = r.text("arguments")?;
+        self.notify_signal(&mut tx, id).await?;
         if let Some(run) = r.opt_uuid("run_id")? {
             let mut ev = RunEvent::new(run, RunEventKind::ApprovalExecuted, now_ms);
             ev.server = Some(r.text("server")?);
@@ -350,6 +362,7 @@ impl Store {
             event_if_run(&ev)?.execute(&mut tx).await?;
         }
         tx.commit().await?;
+        self.signal_local(id);
         Ok(Some(args))
     }
 
@@ -509,6 +522,7 @@ impl Store {
             tx.commit().await?;
             return Ok(DecideOutcome::NotPending(current));
         }
+        self.notify_signal(&mut tx, id).await?;
         if let Some(run) = current.run_id {
             let mut ev = RunEvent::new(run, RunEventKind::ApprovalDecided, now_ms);
             ev.server = Some(current.server.clone());
@@ -522,6 +536,127 @@ impl Store {
             event_if_run(&ev)?.execute(&mut tx).await?;
         }
         tx.commit().await?;
+        self.signal_local(id);
         Ok(DecideOutcome::Decided(current))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Status und Weckrufe für Wartende (AIGW-140)
+// ---------------------------------------------------------------------------------------------
+
+impl Store {
+    /// Zustand eines Antrags **derselben Bindung** (`run:<id>` bzw. `key:<id>`); fremde oder
+    /// unbekannte IDs → `None`. Ohne Argumente und Personenangaben; mit dem Sperrzustand des
+    /// gebundenen Laufs.
+    pub async fn approval_state(
+        &self,
+        id: Id,
+        binding: &str,
+        now_ms: i64,
+    ) -> Result<Option<ApprovalState>, StoreError> {
+        let r = Q::new(
+            "SELECT a.id, a.status, a.server, a.tool, a.args_hash, a.expires_at, a.decided_at, \
+             a.decision_comment, a.executed_at, r.revoked_at \
+             FROM tool_approval a LEFT JOIN run r ON r.id = a.run_id \
+             WHERE a.id = $1 AND a.binding = $2",
+        )
+        .bind(Val::uuid(id))
+        .bind(Val::text(binding))
+        .fetch_optional(&self.pool)
+        .await?;
+        r.map(|r| {
+            let expires_at_ms = r.ms("expires_at")?;
+            Ok(ApprovalState {
+                id: r.uuid("id")?,
+                status: status_of(&r)?.effective(expires_at_ms, now_ms),
+                server: r.text("server")?,
+                tool: r.text("tool")?,
+                args_hash: r.text("args_hash")?,
+                expires_at_ms,
+                decided_at_ms: r.opt_ms("decided_at")?,
+                comment: r.opt_text("decision_comment")?,
+                executed_at_ms: r.opt_ms("executed_at")?,
+                run_revoked: r.opt_ms("revoked_at")?.is_some(),
+            })
+        })
+        .transpose()
+    }
+
+    /// Abonnement auf Weckrufe (ID eines geänderten Antrags bzw. gesperrten Laufs). Alle Klone
+    /// eines `Store` teilen den Kanal; andere Instanzen kommen über
+    /// [`Store::spawn_approval_listener`] dazu.
+    pub fn subscribe_approval_signals(&self) -> tokio::sync::broadcast::Receiver<Id> {
+        self.approval_signals.subscribe()
+    }
+
+    /// Weckruf im eigenen Prozess (nach dem Commit).
+    pub(crate) fn signal_local(&self, id: Id) {
+        // Ohne Abonnenten schlägt das Senden fehl – dann wartet niemand.
+        let _ = self.approval_signals.send(id);
+    }
+
+    /// Postgres: `NOTIFY aigw_approval, '<id>'` in der Transaktion (zugestellt erst nach dem
+    /// Commit und nur bei Erfolg).
+    pub(crate) async fn notify_signal(&self, tx: &mut Tx, id: Id) -> Result<(), StoreError> {
+        if self.backend() == Backend::Postgres {
+            Q::new("SELECT pg_notify($1, $2)")
+                .bind(Val::text(SIGNAL_CHANNEL))
+                .bind(Val::text(id.to_string()))
+                .execute(tx)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Lauscht (nur Postgres) auf `NOTIFY aigw_approval` anderer Instanzen und gibt die Rufe an
+    /// [`Store::subscribe_approval_signals`] weiter. Eigene Verbindung, Neuaufbau mit Backoff;
+    /// während eines Ausfalls wecken die Fallback-Abfragen der Wartenden. `None` bei SQLite.
+    pub fn spawn_approval_listener(&self) -> Option<tokio::task::JoinHandle<()>> {
+        let crate::db::Pool::Postgres(pool) = &self.pool else {
+            return None;
+        };
+        let listen_pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect_lazy_with(pool.connect_options().as_ref().clone());
+        let signals = std::sync::Arc::clone(&self.approval_signals);
+        Some(tokio::spawn(async move {
+            let mut backoff = std::time::Duration::from_millis(250);
+            loop {
+                match sqlx::postgres::PgListener::connect_with(&listen_pool).await {
+                    Ok(mut l) => match l.listen(SIGNAL_CHANNEL).await {
+                        Ok(()) => {
+                            backoff = std::time::Duration::from_millis(250);
+                            loop {
+                                match l.try_recv().await {
+                                    Ok(Some(n)) => {
+                                        if let Ok(id) = Uuid::parse_str(n.payload()) {
+                                            let _ = signals.send(id);
+                                        }
+                                    }
+                                    Ok(None) => {
+                                        tracing::warn!(
+                                            "LISTEN {SIGNAL_CHANNEL}: Verbindung verloren, verbinde neu"
+                                        );
+                                    }
+                                    Err(e) => {
+                                        tracing::warn!(error = %e, "LISTEN {SIGNAL_CHANNEL} fehlgeschlagen");
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "LISTEN {SIGNAL_CHANNEL} fehlgeschlagen");
+                        }
+                    },
+                    Err(e) => {
+                        tracing::warn!(error = %e, "Listener-Verbindung für Freigaben fehlgeschlagen");
+                    }
+                }
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(std::time::Duration::from_secs(30));
+            }
+        }))
     }
 }

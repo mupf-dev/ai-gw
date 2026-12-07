@@ -134,6 +134,29 @@ private Ziele nur aus `allow_private_targets` (unabhängig von `admin.allow_priv
 Keine Cookies oder Client-Header. Alle Felder:
 [19-lauf-kontrolle.md](../konzept/19-lauf-kontrolle.md) „Eingebautes web_fetch“.
 
+### Status von Freigaben (`mcp.builtin.approval_status`, AIGW-140)
+
+Werkzeug `approval_status` des eingebauten Servers `aigw` (`aigw__approval_status` am
+aggregierten Endpunkt): Agenten fragen den Status eines **eigenen** Freigabeantrags ab bzw.
+warten darauf (Long-Poll), statt den Aufruf blind zu wiederholen. Standard **an** (nur lesend,
+fest `internal`/`read`); sichtbar wird es erst mit dem `McpServer` `aigw` und einer `McpGrant`
+mit `approval_status`. Wirkt nur mit `runs.enabled`.
+
+```yaml
+mcp:
+  builtin:
+    approval_status:
+      enabled: true            # Werkzeug anbieten
+      max_wait_secs: 60        # Obergrenze für waitSecs (0–300; größere Werte werden gekürzt)
+      max_waiters: 256         # gleichzeitig Wartende je Instanz (darüber: Antwort ohne Warten)
+      max_waiters_per_key: 8   # gleichzeitig Wartende je API-Key und Instanz
+      poll_interval_ms: 1000   # Fallback-Abfrage (100–10000); NOTIFY weckt sofort
+```
+
+ENV z. B. `AIGW_MCP__BUILTIN__APPROVAL_STATUS__MAX_WAIT_SECS=30`. Mehrere Instanzen: Postgres
+`LISTEN aigw_approval` weckt Wartende sofort, sonst spätestens nach `poll_interval_ms`. Ablauf
+und Rechte: [19-lauf-kontrolle.md](../konzept/19-lauf-kontrolle.md) §7.7.
+
 ### Prüfung von Tool-Argumenten und -Ergebnissen (`mcp.guard`, AIGW-134)
 
 Plugin-Bindungen mit `spec.mcp` (Server-/Tool-Muster) prüfen Argumente und Ergebnisse von

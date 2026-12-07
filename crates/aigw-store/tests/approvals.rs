@@ -303,9 +303,124 @@ async fn run(store: Store) {
     assert!(store.get_approval(a.id).await.unwrap().is_none());
 }
 
+/// AIGW-140: Status nur innerhalb der Bindung, Weckrufe bei Entscheidung, Verbrauch und
+/// Sperre. `b`: zweite Instanz (eigener Store auf derselben Datenbank) – bei Postgres über
+/// `LISTEN`, sonst `None`.
+async fn status_and_signals(a: Store, b: Option<Store>) {
+    let key = new_id();
+    let r = new_run(key);
+    let run_id = r.claims.run_id;
+    a.create_run(&r).await.unwrap();
+    let now = ms();
+    let binding = format!("run:{run_id}");
+    let x = approval(Some(run_id), key, &json!({"t": "status"}), now);
+    a.open_approval(&x, now).await.unwrap();
+
+    // Nur dieselbe Bindung sieht den Antrag – ohne Argumente.
+    let s = a
+        .approval_state(x.id, &binding, now)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.status, ApprovalStatus::Pending);
+    assert_eq!(s.args_hash, x.args_hash);
+    assert!(!s.run_revoked);
+    assert!(
+        a.approval_state(x.id, &format!("key:{key}"), now)
+            .await
+            .unwrap()
+            .is_none(),
+        "an den Lauf gebunden, nicht an den Key"
+    );
+    assert!(
+        a.approval_state(x.id, &format!("run:{}", new_id()), now)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        a.approval_state(new_id(), &binding, now)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    // Wirksamer Zustand: nach Ablauf `expired`.
+    let s = a
+        .approval_state(x.id, &binding, x.expires_at_ms + 1)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.status, ApprovalStatus::Expired);
+
+    // Weckrufe im eigenen Prozess.
+    let mut local = a.subscribe_approval_signals();
+    a.decide_approval(x.id, false, "user:carol", Some("nein"), now + 1)
+        .await
+        .unwrap();
+    assert_eq!(local.recv().await.unwrap(), x.id);
+    let s = a
+        .approval_state(x.id, &binding, now + 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.status, ApprovalStatus::Rejected);
+    assert_eq!(s.comment.as_deref(), Some("nein"));
+    assert!(s.decided_at_ms.is_some());
+
+    // Zweite Instanz: Weckruf über NOTIFY/LISTEN.
+    if let Some(b) = b {
+        let listener = b.spawn_approval_listener().unwrap();
+        let mut remote = b.subscribe_approval_signals();
+        let mut got = false;
+        for i in 0..40 {
+            let y = approval(Some(run_id), key, &json!({"t": "remote", "i": i}), now);
+            a.open_approval(&y, now).await.unwrap();
+            a.decide_approval(y.id, true, "user:carol", None, now + 1)
+                .await
+                .unwrap();
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(250);
+            while let Ok(Ok(sig)) = tokio::time::timeout_at(deadline, remote.recv()).await {
+                if sig == y.id {
+                    got = true;
+                    break;
+                }
+            }
+            if got {
+                break;
+            }
+        }
+        listener.abort();
+        assert!(got, "kein Weckruf über LISTEN");
+    }
+
+    // Sperre des Laufs weckt (ID des Laufs) und wird im Status gemeldet.
+    a.revoke_run(run_id, "user:test", None, now + 3)
+        .await
+        .unwrap();
+    let mut seen = false;
+    while let Ok(sig) = local.try_recv() {
+        seen |= sig == run_id;
+    }
+    assert!(seen, "Sperre ohne Weckruf");
+    let s = a
+        .approval_state(x.id, &binding, now + 4)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(s.run_revoked);
+}
+
 #[tokio::test]
 async fn sqlite_in_memory() {
     run(Store::connect("sqlite::memory:").await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn sqlite_status_and_signals() {
+    let s = Store::connect("sqlite::memory:").await.unwrap();
+    s.migrate().await.unwrap();
+    assert!(s.spawn_approval_listener().is_none());
+    status_and_signals(s, None).await;
 }
 
 #[tokio::test]
@@ -322,6 +437,11 @@ async fn postgres() {
         .unwrap();
     let (prefix, _) = base.rsplit_once('/').expect("URL mit Datenbankpfad");
     run(Store::connect(&format!("{prefix}/{db}")).await.unwrap()).await;
+    let a = Store::connect(&format!("{prefix}/{db}")).await.unwrap();
+    let b = Store::connect(&format!("{prefix}/{db}")).await.unwrap();
+    status_and_signals(a.clone(), Some(b.clone())).await;
+    a.close().await;
+    b.close().await;
     sqlx::query(AssertSqlSafe(format!("DROP DATABASE {db} WITH (FORCE)")))
         .execute(&admin)
         .await

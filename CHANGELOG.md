@@ -9,6 +9,19 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ### Hinzugefügt
 
+- **Warten auf Freigaben** (AIGW-140): eingebautes Werkzeug `aigw__approval_status`
+  (Server `aigw`, fest `internal`/`read`) – Agenten fragen den Status eines eigenen
+  Freigabeantrags ab (`{approvalId, waitSecs?}`) bzw. warten bis zur Entscheidung (Long-Poll,
+  höchstens `mcp.builtin.approval_status.max_wait_secs`, Standard 60 s), statt den Aufruf
+  blind zu wiederholen. Ausgabe ohne Argumente (Status, Kommentar, Zeiten, Tool, Hash,
+  Hinweis). Nur Anträge desselben Laufs bzw. Keys (fremde IDs: „nicht gefunden“). Weckrufe im
+  Prozess und über Postgres `NOTIFY aigw_approval` (Entscheidung, Ausführung, Sperre),
+  Fallback-Abfrage `poll_interval_ms`; Sperre/Not-Aus und Client-Abbruch beenden das Warten;
+  Warteplätze je Instanz und Key begrenzt (`max_waiters`, `max_waiters_per_key`). Die Antwort
+  `approval_required` nennt das Werkzeug (`_meta.aigw.statusTool`), wenn der Key es sehen
+  darf. Claude-Code-Beispiel: Freigabe `approval_status` und Erlaubnisregel
+  `mcp__aigw__aigw__approval_status`. Keine Migration.
+
 - **Claude-Code-Anbindung** (AIGW-137): Rezept `docs/betrieb/rezept-claude-code.md` mit
   Beispieldateien `config/examples/claude-code/` (`managed-mcp.json` mit `headersHelper`,
   `managed-settings.json`, Helfer-Skripte, Tool-Gateway-Konfiguration, Einstufungen,

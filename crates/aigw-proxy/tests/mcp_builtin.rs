@@ -230,7 +230,14 @@ async fn start_runs(
         ..ProxyState::mock()
     };
     let cfg = McpConfig {
-        builtin: McpBuiltinConfig { web_fetch: fetch },
+        builtin: McpBuiltinConfig {
+            web_fetch: fetch,
+            // `approval_status` (AIGW-140) testet tests/mcp.rs; hier nur web_fetch.
+            approval_status: aigw_core::config::ApprovalStatusConfig {
+                enabled: false,
+                ..Default::default()
+            },
+        },
         ..McpConfig::default()
     };
     // Upstream-Regeln der übrigen MCP-Server: streng (wirken nicht auf web_fetch).
