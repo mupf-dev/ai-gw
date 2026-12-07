@@ -42,6 +42,30 @@ const SCENES = [
   // AIGW-139: Läufe und Lauf-Detail mit Zeitleiste (Mock-Daten inkl. unbekannter Ereignisart).
   { name: 'laeufe', path: '/runs', vp: ['desktop', 'schmal'] },
   { name: 'lauf-detail', path: '/runs/0190c0de-1111-7000-8000-000000000001', full: true, vp: ['desktop', 'schmal'] },
+  // AIGW-141: Freigaben (offener Antrag, Entscheidungsdialog) und MCP-Server mit Einstufung für die Website.
+  { name: 'freigaben', path: '/approvals', vp: ['desktop', 'schmal'] },
+  {
+    name: 'freigabe-dialog',
+    path: '/approvals',
+    vp: ['desktop'],
+    act: async (page) => {
+      await page.getByTestId('approval-approve').click();
+      await page.getByTestId('approval-comment').fill('Diff geprüft, nur Draft-PR – ok.');
+    },
+  },
+  {
+    name: 'mcp-einstufung',
+    path: '/mcp',
+    vp: ['desktop'],
+    act: async (page) => {
+      await expect(page.getByTestId('mcp-table')).toContainText('jira');
+      await page.getByRole('button', { name: 'Aktionen für jira' }).click();
+      await page.getByRole('menuitem', { name: 'Bearbeiten' }).click();
+      const editor = page.getByTestId('mcp-classification-editor');
+      await expect(editor).toBeVisible();
+      await editor.scrollIntoViewIfNeeded();
+    },
+  },
   {
     name: 'log-detail',
     path: '/logs',
