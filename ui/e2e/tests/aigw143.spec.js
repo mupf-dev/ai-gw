@@ -187,7 +187,9 @@ test('Läufe: Laufkennung ausstellen – einmal sichtbar, auf der Datenebene gü
   await gotoReal(page, '/runs');
   await page.getByTestId('runs-issue').click();
   const form = page.getByTestId('run-issue-form');
-  await pick(page, form, 'Team', TEAM);
+  // Optionale Felder: Label „Team (optional)“.
+  await form.getByRole('combobox', { name: /^Team/ }).click();
+  await page.getByRole('option', { name: TEAM, exact: true }).click();
   await form.getByRole('combobox', { name: 'API-Key', exact: true }).click();
   await page.getByRole('option', { name: new RegExp(key) }).click();
   await form.getByLabel('Agent').fill(`e143-agent-${RUN}`);
