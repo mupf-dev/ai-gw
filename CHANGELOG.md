@@ -7,7 +7,12 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
-## [0.2.0] – 2026-12-07
+## [0.2.1] – 2026-12-08
+
+Erstes veröffentlichtes Release nach 0.1.0. Der Tag `v0.2.0` wurde gesetzt, aber nicht
+veröffentlicht: Der Release-Lauf brach in der CI-Prüfung der Kubernetes-Manifeste ab, weil
+`scripts/k8s-check.sh` den Image-Tag `0.1.0` fest erwartete (jetzt aus `appVersion` des Charts).
+0.2.1 enthält den Stand von 0.2.0 plus diese Korrektur.
 
 ### Hinzugefügt
 
@@ -552,6 +557,6 @@ Vorabständen):
 
 - GitOps-Manifeste: höchstens 1 024 YAML-Dokumente je Datei.
 
-[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.2.0
+[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.2.1
 [0.1.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.1.0

@@ -42,7 +42,7 @@ und Prüfung (SHA256SUMS, SBOM, `gh attestation verify`):
 **Binary** (linux amd64/arm64, Admin-UI eingebettet, glibc ≥ 2.34):
 
 ```bash
-V=0.2.0; A=amd64                                              # oder arm64
+V=0.2.1; A=amd64                                              # oder arm64
 curl -fLO https://github.com/mupf-dev/ai-gw/releases/download/v$V/ai-gw-$V-linux-$A.tar.gz
 curl -fLO https://github.com/mupf-dev/ai-gw/releases/download/v$V/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing && tar -xzf ai-gw-$V-linux-$A.tar.gz
@@ -51,7 +51,7 @@ AIGW_MASTER_KEY="$(cat master-key)" ./ai-gw-$V-linux-$A/aigw serve \
   -c ai-gw-$V-linux-$A/config/aigw.example.yaml               # SQLite ./aigw.db, :4000/:4001
 ```
 
-**Container-Image** (Multi-Arch, distroless, nicht-root): `ghcr.io/mupf-dev/ai-gw:0.2.0`
+**Container-Image** (Multi-Arch, distroless, nicht-root): `ghcr.io/mupf-dev/ai-gw:0.2.1`
 (auch `0.1`, `latest`) – Start wie im Schnellstart unten, nur mit diesem Image statt
 `ai-gw:dev`.
 

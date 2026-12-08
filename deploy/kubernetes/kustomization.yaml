@@ -18,4 +18,4 @@ resources:
 images:
   - name: ai-gw
     newName: registry.example.org/ai-gw
-    newTag: 0.2.0
+    newTag: 0.2.1
