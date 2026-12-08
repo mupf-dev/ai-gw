@@ -827,14 +827,16 @@ export async function mockFetch(req: Request): Promise<Response> {
     if (parts[0] === 'config:apply') return json(200, applyPlan(text, url.searchParams));
     store();
     if (parts[0] === 'playground') return playground(parts[1], text, url.searchParams);
-    if (['runs', 'runs:revoke-all', 'approvals', 'mcp-servers', 'mcp-servers:status', 'secrets'].includes(parts[0])) {
-      const { approvalsMock, mcpMock, runsMock } = await import('./runs');
+    if (['runs', 'runs:revoke-all', 'approvals', 'mcp-servers', 'mcp-servers:status', 'secrets', 'tool-policies', 'plugin-bindings', 'mcp-grants'].includes(parts[0])) {
+      const { approvalsMock, mcpMock, policyMock, runsMock } = await import('./runs');
       const r =
         parts[0] === 'approvals'
           ? approvalsMock(req.method, parts, url.searchParams, text)
           : parts[0].startsWith('mcp-servers') || parts[0] === 'secrets'
             ? mcpMock(req.method, parts)
-            : runsMock(req.method, parts, url.searchParams, text);
+            : ['tool-policies', 'plugin-bindings', 'mcp-grants'].includes(parts[0])
+              ? policyMock(req.method, parts)
+              : runsMock(req.method, parts, url.searchParams, text);
       if (r) {
         if (r.text !== undefined) return new Response(r.text, { status: r.status, headers: { 'Content-Type': r.type ?? 'text/plain' } });
         if (r.status >= 400) return new Response(JSON.stringify(r.body ?? {}), { status: r.status, headers: { 'Content-Type': 'application/problem+json' } });

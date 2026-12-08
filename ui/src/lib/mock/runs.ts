@@ -279,6 +279,30 @@ const mcpObj = (m: Obj): Obj => {
   return { apiVersion: 'aigw/v1', kind: 'McpServer', metadata: { name, labels: {} }, spec: { transport: 'streamable-http', enabled: true, ...spec } };
 };
 
+// ------------------------------------------------------------ Phase-16-Felder (AIGW-143, nur lesen)
+const POLICIES: Obj[] = [
+  { name: 'tainted-write-github', spec: { scope: { level: 'team', target: 'platform' }, action: 'require-approval', servers: ['github'], appliesTo: ['mcp'], when: { runTainted: true, effect: ['write', 'egress'] }, description: 'Schreibende GitHub-Tools in tainted Läufen nur nach Freigabe' } },
+  { name: 'crm-only-in-run', spec: { scope: { level: 'global' }, action: 'block-reject', servers: ['crm'], when: { requireRun: true }, description: 'CRM-Tools nur innerhalb eines Laufs' } },
+  { name: 'block-shell', spec: { scope: { level: 'global' }, action: 'block-strip', tools: ['*shell*', '!*_readonly'], locked: true } },
+];
+const BINDINGS: Obj[] = [{ name: 'crm-pii-tools', spec: { scope: { level: 'team', target: 'support' }, plugin: 'pii', order: 10, config: { action: 'mask', direction: 'both' }, mcp: { servers: ['crm', '!crm-test'], tools: ['get_*'] } } }];
+const GRANTS: Obj[] = [
+  { name: 'platform-github', spec: { server: 'github', subject: { level: 'team', target: 'platform' }, tools: [], requireRun: true } },
+  { name: 'support-crm', spec: { server: 'crm', subject: { level: 'team', target: 'support' }, tools: ['get_*', 'search_*'] } },
+];
+const KIND_OF: Record<string, string> = { 'tool-policies': 'ToolPolicy', 'plugin-bindings': 'PluginBinding', 'mcp-grants': 'McpGrant' };
+const LISTS: Record<string, Obj[]> = { 'tool-policies': POLICIES, 'plugin-bindings': BINDINGS, 'mcp-grants': GRANTS };
+const resObj = (kind: string, o: Obj, i: number): Obj => ({ id: `0190c0de-5555-7000-8000-${String(i + 1).padStart(12, '0')}`, apiVersion: 'aigw/v1', kind: KIND_OF[kind], metadata: { name: o.name, labels: {} }, spec: o.spec });
+
+/** Tool-Richtlinien (when/appliesTo), Plugin-Bindungen mit spec.mcp und MCP-Freigaben mit requireRun – nur lesen. */
+export function policyMock(method: string, parts: string[]): MockResult | null {
+  const list = LISTS[parts[0]];
+  if (!list || method !== 'GET') return null;
+  if (!parts[1]) return { status: 200, body: { items: list.map((o, i) => resObj(parts[0], o, i)) } };
+  const i = list.findIndex((x) => x.name === parts[1]);
+  return i < 0 ? null : { status: 200, body: resObj(parts[0], list[i], i), headers: { ETag: `"mock-${parts[0]}-${parts[1]}"` } };
+}
+
 /** MCP-Server (Liste, Einzelabruf mit ETag, Verbindungszustand); Schreiben bleibt im Mock gesperrt. */
 export function mcpMock(method: string, parts: string[]): MockResult | null {
   if (method !== 'GET') return null;
@@ -300,6 +324,18 @@ export function runsMock(method: string, parts: string[], q: URLSearchParams, te
     const hit = runs().filter((r) => r.status === 'active' && ((b.team && r.team === b.team) || (b.apiKey && r.apiKey === b.apiKey)));
     for (const r of hit) Object.assign(r, { status: 'revoked', revokedAt: iso(Date.now()), revokedBy: 'mock', revokeReason: b.reason ?? null });
     return { status: 200, body: { revoked: hit.length, runIds: hit.map((r) => r.id) } };
+  }
+  if (!id && method === 'POST') {
+    // AIGW-143: Laufkennung durch Admins ausstellen (Mock: zufällige, unsignierte Kennung).
+    const b = JSON.parse(text || '{}') as Obj;
+    if (!b.apiKey) return { status: 422, body: { type: 'urn:aigw:problem:validation-failed', title: 'Ungültige Eingabe', status: 422, code: 'validation-failed', detail: 'apiKey: Pflichtfeld' } };
+    const trigger = { kind: b.trigger?.kind ?? 'manual', ref: b.trigger?.ref ?? null, trusted: b.trigger?.trusted ?? (b.trigger?.kind ?? 'manual') === 'manual' };
+    const now = Date.now();
+    const runId = RID(100 + runs().length);
+    const expires = now + (b.ttlSecs ?? 8 * 3600) * 1000;
+    runs().unshift({ ...runs()[0], id: runId, status: 'active', apiKey: b.apiKey, agent: b.agent ?? null, subject: b.subject ?? null, trigger, createdAt: iso(now), expiresAt: iso(expires), tainted: !trigger.trusted, taintedAt: trigger.trusted ? null : iso(now), sensitive: false, toolCalls: 0, llmCalls: 0, denied: 0, lastCallAt: null, revokedAt: null, revokedBy: null, revokeReason: null, traceId: hex(runId) });
+    const rnd = Array.from(crypto.getRandomValues(new Uint8Array(24)), (x) => x.toString(16).padStart(2, '0')).join('');
+    return { status: 201, body: { runId, token: `aigwr1.mock.${rnd}`, header: 'x-aigw-run', expiresAt: iso(expires), tainted: !trigger.trusted } };
   }
   if (!id) {
     const items = runs().filter((r) => {

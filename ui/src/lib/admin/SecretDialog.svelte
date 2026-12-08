@@ -13,8 +13,18 @@
     title,
     description,
     snippet,
+    note,
+    noun,
     ondone,
-  }: { secret?: string | null; title: string; description?: string; snippet?: { title: string; code: string } | null; ondone?: () => void } = $props();
+  }: {
+    secret?: string | null;
+    title: string;
+    description?: string;
+    snippet?: { title: string; code: string } | null;
+    note?: string;
+    noun?: string;
+    ondone?: () => void;
+  } = $props();
   let confirmed = $state(false);
   let open = $state(false);
   $effect(() => {
@@ -31,7 +41,7 @@
 
 {#if secret}
   <Dialog bind:open {title} {description} dismissible={false} size="lg" testid="key-created-dialog">
-    <SecretReveal {secret} bind:confirmed />
+    <SecretReveal {secret} {note} {noun} bind:confirmed />
     {#if snippet}
       <div class="mt-4"><CodeBlock lang="bash" title={snippet.title} code={snippet.code} /></div>
     {/if}

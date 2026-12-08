@@ -7,6 +7,23 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **Lauf-Kontrolle in der Admin-UI vollständig bearbeitbar** (AIGW-143): Tool-Richtlinien mit
+  Bedingungen (`when`: Lauf tainted/sensitive, Laufkennung, Wirkung/Quelle der Einstufung) und
+  `appliesTo`; Plugin-Bindungen für Tool-Aufrufe über `/mcp` (`spec.mcp`); `requireRun` an
+  MCP-Freigaben; Config-Export mit Art `ToolPolicy`.
+- **Laufkennung durch Admins ausstellen** (AIGW-143): `POST /admin/api/v1/runs` (für einen
+  gewählten API-Key; Rechte wie Sperren, auditiert ohne Kennung) und Aktion „Laufkennung
+  ausstellen“ auf der Seite „Läufe“ – die Kennung wird einmal angezeigt. API/CLI-Weg
+  (`POST /v1/runs`, `aigw run-token`) unverändert.
+
+### Behoben
+
+- Admin-UI: Bearbeiten einer Tool-Richtlinie verwarf `when`/`appliesTo`, Bearbeiten einer
+  MCP-Freigabe verwarf `requireRun`. Formulare übernehmen jetzt die geladene Spec und
+  überschreiben nur ihre Felder.
+
 ## [0.2.1] – 2026-12-08
 
 Erstes veröffentlichtes Release nach 0.1.0. Der Tag `v0.2.0` wurde gesetzt, aber nicht

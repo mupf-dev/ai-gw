@@ -344,6 +344,46 @@ pub struct RevokeAllRuns {
     pub reason: Option<String>,
 }
 
+/// Laufkennung durch einen Admin ausstellen (AIGW-143) – wie `POST /v1/runs`, aber für einen
+/// gewählten API-Key statt mit dem Key selbst.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct IssueRunInput {
+    /// API-Key (Name), für den die Kennung gilt (Pflicht; der Agent sendet sie zusammen mit
+    /// diesem Key).
+    pub api_key: String,
+    /// Name des Agenten (≤ 128 Zeichen).
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// Mensch, in dessen Auftrag der Lauf läuft (≤ 256; Zuordnung, keine Anmeldung).
+    #[serde(default)]
+    pub subject: Option<String>,
+    /// Auslöser (Standard `manual`, vertrauenswürdig; sonst startet der Lauf `tainted`).
+    #[serde(default)]
+    pub trigger: aigw_core::runs::RunTrigger,
+    /// Gültigkeit in Sekunden (Standard `runs.default_ttl_secs`, höchstens `runs.max_ttl_secs`,
+    /// nie länger als der Key).
+    #[serde(default)]
+    pub ttl_secs: Option<u64>,
+}
+
+/// Ausgestellte Laufkennung. `token` wird **nur hier** herausgegeben und nicht gespeichert.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct IssuedRunInfo {
+    /// Lauf.
+    #[schema(value_type = String, format = Uuid)]
+    pub run_id: Id,
+    /// Laufkennung (Wert für den Header).
+    pub token: String,
+    /// Header-Name (`x-aigw-run`).
+    pub header: String,
+    /// Ablauf (RFC 3339).
+    pub expires_at: String,
+    /// Lauf startet als `tainted` (Auslöser nicht vertrauenswürdig).
+    pub tainted: bool,
+}
+
 /// Ergebnis des Not-Aus.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -715,6 +755,140 @@ pub(crate) async fn revoke_all_runs(
             run_ids: ids,
         },
     ))
+}
+
+/// Stellt eine Laufkennung für einen API-Key aus (AIGW-143). Rechte wie beim Sperren (wer den
+/// Key ändern darf); der Key muss aktiv und gültig sein. Auditiert (`kind: run`,
+/// `action: issue`, ohne Kennung). Auch im Modus „nur YAML“ erlaubt (Betrieb).
+#[utoipa::path(
+    post, path = "/admin/api/v1/runs", tag = "runs",
+    request_body(content = IssueRunInput, description = "Key, Agent, Subjekt, Auslöser, Gültigkeit"),
+    responses(
+        (status = 201, description = "Ausgestellt (Kennung nur in dieser Antwort)", body = IssuedRunInfo),
+        (status = 400, description = "Ungültiger Body", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Nicht angemeldet", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Keine Berechtigung", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "Lauf-Kontrolle ausgeschaltet (`runs.enabled`)", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "Unbekannter, gesperrter oder abgelaufener Key; ungültige Angaben", body = Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []))
+)]
+pub(crate) async fn issue_run(
+    State(st): St,
+    Extension(p): Extension<Principal>,
+    body: Result<Json<IssueRunInput>, JsonRejection>,
+) -> ApiResult {
+    use aigw_core::resource::{ApiKeyState, OrganizationSpec};
+    use std::sync::Arc;
+    let Json(req) = body?;
+    let Some(runs) = st.runs.clone() else {
+        return Err(Problem::not_found(
+            "Lauf-Kontrolle ist ausgeschaltet (runs.enabled)",
+        ));
+    };
+    let key = match st.store.get_api_key(&req.api_key).await {
+        Ok(key) => key,
+        Err(aigw_store::StoreError::NotFound { .. }) => {
+            return Err(Problem::invalid(format!(
+                "apiKey: unbekannter Key {:?}",
+                req.api_key
+            )));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let rbac = crate::resources::key_target(&st.store, &key.spec).await?;
+    p.require_on(Permission::Write, &rbac)?;
+    if key.status.state != ApiKeyState::Active {
+        return Err(Problem::invalid(format!(
+            "apiKey: Key {:?} ist nicht aktiv",
+            req.api_key
+        )));
+    }
+    if key
+        .spec
+        .expires_at
+        .is_some_and(|e| e <= OffsetDateTime::now_utc())
+    {
+        return Err(Problem::invalid(format!(
+            "apiKey: Key {:?} ist abgelaufen",
+            req.api_key
+        )));
+    }
+    let team = match &key.spec.team {
+        Some(t) => Some(Arc::new(st.store.get::<TeamSpec>(t).await?)),
+        None => None,
+    };
+    let organization = Some(Arc::new(
+        st.store
+            .get::<OrganizationSpec>(&key.spec.organization)
+            .await?,
+    ));
+    let (org_name, team_name) = (key.spec.organization.clone(), key.spec.team.clone());
+    let key_name = key.metadata.name.clone();
+    let expires_at = key.spec.expires_at;
+    let auth = aigw_proxy::auth::AuthContext {
+        key: Some(Arc::new(aigw_core::snapshot::KeyCtx {
+            key,
+            team,
+            organization,
+            expires_at,
+        })),
+        ..aigw_proxy::auth::AuthContext::default()
+    };
+    let trigger = req.trigger.clone();
+    let issued = runs
+        .issue(
+            &auth,
+            aigw_proxy::runs::IssueRequest {
+                agent: req.agent.clone(),
+                subject: req.subject.clone(),
+                trigger: req.trigger,
+                ttl_secs: req.ttl_secs,
+            },
+        )
+        .await
+        .map_err(|e| match e.kind {
+            aigw_core::ir::ErrorKind::InvalidRequest => Problem::invalid(e.message),
+            _ => {
+                tracing::error!(error = %e.message, "Laufkennung (Admin) fehlgeschlagen");
+                Problem::internal()
+            }
+        })?;
+    st.store
+        .record_audit_event_scoped(
+            &AuditEvent {
+                actor: p.actor().to_owned(),
+                action: "issue".into(),
+                kind: "run".into(),
+                object_id: Some(issued.run_id),
+                object_name: Some(key_name.clone()),
+                details: Some(serde_json::json!({
+                    "runId": issued.run_id, "apiKey": key_name, "agent": req.agent,
+                    "subject": req.subject, "trigger": trigger, "expiresAt": issued.expires_at,
+                    "tainted": issued.tainted,
+                })),
+            },
+            Some(org_name.as_str()),
+            team_name.as_deref(),
+        )
+        .await?;
+    tracing::info!(run_id = %issued.run_id, actor = p.actor(), "Laufkennung durch Admin ausgestellt");
+    let mut res = json_with(
+        StatusCode::CREATED,
+        None,
+        &IssuedRunInfo {
+            run_id: issued.run_id,
+            token: issued.token,
+            header: issued.header.to_owned(),
+            expires_at: issued.expires_at,
+            tainted: issued.tainted,
+        },
+    );
+    res.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    Ok(res)
 }
 
 /// Span „run.revoke“ im Trace des Laufs (AIGW-139): Sperren erscheinen im SIEM neben den
@@ -1122,7 +1296,7 @@ pub(crate) async fn export_run_trace(
 pub(crate) fn router() -> axum::Router<crate::AdminState> {
     use axum::routing::{get, post};
     axum::Router::new()
-        .route(RUNS_PATH, get(list_runs))
+        .route(RUNS_PATH, get(list_runs).post(issue_run))
         .route("/admin/api/v1/runs:revoke-all", post(revoke_all_runs))
         .route("/admin/api/v1/runs/{id}", get(get_run))
         .route("/admin/api/v1/runs/{id}/trace", get(get_run_trace))

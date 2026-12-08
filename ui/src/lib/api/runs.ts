@@ -3,7 +3,7 @@
 //
 // Läufe der Lauf-Kontrolle (AIGW-129/131) und ihre Zeitleiste (AIGW-139): Liste mit Suche/Filtern, Detail,
 // Zeitleiste aus Lauf-Ereignissen und Request-Log (paginiert, Filter nach Art), Export JSON/NDJSON,
-// Sperren einzeln und Not-Aus je Key/Team.
+// Sperren einzeln und Not-Aus je Key/Team, Ausstellen durch Admins (AIGW-143).
 import { api, listPage, unwrap, type Page, type Schemas } from './client';
 
 export type Run = Schemas['Run'];
@@ -49,6 +49,9 @@ export const runTraceExport = (id: string, format: 'json' | 'ndjson', kind?: str
 
 export const revokeRun = (id: string, reason?: string) =>
   unwrap<Run>(api.POST('/admin/api/v1/runs/{id}/revoke', { params: { path: { id } }, body: { reason: reason || null } }));
+
+/** Laufkennung für einen API-Key ausstellen (Admin, AIGW-143); `token` steht nur in dieser Antwort. */
+export const issueRun = (body: Schemas['IssueRunInput']) => unwrap<Schemas['IssuedRunInfo']>(api.POST('/admin/api/v1/runs', { body }));
 
 export const revokeAllRuns = (target: { apiKey: string } | { team: string }, reason?: string) =>
   unwrap<Schemas['RevokeAllResult']>(api.POST('/admin/api/v1/runs:revoke-all', { body: { ...target, reason: reason || null } }));

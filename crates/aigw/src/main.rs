@@ -472,6 +472,8 @@ fn serve(
                 .with_workload_issuers(
                     config.auth.jwt.issuers.iter().map(|i| i.name.clone()).collect(),
                 )
+                // AIGW-143: Laufkennung durch Admins ausstellen (dieselbe Lauf-Kontrolle).
+                .with_run_service(run_service.clone())
                 // AIGW-132: Entscheidungen über Freigabeanträge (Metrik, `approval.decided`).
                 .with_approval_hooks(aigw_admin::ApprovalHooks {
                     metrics: run_service.as_ref().map(|r| r.metrics()),

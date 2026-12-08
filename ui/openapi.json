@@ -9284,6 +9284,94 @@
             "session": []
           }
         ]
+      },
+      "post": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Stellt eine Laufkennung für einen API-Key aus (AIGW-143). Rechte wie beim Sperren (wer den\nKey ändern darf); der Key muss aktiv und gültig sein. Auditiert (`kind: run`,\n`action: issue`, ohne Kennung). Auch im Modus „nur YAML“ erlaubt (Betrieb).",
+        "operationId": "issue_run",
+        "requestBody": {
+          "description": "Key, Agent, Subjekt, Auslöser, Gültigkeit",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueRunInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Ausgestellt (Kennung nur in dieser Antwort)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedRunInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ungültiger Body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Keine Berechtigung",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Lauf-Kontrolle ausgeschaltet (`runs.enabled`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unbekannter, gesperrter oder abgelaufener Key; ungültige Angaben",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/admin/api/v1/runs/{id}": {
@@ -16555,6 +16643,81 @@
           }
         }
       },
+      "IssueRunInput": {
+        "type": "object",
+        "description": "Laufkennung durch einen Admin ausstellen (AIGW-143) – wie `POST /v1/runs`, aber für einen\ngewählten API-Key statt mit dem Key selbst.",
+        "required": [
+          "apiKey"
+        ],
+        "properties": {
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name des Agenten (≤ 128 Zeichen)."
+          },
+          "apiKey": {
+            "type": "string",
+            "description": "API-Key (Name), für den die Kennung gilt (Pflicht; der Agent sendet sie zusammen mit\ndiesem Key)."
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Mensch, in dessen Auftrag der Lauf läuft (≤ 256; Zuordnung, keine Anmeldung)."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/RunTrigger",
+            "description": "Auslöser (Standard `manual`, vertrauenswürdig; sonst startet der Lauf `tainted`)."
+          },
+          "ttlSecs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Gültigkeit in Sekunden (Standard `runs.default_ttl_secs`, höchstens `runs.max_ttl_secs`,\nnie länger als der Key).",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "IssuedRunInfo": {
+        "type": "object",
+        "description": "Ausgestellte Laufkennung. `token` wird **nur hier** herausgegeben und nicht gespeichert.",
+        "required": [
+          "runId",
+          "token",
+          "header",
+          "expiresAt",
+          "tainted"
+        ],
+        "properties": {
+          "expiresAt": {
+            "type": "string",
+            "description": "Ablauf (RFC 3339)."
+          },
+          "header": {
+            "type": "string",
+            "description": "Header-Name (`x-aigw-run`)."
+          },
+          "runId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Lauf."
+          },
+          "tainted": {
+            "type": "boolean",
+            "description": "Lauf startet als `tainted` (Auslöser nicht vertrauenswürdig)."
+          },
+          "token": {
+            "type": "string",
+            "description": "Laufkennung (Wert für den Header)."
+          }
+        }
+      },
       "Kpi": {
         "type": "object",
         "description": "Eine KPI mit Vergleich.",
@@ -19925,6 +20088,31 @@
           "request-log",
           "run"
         ]
+      },
+      "RunTrigger": {
+        "type": "object",
+        "description": "Auslöser eines Laufs.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TriggerKind",
+            "description": "Art (`ticket`, `mail`, `webhook`, `manual`; Standard `manual`)."
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bezug, z. B. Ticket-Schlüssel oder Message-ID (durchsuchbar, keine Inhalte)."
+          },
+          "trusted": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Stammt der Auslöser aus vertrauenswürdiger Quelle? `false` → der Lauf startet als\n`tainted`. Standard: `true` nur bei `manual`, sonst `false` (konservativ)."
+          }
+        },
+        "additionalProperties": false
       },
       "RunTriggerInfo": {
         "type": "object",

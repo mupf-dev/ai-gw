@@ -134,6 +134,11 @@ nicht am Pförtner vorbei ins Netz kommt.
   nur ein **zusätzliches** Signal – es kann Regeln verschärfen, nie lockern.
 - Weitere Prüfungen per `PluginBinding.spec.mcp` (z. B. `content-safety` auf Ergebnisse).
 
+Alle Richtlinien und Bindungen dieses Rezepts sind YAML (`aigw config apply`) **und** in der
+Admin-UI bearbeitbar (AIGW-143: „Tools → Richtlinien“ mit Bedingungen, „Guardrails“ mit „Wirkt
+auf: Tool-Aufrufe über /mcp“); Export → Import erhält `when`, `appliesTo` und `spec.mcp`
+unverändert.
+
 ## 3. Claude Code konfigurieren
 
 Verteilung zentral (MDM, Konfigurationsmanagement); Nutzer können verwaltete Dateien nicht
@@ -192,6 +197,11 @@ exec aigw run-token --agent claude-code --untrusted --include-authorization "$@"
 | `--untrusted` | Lauf startet `tainted` (für Coding-Agenten empfohlen, §7) |
 | `--timeout` | Standard **8 s** (unter dem Zeitlimit des Helfers) |
 | `--format token\|json` | nur das Token bzw. die ganze Antwort (`runId`, `expiresAt`, `tainted`) |
+
+Ohne Helfer: Laufkennung per API (`POST /v1/runs` mit dem Key) oder – für einen einzelnen,
+manuell gestarteten Lauf – in der Admin-UI unter „Läufe → Laufkennung ausstellen“
+(`POST /admin/api/v1/runs`, AIGW-143; Kennung nur einmal sichtbar). Für Claude Code bleibt
+`aigw run-token` der vorgesehene Weg.
 
 Eine **gesperrte** Kennung bleibt im Cache: Nach einem Not-Aus holt der Helfer keinen frischen
 Lauf, auch nicht beim erneuten Aufruf nach `403`. Neuer Lauf = neue Sitzung (`claude-run`) oder

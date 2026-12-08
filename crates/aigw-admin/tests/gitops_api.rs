@@ -351,6 +351,120 @@ async fn partial_export_and_issue_lines() {
     assert!(json(&b)["issues"][0]["line"].as_u64().is_some(), "{b}");
 }
 
+/// AIGW-143: Phase-16-Felder überstehen die Rundreise UI/REST → Export → Import ohne Verlust:
+/// `ToolPolicy.spec.when`/`appliesTo`, `PluginBinding.spec.mcp`, `McpGrant.spec.requireRun`,
+/// `McpServer.spec.classification`.
+#[tokio::test]
+async fn phase16_fields_survive_export_and_import() {
+    let (src, _) = app(false).await;
+    let post = |path: &'static str, body: Value| {
+        let src = src.clone();
+        async move {
+            let (s, _, b) = call(
+                &src,
+                Method::POST,
+                path,
+                Some(("application/json", body.to_string())),
+                true,
+            )
+            .await;
+            assert_eq!(s, StatusCode::CREATED, "{path}: {b}");
+        }
+    };
+    let (s, _, b) = call(
+        &src,
+        Method::POST,
+        "/admin/api/v1/config:apply",
+        Some(("application/yaml", MANIFEST.to_owned())),
+        true,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    post(
+        "/admin/api/v1/tool-policies",
+        serde_json::json!({"metadata": {"name": "tainted-write"}, "spec": {
+            "scope": {"level": "team", "target": "platform"}, "action": "require-approval",
+            "servers": ["github"], "appliesTo": ["mcp"],
+            "when": {"runTainted": true, "runSensitive": false, "requireRun": false,
+                     "effect": ["write", "egress"], "source": ["untrusted"]}}}),
+    )
+    .await;
+    post(
+        "/admin/api/v1/plugin-bindings",
+        serde_json::json!({"metadata": {"name": "crm-pii"}, "spec": {
+            "scope": {"level": "team", "target": "platform"}, "plugin": "pii", "order": 10,
+            "config": {"action": "mask"},
+            "mcp": {"servers": ["crm", "!crm-test"], "tools": ["get_*"]}}}),
+    )
+    .await;
+    post(
+        "/admin/api/v1/mcp-servers",
+        serde_json::json!({"metadata": {"name": "github"}, "spec": {
+            "url": "https://mcp.example.org/mcp",
+            "classification": {"source": "internal",
+                "rules": [{"tools": ["get_*"], "effect": "read"}]}}}),
+    )
+    .await;
+    post(
+        "/admin/api/v1/mcp-grants",
+        serde_json::json!({"metadata": {"name": "gh-platform"}, "spec": {
+            "server": "github", "subject": {"level": "team", "target": "platform"},
+            "requireRun": true}}),
+    )
+    .await;
+
+    let (s, _, yaml) = call(&src, Method::GET, "/admin/api/v1/config:export", None, true).await;
+    assert_eq!(s, StatusCode::OK);
+    for want in [
+        "runTainted",
+        "appliesTo",
+        "requireRun",
+        "crm-test",
+        "classification",
+    ] {
+        assert!(yaml.contains(want), "{want} fehlt im Export:\n{yaml}");
+    }
+
+    // Import in eine leere Instanz, dann identische Specs und identischer Export.
+    let (dst, _) = app(false).await;
+    let (s, _, b) = call(
+        &dst,
+        Method::POST,
+        "/admin/api/v1/config:apply",
+        Some(("application/yaml", yaml.clone())),
+        true,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    for path in [
+        "/admin/api/v1/tool-policies/tainted-write",
+        "/admin/api/v1/plugin-bindings/crm-pii",
+        "/admin/api/v1/mcp-servers/github",
+        "/admin/api/v1/mcp-grants/gh-platform",
+    ] {
+        let (_, _, a) = call(&src, Method::GET, path, None, true).await;
+        let (s, _, b) = call(&dst, Method::GET, path, None, true).await;
+        assert_eq!(s, StatusCode::OK, "{path}: {b}");
+        assert_eq!(json(&a)["spec"], json(&b)["spec"], "{path}");
+    }
+    let (_, _, again) = call(&dst, Method::GET, "/admin/api/v1/config:export", None, true).await;
+    assert_eq!(yaml, again);
+    // Nur Tool-Richtlinien exportierbar (Auswahl in der UI).
+    let (s, _, only) = call(
+        &src,
+        Method::GET,
+        "/admin/api/v1/config:export?kinds=ToolPolicy",
+        None,
+        true,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{only}");
+    assert!(
+        only.contains("kind: ToolPolicy") && !only.contains("kind: Team"),
+        "{only}"
+    );
+}
+
 /// F38: `If-Match` ist Pflicht – Anfragen ohne eigenen ETag schreiben hier mit `If-Match: *`
 /// (eigene Tests prüfen 428/412 ausdrücklich).
 fn with_if_match(req: axum::http::request::Builder) -> axum::http::request::Builder {

@@ -86,6 +86,14 @@ Datenebene, Anmeldung wie `/v1/*` (API-Key oder Access-Token einer Workload-/Age
 
 Antwort `201`: `{"runId", "token", "header": "x-aigw-run", "expiresAt", "tainted"}`.
 
+**Ausstellen durch Admins (AIGW-143):** `POST /admin/api/v1/runs` mit denselben Feldern plus
+`apiKey` (Name, Pflicht) – für Agenten, die `POST /v1/runs` nicht selbst aufrufen (z. B. eine
+Kennung für einen manuell gestarteten Lauf). Rechte wie beim Sperren (wer den Key ändern darf),
+nur für aktive, nicht abgelaufene Keys; auditiert (`kind: run`, `action: issue`, ohne Kennung),
+auch im Modus „nur YAML“ erlaubt (Betrieb). Die Kennung steht nur in dieser Antwort
+(`Cache-Control: no-store`). Ohne UI bleibt der Weg per API (`POST /v1/runs` mit dem Key) bzw.
+CLI `aigw run-token` (§2.5) – die UI ist nur eine Bequemlichkeit.
+
 ### 2.2 Format und Signatur
 
 `aigwr1.<schlüssel-id>.<base64url(json)>.<base64url(hmac)>` – Inhalt: `rid` (Lauf), `kid`
@@ -327,9 +335,10 @@ Weitere Metriken: `aigw_run_tokens_issued_total`,
 | GET | `/admin/api/v1/runs/{id}/trace/export` | Export `format=json|ndjson`, `kind` – auditiert |
 | POST | `/admin/api/v1/runs/{id}/revoke` | sperren `{reason?}` |
 | POST | `/admin/api/v1/runs:revoke-all` | Not-Aus `{apiKey | team, reason?}` |
+| POST | `/admin/api/v1/runs` | Laufkennung für einen Key ausstellen `{apiKey, agent?, subject?, trigger?, ttlSecs?}` (AIGW-143, §2.1) |
 
 Rechte: lesen jede Rolle im Bereich des Laufs (Team bzw. Organisation des Keys, Filter in SQL);
-sperren wer Keys dieses Bereichs ändern darf (`admin`, `org-admin`, `team-admin`).
+sperren und ausstellen wer Keys dieses Bereichs ändern darf (`admin`, `org-admin`, `team-admin`).
 
 ## 7. Freigabe schreibender Aufrufe (AIGW-132)
 
@@ -951,6 +960,25 @@ Zeitleiste kamen mit AIGW-139 (§14.5).
   Wirkung; erste passende Regel gilt). Tabelle: Spalte „Einstufung“. Transport `builtin`
   wählbar (siehe §8).
 - **Tool-Inventar:** Einstufung (`classification`) als Abzeichen bei Gateway-MCP-Tools.
+- **Tool-Richtlinien (AIGW-143):** Formular mit Abschnitt „Bedingungen (Lauf-Kontrolle)“:
+  `runTainted`, `runSensitive` (egal/ja/nein), `requireRun` (egal / nur ohne / nur mit
+  Laufkennung), Wirkung und Quelle der Einstufung (Mehrfachauswahl) und „Wirkt auf“
+  (`appliesTo`: LLM-Anfragen, `/mcp`; leer = Standard, §5.1). Tabelle: Abzeichen „wenn …“ und
+  `llm`/`mcp`. Beim Bearbeiten wird die geladene Spec übernommen und nur die Formularfelder
+  überschrieben – Felder, die das Formular nicht kennt, gehen nicht verloren (vorher fielen
+  `when`/`appliesTo` beim Speichern weg). Dasselbe Muster jetzt auch bei MCP-Servern und
+  MCP-Freigaben (dort fiel `requireRun` weg; jetzt als Feld „Laufkennung“ schaltbar, Abzeichen
+  „nur mit Laufkennung“).
+- **Plugin-Bindungen (AIGW-143):** Abschnitt „Wirkt auf“ – LLM-Anfragen oder Tool-Aufrufe über
+  `/mcp` (`spec.mcp`) mit Server- und Tool-Mustern je Zeile (`!` = Ausschluss); Hinweis bei
+  Plugin-Arten, die auf `/mcp` nicht erlaubt sind; Abzeichen `/mcp …` in der Tabelle.
+- **Config-Export:** Art „Tool-Richtlinien“ (`ToolPolicy`) auswählbar. `when`/`appliesTo`,
+  `spec.mcp`, `requireRun` und `classification` überstehen Export → Import unverändert (Test
+  `phase16_fields_survive_export_and_import`); alles bleibt per Configuration as Code steuerbar.
+- **Laufkennung ausstellen (AIGW-143):** Seite „Läufe“, Aktion für alle, die Keys ändern dürfen:
+  Team (Filter), API-Key (nur aktive), Agent, Subjekt, Auslöser mit Bezug, vertrauenswürdig
+  (Standard/ja/nein), Gültigkeit. Die Kennung wird einmal angezeigt (kopierbar, Schließen erst
+  nach Bestätigung) und danach verworfen; der Lauf erscheint sofort in der Liste.
 - **Zeitleiste im Lauf-Detail:** Freigabe-Ereignisse (`approval-requested`, `approval-decided`,
   `approval-executed`) mit eigener Farbe und Bezeichnung, Hash/Entscheidung und Sprung zur
   Freigabe (`/admin/approvals?id=…`).

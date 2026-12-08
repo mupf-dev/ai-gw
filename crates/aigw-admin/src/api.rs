@@ -71,7 +71,7 @@ use crate::{admin_keys as ak, session as s};
         crate::audit::audit_log,
         crate::audit::verify_audit_log,
         crate::mcp_status::mcp_status,
-        crate::runs::list_runs, crate::runs::get_run, crate::runs::revoke_run,
+        crate::runs::list_runs, crate::runs::issue_run, crate::runs::get_run, crate::runs::revoke_run,
         crate::runs::revoke_all_runs, crate::runs::get_run_trace, crate::runs::export_run_trace,
         crate::approvals::list_approvals, crate::approvals::get_approval,
         crate::approvals::approve, crate::approvals::reject,

@@ -16,7 +16,7 @@
   import { credentials, GUARDRAIL_PLUGINS, modelGroups, NAME_HINT, NAME_RE, pluginBindingsRes, pluginCatalog, secrets, wasmModules, type PluginBinding, type S } from '../lib/api/resources';
   import AsyncState from '../lib/admin/AsyncState.svelte';
   import ConfirmDialog from '../lib/admin/ConfirmDialog.svelte';
-  import { formErrorOf, handleError, Loader } from '../lib/admin/errors.svelte';
+  import { formErrorOf, handleError, Loader, splitList } from '../lib/admin/errors.svelte';
   import ChainView from '../lib/admin/plugins/ChainView.svelte';
   import GuardrailProfiles from '../lib/admin/plugins/GuardrailProfiles.svelte';
   import PluginConfigForm, { STRUCTURED } from '../lib/admin/plugins/PluginConfigForm.svelte';
@@ -115,7 +115,13 @@
     failMode: '',
     timeoutMs: '',
     outputRejectMode: '',
+    // AIGW-134/143: Bindung an Tool-Aufrufe über /mcp (`spec.mcp`); aus = nur LLM-Anfragen.
+    mcp: false,
+    mcpServers: '',
+    mcpTools: '',
   });
+  /** Plugin-Arten, die auf Tool-Argumente/-Ergebnisse wirken dürfen (19-lauf-kontrolle.md §9.2). */
+  const MCP_PLUGINS = ['pii', 'prompt-filter', 'prompt-leak', 'content-safety', 'link-guard', 'language', 'webhook', 'wasm'];
   /** Plugin-Konfiguration (strukturiertes Formular arbeitet direkt darauf). */
   let cfg = $state<Record<string, unknown>>({});
   /** JSON-Ansicht (Pflicht für Plugins ohne Formular). */
@@ -187,6 +193,9 @@
         failMode: s.failMode ?? '',
         timeoutMs: s.timeoutMs == null ? '' : String(s.timeoutMs),
         outputRejectMode: s.outputRejectMode ?? '',
+        mcp: !!s.mcp,
+        mcpServers: (s.mcp?.servers ?? []).join('\n'),
+        mcpTools: (s.mcp?.tools ?? []).join('\n'),
       };
       cfg = structuredClone(s.config ?? {}) as Record<string, unknown>;
       cfgText = JSON.stringify(cfg, null, 2);
@@ -206,6 +215,9 @@
     if (!Number.isInteger(order)) e.order = 'Ganze Zahl.';
     const timeout = f.timeoutMs.trim() ? Number(f.timeoutMs) : null;
     if (timeout !== null && (!Number.isInteger(timeout) || timeout < 1)) e.timeoutMs = 'Ganze Zahl ≥ 1 (Millisekunden).';
+    const mcp: S['PluginMcpTarget'] | null = f.mcp ? { ...(loaded?.spec.mcp ?? {}), servers: splitList(f.mcpServers), tools: splitList(f.mcpTools) } : null;
+    if (mcp && [...(mcp.servers ?? []), ...(mcp.tools ?? [])].some((t) => t.slice(1).includes('!'))) e.mcp = '„!“ nur am Anfang eines Musters.';
+    if (mcp && f.level === 'model-group') e.mcp = 'Tool-Aufrufe haben keine Modellgruppe – andere Ebene wählen.';
     const config = parseCfg() ?? {};
     if (!parseCfg()) e.config = 'Kein gültiges JSON-Objekt.';
     errors = e;
@@ -224,6 +236,7 @@
       timeoutMs: timeout,
       outputRejectMode: (f.outputRejectMode || null) as S['OutputRejectMode'] | null,
       config,
+      mcp,
     } as S['PluginBindingSpec'];
     busy = true;
     try {
@@ -254,9 +267,10 @@
     failMode: 'failMode',
     inherit: 'inherit',
     outputRejectMode: 'outputRejectMode',
+    mcp: 'mcp',
   };
   function fieldError(field: string, message: string): boolean {
-    const k = FIELDS[field] ?? (field.startsWith('config') ? 'config' : null);
+    const k = FIELDS[field] ?? (field.startsWith('config') ? 'config' : field.startsWith('mcp') ? 'mcp' : null);
     if (!k) return false;
     errors = { ...errors, [k]: message };
     return true;
@@ -314,6 +328,7 @@
     {#if b.spec.inherit}<Badge tone="outline">erben: {b.spec.inherit}</Badge>{/if}
     {#if b.spec.locked}<Badge tone="accent" icon="lock">gesperrt</Badge>{/if}
     {#if b.effective?.outputRejectMode}<Badge tone="outline">Ablehnung: {b.effective.outputRejectMode}</Badge>{/if}
+    {#if b.spec.mcp}<span class="contents" data-testid="binding-mcp"><Badge tone="info" mono>/mcp {[...(b.spec.mcp.servers ?? []), ...(b.spec.mcp.tools ?? [])].join(' ') || 'alle Tools'}</Badge></span>{/if}
   </span>
 {/snippet}
 {#snippet actionsCell(b: PluginBinding)}
@@ -457,6 +472,23 @@
   <Field label="Gesperrt" hint="untere Ebenen dürfen die Bindung nicht ändern/abschalten">
     {#snippet children({ id })}<Select {id} value={f.locked ? 'true' : 'false'} onchange={(v) => (f.locked = v === 'true')} items={[{ value: 'false', label: 'nein' }, { value: 'true', label: 'ja' }]} />{/snippet}
   </Field>
+  <fieldset class="flex flex-col gap-3 rounded-md border border-line p-3 sm:col-span-2" data-testid="binding-mcp-fields">
+    <legend class="px-1 text-sm font-semibold">Wirkt auf</legend>
+    <Field label="Anwendungsbereich" error={errors.mcp} hint={f.mcp ? 'Die Bindung wirkt nur noch auf passende Tool-Aufrufe über /mcp: Argumente (Anfrage) und Ergebnisse (Antwort) – nicht mehr auf LLM-Anfragen.' : 'Standard: LLM-Anfragen. Für Tool-Aufrufe über /mcp eine eigene Bindung anlegen.'}>
+      {#snippet children({ id, describedby, invalid })}<Select {id} {describedby} {invalid} value={f.mcp ? 'mcp' : 'llm'} onchange={(v) => (f.mcp = v === 'mcp')} items={[{ value: 'llm', label: 'LLM-Anfragen' }, { value: 'mcp', label: 'Tool-Aufrufe über /mcp (Argumente und Ergebnisse)' }]} />{/snippet}
+    </Field>
+    {#if f.mcp}
+      {#if !MCP_PLUGINS.includes(f.plugin.trim())}<p class="text-xs text-danger-fg">Plugin „{f.plugin}“ wirkt nicht auf Tool-Aufrufe (erlaubt: {MCP_PLUGINS.join(', ')}).</p>{/if}
+      <div class="grid gap-3 sm:grid-cols-2">
+        <Field label="MCP-Server" optional hint="Glob je Zeile, „!muster“ schließt aus; leer = alle Server">
+          {#snippet children({ id, describedby })}<textarea {id} class={[textarea, 'min-h-16 font-mono']} bind:value={f.mcpServers} aria-describedby={describedby} spellcheck="false" placeholder={'crm\n!crm-test'} data-testid="binding-mcp-servers"></textarea>{/snippet}
+        </Field>
+        <Field label="Tools" optional hint="Glob je Zeile auf „server__tool“ oder „tool“; leer = alle Tools">
+          {#snippet children({ id, describedby })}<textarea {id} class={[textarea, 'min-h-16 font-mono']} bind:value={f.mcpTools} aria-describedby={describedby} spellcheck="false" placeholder="get_*" data-testid="binding-mcp-tools"></textarea>{/snippet}
+        </Field>
+      </div>
+    {/if}
+  </fieldset>
   <div class="flex items-center gap-2 border-t border-line pt-4 sm:col-span-2">
     <h3 class="text-sm font-medium">Konfiguration</h3>
     {#if structured}

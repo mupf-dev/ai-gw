@@ -67,7 +67,8 @@ impl Env {
         body: Option<Value>,
     ) -> (StatusCode, Value) {
         let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
-        let write = matches!(method, Method::PUT | Method::PATCH | Method::DELETE);
+        let write = matches!(method, Method::PUT | Method::PATCH | Method::DELETE)
+            || path.ends_with("/suspend");
         let mut req = Request::builder()
             .method(method)
             .uri(format!("http://{}/admin/api/v1{path}", self.addr))
@@ -93,6 +94,13 @@ impl Env {
 }
 
 async fn start(store: Store) -> Env {
+    start_with(store, None).await
+}
+
+async fn start_with(
+    store: Store,
+    runs: Option<std::sync::Arc<aigw_proxy::runs::RunService>>,
+) -> Env {
     store.migrate().await.unwrap();
     let (token, secret) = aigw_admin::BootstrapToken::generate().unwrap();
     let state = AdminState::from_config(
@@ -101,7 +109,8 @@ async fn start(store: Store) -> Env {
         Some(token),
         None,
     )
-    .unwrap();
+    .unwrap()
+    .with_run_service(runs);
     let app = aigw_admin::router_with(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -514,4 +523,155 @@ async fn postgres() {
         .execute(&admin)
         .await
         .unwrap();
+}
+
+/// AIGW-143: Admins stellen Laufkennungen für einen gewählten Key aus (`POST /admin/api/v1/runs`):
+/// Kennung einmal in der Antwort, prüfbar, Lauf gespeichert, Audit ohne Kennung, Rechte wie
+/// beim Sperren, nur aktive Keys, ohne Lauf-Kontrolle `404`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_issues_run_token() {
+    use std::sync::Arc;
+    let store = Store::connect("sqlite::memory:").await.unwrap();
+    let signer = || aigw_core::runs::RunSigner::new([("k".to_owned(), [7u8; 32])]);
+    let runs = Arc::new(aigw_proxy::runs::RunService::new(
+        aigw_proxy::runs::RunSettings::default(),
+        signer(),
+        Arc::new(store.clone()),
+    ));
+    let env = start_with(store.clone(), Some(runs)).await;
+    for (path, body) in [
+        (
+            "/organizations",
+            json!({"metadata": {"name": "o"}, "spec": {}}),
+        ),
+        (
+            "/teams",
+            json!({"metadata": {"name": "platform"}, "spec": {"organization": "o"}}),
+        ),
+        (
+            "/teams",
+            json!({"metadata": {"name": "other"}, "spec": {"organization": "o"}}),
+        ),
+        (
+            "/api-keys",
+            json!({"metadata": {"name": "k1"}, "spec": {"organization": "o", "team": "platform"}}),
+        ),
+        (
+            "/api-keys",
+            json!({"metadata": {"name": "k2"}, "spec": {"organization": "o", "team": "platform"}}),
+        ),
+    ] {
+        let (s, v) = env.call(Method::POST, path, Some(body)).await;
+        assert_eq!(s, StatusCode::CREATED, "{path}: {v}");
+    }
+    let (_, key) = env.call(Method::GET, "/api-keys/k1", None).await;
+
+    // Ausstellen: Ticket-Auslöser → tainted; Kennung gültig und an den Key gebunden.
+    let (s, v) = env
+        .call(
+            Method::POST,
+            "/runs",
+            Some(
+                json!({"apiKey": "k1", "agent": "claude-code", "subject": "alice@example.org",
+                        "trigger": {"kind": "ticket", "ref": "OPS-7"}, "ttlSecs": 600}),
+            ),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["header"], "x-aigw-run");
+    assert_eq!(v["tainted"], true);
+    let token = v["token"].as_str().unwrap().to_owned();
+    let claims = signer().verify(&token, now_s()).unwrap();
+    assert_eq!(claims.api_key_id.to_string(), key["id"].as_str().unwrap());
+    assert_eq!(claims.subject.as_deref(), Some("alice@example.org"));
+    assert!(claims.expires_at <= now_s() + 600);
+    let run_id = v["runId"].as_str().unwrap().to_owned();
+    let (s, r) = env
+        .call(Method::GET, &format!("/runs/{run_id}"), None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["apiKey"], "k1");
+    assert_eq!(r["team"], "platform");
+    assert_eq!(r["agent"], "claude-code");
+    assert_eq!(r["trigger"]["ref"], "OPS-7");
+    assert_eq!(r["tainted"], true);
+    // Lauf ist sperrbar wie jeder andere.
+    let (s, _) = env
+        .call(Method::POST, &format!("/runs/{run_id}/revoke"), None)
+        .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Audit: Aktion issue, nie die Kennung.
+    let (_, a) = env.call(Method::GET, "/audit-log?kind=run", None).await;
+    let issue = a["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["action"] == "issue")
+        .unwrap_or_else(|| panic!("kein Audit-Eintrag: {a}"));
+    assert!(!issue.to_string().contains(&token), "{issue}");
+    assert_eq!(issue["after"]["runId"], run_id.as_str(), "{issue}");
+
+    // Manuell = vertrauenswürdig, nicht tainted.
+    let (s, v) = env
+        .call(Method::POST, "/runs", Some(json!({"apiKey": "k1"})))
+        .await;
+    assert_eq!(s, StatusCode::CREATED, "{v}");
+    assert_eq!(v["tainted"], false);
+
+    // Fehler: unbekannter Key, ungültige Gültigkeit, unbekanntes Feld, gesperrter Key.
+    for (body, want) in [
+        (json!({"apiKey": "nope"}), StatusCode::UNPROCESSABLE_ENTITY),
+        (
+            json!({"apiKey": "k1", "ttlSecs": 0}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({"apiKey": "k1", "agent": ""}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({"apiKey": "k1", "foo": 1}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (json!({}), StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let (s, v) = env.call(Method::POST, "/runs", Some(body.clone())).await;
+        assert!(s == want || s == StatusCode::BAD_REQUEST, "{body}: {s} {v}");
+    }
+    let (s, v) = env.call(Method::POST, "/api-keys/k2/suspend", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = env
+        .call(Method::POST, "/runs", Some(json!({"apiKey": "k2"})))
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+    assert!(v["detail"].as_str().unwrap().contains("nicht aktiv"), "{v}");
+
+    // Rechte: Team-Admin eines fremden Teams darf nicht; Viewer des eigenen auch nicht.
+    let mk = |name: &str, role: &str, team: &str| json!({"name": name, "roles": [{"role": role, "organization": "o", "team": team}]});
+    for (name, role, team, want) in [
+        ("ta-other", "team-admin", "other", StatusCode::FORBIDDEN),
+        ("v-own", "viewer", "platform", StatusCode::FORBIDDEN),
+        ("ta-own", "team-admin", "platform", StatusCode::CREATED),
+    ] {
+        let (s, k) = env
+            .call(Method::POST, "/admin-api-keys", Some(mk(name, role, team)))
+            .await;
+        assert_eq!(s, StatusCode::CREATED, "{k}");
+        let secret = k["secret"].as_str().unwrap();
+        let (s, v) = env
+            .call_as(secret, Method::POST, "/runs", Some(json!({"apiKey": "k1"})))
+            .await;
+        assert!(
+            s == want || (want == StatusCode::FORBIDDEN && s == StatusCode::NOT_FOUND),
+            "{name}: {s} {v}"
+        );
+    }
+
+    // Ohne Lauf-Kontrolle: 404.
+    let env2 = start(Store::connect("sqlite::memory:").await.unwrap()).await;
+    let (s, _) = env2
+        .call(Method::POST, "/runs", Some(json!({"apiKey": "k1"})))
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
 }

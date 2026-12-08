@@ -937,7 +937,12 @@ export interface paths {
         /** Listet Läufe (neueste zuerst). */
         get: operations["list_runs"];
         put?: never;
-        post?: never;
+        /**
+         * Stellt eine Laufkennung für einen API-Key aus (AIGW-143). Rechte wie beim Sperren (wer den
+         *     Key ändern darf); der Key muss aktiv und gültig sein. Auditiert (`kind: run`,
+         *     `action: issue`, ohne Kennung). Auch im Modus „nur YAML“ erlaubt (Betrieb).
+         */
+        post: operations["issue_run"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2795,6 +2800,45 @@ export interface components {
             /** @description Name der Ressource. */
             name?: string | null;
         };
+        /**
+         * @description Laufkennung durch einen Admin ausstellen (AIGW-143) – wie `POST /v1/runs`, aber für einen
+         *     gewählten API-Key statt mit dem Key selbst.
+         */
+        IssueRunInput: {
+            /** @description Name des Agenten (≤ 128 Zeichen). */
+            agent?: string | null;
+            /**
+             * @description API-Key (Name), für den die Kennung gilt (Pflicht; der Agent sendet sie zusammen mit
+             *     diesem Key).
+             */
+            apiKey: string;
+            /** @description Mensch, in dessen Auftrag der Lauf läuft (≤ 256; Zuordnung, keine Anmeldung). */
+            subject?: string | null;
+            /** @description Auslöser (Standard `manual`, vertrauenswürdig; sonst startet der Lauf `tainted`). */
+            trigger?: components["schemas"]["RunTrigger"];
+            /**
+             * Format: int64
+             * @description Gültigkeit in Sekunden (Standard `runs.default_ttl_secs`, höchstens `runs.max_ttl_secs`,
+             *     nie länger als der Key).
+             */
+            ttlSecs?: number | null;
+        };
+        /** @description Ausgestellte Laufkennung. `token` wird **nur hier** herausgegeben und nicht gespeichert. */
+        IssuedRunInfo: {
+            /** @description Ablauf (RFC 3339). */
+            expiresAt: string;
+            /** @description Header-Name (`x-aigw-run`). */
+            header: string;
+            /**
+             * Format: uuid
+             * @description Lauf.
+             */
+            runId: string;
+            /** @description Lauf startet als `tainted` (Auslöser nicht vertrauenswürdig). */
+            tainted: boolean;
+            /** @description Laufkennung (Wert für den Header). */
+            token: string;
+        };
         /** @description Eine KPI mit Vergleich. */
         Kpi: {
             amount?: components["schemas"]["Amount"] | null;
@@ -4076,6 +4120,18 @@ export interface components {
          * @enum {string}
          */
         RunTraceSource: "event" | "request-log" | "run";
+        /** @description Auslöser eines Laufs. */
+        RunTrigger: {
+            /** @description Art (`ticket`, `mail`, `webhook`, `manual`; Standard `manual`). */
+            kind?: components["schemas"]["TriggerKind"];
+            /** @description Bezug, z. B. Ticket-Schlüssel oder Message-ID (durchsuchbar, keine Inhalte). */
+            ref?: string | null;
+            /**
+             * @description Stammt der Auslöser aus vertrauenswürdiger Quelle? `false` → der Lauf startet als
+             *     `tainted`. Standard: `true` nur bei `manual`, sonst `false` (konservativ).
+             */
+            trusted?: boolean | null;
+        };
         /** @description Auslöser eines Laufs. */
         RunTriggerInfo: {
             /** @description Art. */
@@ -10781,6 +10837,76 @@ export interface operations {
                 };
             };
             /** @description Unbekannter Key oder unbekanntes Team */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    issue_run: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Key, Agent, Subjekt, Auslöser, Gültigkeit */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueRunInput"];
+            };
+        };
+        responses: {
+            /** @description Ausgestellt (Kennung nur in dieser Antwort) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedRunInfo"];
+                };
+            };
+            /** @description Ungültiger Body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Lauf-Kontrolle ausgeschaltet (`runs.enabled`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unbekannter, gesperrter oder abgelaufener Key; ungültige Angaben */
             422: {
                 headers: {
                     [name: string]: unknown;

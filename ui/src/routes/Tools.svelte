@@ -6,7 +6,7 @@
   // wartet auf Freigabe) und Markierungen „geändert“/„verdächtig“. Freigeben/Sperren je Tool und Ebene schreibt die
   // Entscheidungs-Richtlinien (tools-allow-…/tools-block-…); Detail mit Beschreibung, Schema, Hash-Verlauf und
   // passenden Richtlinien. Zweiter Reiter: Tool-Richtlinien (CRUD, Muster mit `!`-Ausschluss).
-  import { DropdownMenu, Tabs } from 'bits-ui';
+  import { Checkbox, DropdownMenu, Tabs } from 'bits-ui';
   import { untrack } from 'svelte';
   import { listPage } from '../lib/api/client';
   import { NAME_HINT, toolPolicies, tools, type S, type ToolItem, type ToolPolicy } from '../lib/api/resources';
@@ -31,7 +31,7 @@
   import PageHeader from '../lib/ui/PageHeader.svelte';
   import Select from '../lib/ui/Select.svelte';
   import Sheet from '../lib/ui/Sheet.svelte';
-  import { btn, cx, menuItem, menuSeparator, popover, tabsList, tabsTrigger, textarea } from '../lib/ui/styles';
+  import { btn, checkbox, cx, menuItem, menuSeparator, popover, tabsList, tabsTrigger, textarea } from '../lib/ui/styles';
 
   let tab = $state('inventory');
 
@@ -186,8 +186,47 @@
     locked: false,
     enabled: true,
     description: '',
+    // Bedingungen (`when`, AIGW-131/143): '' = egal, 'true'/'false' = Lauf muss bzw. darf nicht …
+    runTainted: '' as Tri,
+    runSensitive: '' as Tri,
+    requireRun: '' as Tri,
+    effect: [] as S['ToolEffect'][],
+    source: [] as S['ToolSource'][],
+    appliesTo: [] as S['PolicyTarget'][],
   });
+  type Tri = '' | 'true' | 'false';
+  const tri = (v: boolean | null | undefined): Tri => (v == null ? '' : v ? 'true' : 'false');
+  const fromTri = (v: Tri): boolean | null => (v === '' ? null : v === 'true');
+  const EFFECTS: { value: S['ToolEffect']; label: string }[] = [
+    { value: 'read', label: 'lesen (read)' },
+    { value: 'write', label: 'schreiben (write)' },
+    { value: 'egress', label: 'nach außen senden (egress)' },
+  ];
+  const SOURCES: { value: S['ToolSource']; label: string }[] = [
+    { value: 'untrusted', label: 'nicht vertrauenswürdig (untrusted)' },
+    { value: 'internal', label: 'intern (internal)' },
+    { value: 'sensitive', label: 'sensibel (sensitive)' },
+  ];
+  const TARGETS: { value: S['PolicyTarget']; label: string }[] = [
+    { value: 'llm', label: 'Tools in LLM-Anfragen (llm)' },
+    { value: 'mcp', label: 'Tool-Aufrufe über /mcp (mcp)' },
+  ];
+  const toggle = <T,>(list: T[], v: T, on: boolean): T[] => (on ? [...new Set([...list, v])] : list.filter((x) => x !== v));
+  /** Bedingungen als Abzeichen (Tabelle). */
+  function whenBadges(w: S['ToolPolicyWhen'] | null | undefined): string[] {
+    if (!w) return [];
+    const out: string[] = [];
+    if (w.runTainted != null) out.push(w.runTainted ? 'Lauf tainted' : 'Lauf nicht tainted');
+    if (w.runSensitive != null) out.push(w.runSensitive ? 'Lauf sensitive' : 'Lauf nicht sensitive');
+    if (w.requireRun != null) out.push(w.requireRun ? 'ohne Laufkennung' : 'mit Laufkennung');
+    if (w.effect?.length) out.push(`Wirkung ${w.effect.join('|')}`);
+    if (w.source?.length) out.push(`Quelle ${w.source.join('|')}`);
+    return out;
+  }
+  const hasWhen = (f: ReturnType<typeof blank>) => !!(f.runTainted || f.runSensitive || f.requireRun || f.effect.length || f.source.length);
   let pf = $state(blank());
+  /** Geladene Richtlinie: unbekannte bzw. nicht im Formular gezeigte Felder bleiben beim Speichern erhalten. */
+  let pLoaded = $state<ToolPolicy | null>(null);
   let pOpen = $state(false);
   let pEdit = $state<string | null>(null);
   let pEtag = $state<string | null>(null);
@@ -198,11 +237,13 @@
     pEtag = null;
     pError = null;
     pf = blank();
+    pLoaded = null;
     pOpen = true;
     if (!name) return;
     try {
       const { data, etag } = await toolPolicies.get(name);
       pEtag = etag;
+      pLoaded = data;
       const s = data.spec;
       pf = {
         name,
@@ -215,6 +256,12 @@
         locked: !!s.locked,
         enabled: s.enabled ?? true,
         description: s.description ?? '',
+        runTainted: tri(s.when?.runTainted),
+        runSensitive: tri(s.when?.runSensitive),
+        requireRun: tri(s.when?.requireRun),
+        effect: [...(s.when?.effect ?? [])],
+        source: [...(s.when?.source ?? [])],
+        appliesTo: [...(s.appliesTo ?? [])],
       };
     } catch (e) {
       pOpen = false;
@@ -224,15 +271,30 @@
   async function submitPolicy() {
     pBusy = true;
     pError = null;
+    // Geladene Spec übernehmen und nur die Felder des Formulars überschreiben (AIGW-143): so gehen
+    // Felder, die das Formular (noch) nicht kennt, beim Bearbeiten nicht verloren.
+    const when: S['ToolPolicyWhen'] | null = hasWhen(pf)
+      ? {
+          ...(pLoaded?.spec.when ?? {}),
+          runTainted: fromTri(pf.runTainted),
+          runSensitive: fromTri(pf.runSensitive),
+          requireRun: fromTri(pf.requireRun),
+          effect: [...pf.effect],
+          source: [...pf.source],
+        }
+      : null;
     const spec: S['ToolPolicySpec'] = {
+      ...(pLoaded?.spec ?? {}),
       scope: pf.level === 'global' ? { level: 'global' } : { level: pf.level, target: pf.target.trim() },
       action: pf.action,
       tools: splitList(pf.tools),
       servers: splitList(pf.servers),
       enabled: pf.enabled,
-      ...(pf.action === 'require-approval' ? { unapproved: pf.unapproved } : {}),
-      ...(pf.locked && pf.action.startsWith('block') ? { locked: true } : {}),
-      ...(pf.description.trim() ? { description: pf.description.trim() } : {}),
+      unapproved: pf.action === 'require-approval' ? pf.unapproved : null,
+      locked: pf.locked && pf.action.startsWith('block'),
+      description: pf.description.trim() || null,
+      when,
+      appliesTo: [...pf.appliesTo],
     };
     const name = pEdit ?? pf.name.trim();
     try {
@@ -339,6 +401,8 @@
     <Badge tone={ACTION_TONE[p.spec.action]}>{p.spec.action}</Badge>
     {#if p.spec.locked}<Badge tone="outline" icon="lock">gesperrt</Badge>{/if}
     {#if p.spec.enabled === false}<Badge tone="neutral">aus</Badge>{/if}
+    {#each p.spec.appliesTo ?? [] as t (t)}<Badge tone="info" mono>{t}</Badge>{/each}
+    {#each whenBadges(p.spec.when) as w (w)}<span data-testid="policy-when" class="contents"><Badge tone="warning">wenn {w}</Badge></span>{/each}
   </span>
 {/snippet}
 {#snippet pScopeCell(p: ToolPolicy)}<span class="text-sm">{p.spec.scope.level}{p.spec.scope.target ? ` · ` : ''}<span class="font-mono">{p.spec.scope.target ?? ''}</span></span>{/snippet}
@@ -538,6 +602,57 @@
   <Field label="Beschreibung" optional class="sm:col-span-2">
     {#snippet children({ id })}<Input {id} bind:value={pf.description} autocomplete="off" />{/snippet}
   </Field>
+  <fieldset class="flex flex-col gap-3 rounded-md border border-line p-3 sm:col-span-2" data-testid="policy-when-fields">
+    <legend class="px-1 text-sm font-semibold">Bedingungen (Lauf-Kontrolle)</legend>
+    <p class="text-xs text-fg-muted">
+      Die Richtlinie greift nur, wenn alle gesetzten Bedingungen zutreffen; leer = immer. Bedingungen wirken nur auf Tool-Aufrufe über /mcp
+      (dort sind Laufzustand und Einstufung bekannt).
+    </p>
+    <div class="grid gap-3 sm:grid-cols-3">
+      <Field label="Lauf tainted" hint="Lauf hat nicht vertrauenswürdige Daten gesehen">
+        {#snippet children({ id, describedby })}<Select {id} {describedby} bind:value={pf.runTainted} items={[{ value: '', label: 'egal' }, { value: 'true', label: 'ja' }, { value: 'false', label: 'nein' }]} />{/snippet}
+      </Field>
+      <Field label="Lauf sensitive" hint="Lauf hat sensible Daten gelesen">
+        {#snippet children({ id, describedby })}<Select {id} {describedby} bind:value={pf.runSensitive} items={[{ value: '', label: 'egal' }, { value: 'true', label: 'ja' }, { value: 'false', label: 'nein' }]} />{/snippet}
+      </Field>
+      <Field label="Laufkennung" hint="„ohne“ + Sperre = diese Tools nur innerhalb eines Laufs">
+        {#snippet children({ id, describedby })}<Select {id} {describedby} bind:value={pf.requireRun} items={[{ value: '', label: 'egal' }, { value: 'true', label: 'nur Aufrufe ohne Laufkennung' }, { value: 'false', label: 'nur Aufrufe mit Laufkennung' }]} />{/snippet}
+      </Field>
+    </div>
+    <div class="grid gap-3 sm:grid-cols-2">
+      <div role="group" aria-label="Wirkung des Tools" class="flex flex-col gap-1.5">
+        <span class="text-sm font-medium">Wirkung des Tools <span class="text-xs font-normal text-fg-subtle">(Einstufung; keine Auswahl = jede)</span></span>
+        {#each EFFECTS as o (o.value)}
+          <label class="flex items-center gap-2 text-sm">
+            <Checkbox.Root checked={pf.effect.includes(o.value)} onCheckedChange={(v) => (pf.effect = toggle(pf.effect, o.value, v))} class={checkbox} data-testid="when-effect-{o.value}">
+              {#snippet children({ checked })}{#if checked}<Icon name="check" size={12} />{/if}{/snippet}
+            </Checkbox.Root>{o.label}
+          </label>
+        {/each}
+      </div>
+      <div role="group" aria-label="Quelle des Tools" class="flex flex-col gap-1.5">
+        <span class="text-sm font-medium">Quelle der Daten <span class="text-xs font-normal text-fg-subtle">(Einstufung; keine Auswahl = jede)</span></span>
+        {#each SOURCES as o (o.value)}
+          <label class="flex items-center gap-2 text-sm">
+            <Checkbox.Root checked={pf.source.includes(o.value)} onCheckedChange={(v) => (pf.source = toggle(pf.source, o.value, v))} class={checkbox} data-testid="when-source-{o.value}">
+              {#snippet children({ checked })}{#if checked}<Icon name="check" size={12} />{/if}{/snippet}
+            </Checkbox.Root>{o.label}
+          </label>
+        {/each}
+      </div>
+    </div>
+    <div role="group" aria-label="Wirkt auf" class="flex flex-col gap-1.5">
+      <span class="text-sm font-medium">Wirkt auf <span class="text-xs font-normal text-fg-subtle">(keine Auswahl = Standard: mit Bedingungen nur /mcp, sonst nur LLM-Anfragen – im Profil strict zusätzlich /mcp)</span></span>
+      {#each TARGETS as o (o.value)}
+        <label class="flex items-center gap-2 text-sm">
+          <Checkbox.Root checked={pf.appliesTo.includes(o.value)} onCheckedChange={(v) => (pf.appliesTo = toggle(pf.appliesTo, o.value, v))} class={checkbox} data-testid="applies-{o.value}">
+            {#snippet children({ checked })}{#if checked}<Icon name="check" size={12} />{/if}{/snippet}
+          </Checkbox.Root>{o.label}
+        </label>
+      {/each}
+      {#if hasWhen(pf) && pf.appliesTo.includes('llm')}<p class="text-xs text-danger-fg">Bedingungen gibt es nur für /mcp – mit „LLM-Anfragen“ lehnt der Server ab.</p>{/if}
+    </div>
+  </fieldset>
 </FormDialog>
 
 <ConfirmDialog bind:open={delOpen} title="Richtlinie löschen?" confirmLabel="Löschen" onconfirm={runDelete}>

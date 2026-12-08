@@ -232,6 +232,7 @@
     put('credentialEnv', stdio ? sf.credentialEnv.trim() : undefined);
     const name = sEdit ?? sf.name;
     const spec: S['McpServerSpec'] = {
+      ...(sLoaded?.spec ?? {}),
       url: sf.url.trim(),
       transport: sf.transport,
       enabled: sf.enabled,
@@ -255,7 +256,7 @@
   }
 
   // ------------------------------------------------------------ Freigabe-Formular
-  const blankGrant = () => ({ name: '', server: '', level: 'team' as 'team' | 'api-key', target: '', tools: '' });
+  const blankGrant = () => ({ name: '', server: '', level: 'team' as 'team' | 'api-key', target: '', tools: '', requireRun: false });
   let gf = $state(blankGrant());
   let gOpen = $state(false);
   let gEdit = $state<string | null>(null);
@@ -287,7 +288,7 @@
       const s = r.data.spec;
       gEtag = r.etag;
       gLoaded = r.data;
-      gf = { name, server: s.server, level: s.subject.level === 'api-key' ? 'api-key' : 'team', target: s.subject.target ?? '', tools: (s.tools ?? []).join('\n') };
+      gf = { name, server: s.server, level: s.subject.level === 'api-key' ? 'api-key' : 'team', target: s.subject.target ?? '', tools: (s.tools ?? []).join('\n'), requireRun: !!s.requireRun };
     } catch (e) {
       handleError(e, { action: 'Freigabe laden' });
       gOpen = false;
@@ -313,7 +314,8 @@
     gError = null;
     if (Object.keys(e).length) return;
     const name = gEdit ?? gf.name;
-    const spec: S['McpGrantSpec'] = { server: gf.server, subject: { level: gf.level, target: gf.target.trim() }, tools };
+    // Geladene Spec übernehmen (AIGW-143): Felder außerhalb des Formulars bleiben erhalten.
+    const spec: S['McpGrantSpec'] = { ...(gLoaded?.spec ?? {}), server: gf.server, subject: { level: gf.level, target: gf.target.trim() }, tools, requireRun: gf.requireRun };
     gBusy = true;
     try {
       if (gEdit) await mcpGrants.update(name, { metadata: { name, labels: gLoaded?.metadata.labels ?? {} }, spec }, gEtag);
@@ -423,6 +425,7 @@
 {#snippet toolsCell(g: McpGrant)}
   <span class="flex flex-wrap gap-1">
     {#each g.spec.tools ?? [] as t (t)}<Badge tone={t.startsWith('!') ? 'danger' : 'outline'} mono>{t}</Badge>{:else}<Badge tone="info">alle Tools</Badge>{/each}
+    {#if g.spec.requireRun}<Badge tone="warning" icon="lock">nur mit Laufkennung</Badge>{/if}
   </span>
 {/snippet}
 {#snippet grantActions(g: McpGrant)}
@@ -595,6 +598,9 @@
   <datalist id="grant-targets">{#each gf.level === 'team' ? catalog.teams.map((t) => t.metadata.name) : refs.keys as t (t)}<option value={t}></option>{/each}</datalist>
   <Field label="Tools" optional hint="Glob-Muster je Zeile (* und ?), „!muster“ schließt aus; leer = alle Tools" error={gErr.tools} class="sm:col-span-2">
     {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-20 font-mono']} bind:value={gf.tools} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false" placeholder={'search_*\n!delete_*'}></textarea>{/snippet}
+  </Field>
+  <Field label="Laufkennung" hint="„Pflicht“: Tool-Aufrufe dieses Servers nur mit gültiger Laufkennung (Header x-aigw-run); eine anwendbare Freigabe genügt." class="sm:col-span-2">
+    {#snippet children({ id, describedby })}<Select {id} {describedby} value={gf.requireRun ? 'true' : 'false'} onchange={(v) => (gf.requireRun = v === 'true')} items={[{ value: 'false', label: 'nicht verlangt' }, { value: 'true', label: 'Pflicht (requireRun)' }]} />{/snippet}
   </Field>
 </FormDialog>
 

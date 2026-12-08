@@ -122,6 +122,9 @@ pub struct AdminState {
     pub(crate) workload_issuers: Arc<[String]>,
     /// Freigabeanträge (AIGW-132): Metriken und Webhook `approval.decided`.
     pub(crate) approvals: ApprovalHooks,
+    /// Lauf-Kontrolle der Datenebene (AIGW-143: Laufkennung durch Admins ausstellen;
+    /// ohne: `404` auf `POST /runs`).
+    pub(crate) runs: Option<Arc<aigw_proxy::runs::RunService>>,
 }
 
 /// Empfänger von Ereignissen (Webhook): Ereignisname, Daten.
@@ -190,6 +193,7 @@ impl AdminState {
             wasm_four_eyes: false,
             workload_issuers: Arc::from(Vec::new()),
             approvals: ApprovalHooks::default(),
+            runs: None,
         }
     }
 
@@ -270,6 +274,14 @@ impl AdminState {
         self
     }
 
+    /// Lauf-Kontrolle (AIGW-143): dieselbe Instanz wie die Datenebene, damit ausgestellte
+    /// Läufe sofort im Speicher der Instanz bekannt sind (`tainted` bei fremdem Auslöser).
+    #[must_use]
+    pub fn with_run_service(mut self, runs: Option<Arc<aigw_proxy::runs::RunService>>) -> Self {
+        self.runs = runs;
+        self
+    }
+
     /// Master-Keys zum Verschlüsseln von Anbieter-Zugangsdaten.
     #[must_use]
     pub fn with_keyring(mut self, keyring: Arc<Keyring>) -> Self {
@@ -343,6 +355,7 @@ impl AdminState {
             wasm_four_eyes: false,
             workload_issuers: Arc::from(Vec::new()),
             approvals: ApprovalHooks::default(),
+            runs: None,
         })
     }
 

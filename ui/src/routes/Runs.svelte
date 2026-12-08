@@ -5,12 +5,15 @@
   // Präfix mit *), Agent, Subjekt, Key; Filter Zustand, Flags, Zeitraum; Team/Organisation aus dem Kontext.
   // Flags als Badges, Sperren je Lauf und Not-Aus je Key/Team (mit Bestätigung). Detail mit Zeitleiste: /runs/{id}.
   import { untrack } from 'svelte';
-  import { revokeAllRuns, revokeRun, runs, runStatus, type Run, type RunQuery } from '../lib/api/runs';
+  import { apiKeys, type ApiKey } from '../lib/api/resources';
+  import { issueRun, revokeAllRuns, revokeRun, runs, runStatus, type Run, type RunQuery } from '../lib/api/runs';
   import AsyncState from '../lib/admin/AsyncState.svelte';
   import ConfirmDialog from '../lib/admin/ConfirmDialog.svelte';
   import { formErrorOf } from '../lib/admin/errors.svelte';
+  import FormDialog from '../lib/admin/FormDialog.svelte';
+  import SecretDialog from '../lib/admin/SecretDialog.svelte';
   import { Paged } from '../lib/admin/paged.svelte';
-  import { ctx } from '../lib/context.svelte';
+  import { catalog, ctx } from '../lib/context.svelte';
   import { ago, clockTime, num } from '../lib/format';
   import { canWriteKey, canWriteSomething } from '../lib/rbac.svelte';
   import { href, navigate, route } from '../lib/router.svelte';
@@ -20,6 +23,8 @@
   import Card from '../lib/ui/Card.svelte';
   import DataTable, { type Column } from '../lib/ui/DataTable.svelte';
   import EmptyState from '../lib/ui/EmptyState.svelte';
+  import Field from '../lib/ui/Field.svelte';
+  import Input from '../lib/ui/Input.svelte';
   import PageHeader from '../lib/ui/PageHeader.svelte';
   import Select from '../lib/ui/Select.svelte';
   import { input } from '../lib/ui/styles';
@@ -122,6 +127,75 @@
     }
   }
 
+  // Laufkennung ausstellen (AIGW-143): für einen gewählten API-Key; die Kennung wird genau einmal angezeigt.
+  const TRIGGERS = [
+    { value: 'manual', label: 'manuell (vertrauenswürdig)' },
+    { value: 'ticket', label: 'Ticket' },
+    { value: 'mail', label: 'E-Mail' },
+    { value: 'webhook', label: 'Webhook' },
+  ];
+  const TTLS = [
+    { value: '', label: 'Standard (runs.default_ttl_secs)' },
+    { value: '900', label: '15 Minuten' },
+    { value: '3600', label: '1 Stunde' },
+    { value: '28800', label: '8 Stunden' },
+    { value: '86400', label: '24 Stunden' },
+  ];
+  const blankIssue = () => ({ team: ctx.teamId || '', apiKey: '', agent: '', subject: '', kind: 'manual', ref: '', trusted: '', ttl: '' });
+  let iOpen = $state(false);
+  let iBusy = $state(false);
+  let iError = $state<string | null>(null);
+  let iErr = $state<Record<string, string>>({});
+  let iForm = $state(blankIssue());
+  let iKeys = $state<ApiKey[]>([]);
+  let issuedToken = $state<string | null>(null);
+  let issuedInfo = $state<{ runId: string; expiresAt: string; tainted: boolean } | null>(null);
+  const keyItems = $derived(
+    iKeys
+      .filter((k) => k.status.state === 'active' && (!iForm.team || k.spec.team === iForm.team) && canWriteKey(k.spec.team, k.spec.organization))
+      .map((k) => ({ value: k.metadata.name, label: k.metadata.name, hint: k.spec.team ?? k.spec.organization })),
+  );
+  async function openIssue() {
+    iForm = blankIssue();
+    iError = null;
+    iErr = {};
+    iOpen = true;
+    try {
+      iKeys = await apiKeys.list();
+    } catch (e) {
+      iError = formErrorOf(e, 'API-Keys laden');
+    }
+  }
+  async function submitIssue() {
+    const e: Record<string, string> = {};
+    if (!iForm.apiKey) e.apiKey = 'API-Key wählen.';
+    iErr = e;
+    iError = null;
+    if (Object.keys(e).length) return;
+    iBusy = true;
+    try {
+      const r = await issueRun({
+        apiKey: iForm.apiKey,
+        agent: iForm.agent.trim() || null,
+        subject: iForm.subject.trim() || null,
+        trigger: {
+          kind: iForm.kind as Run['trigger']['kind'],
+          ...(iForm.ref.trim() ? { ref: iForm.ref.trim() } : {}),
+          ...(iForm.trusted ? { trusted: iForm.trusted === 'true' } : {}),
+        },
+        ttlSecs: iForm.ttl ? Number(iForm.ttl) : null,
+      });
+      iOpen = false;
+      issuedInfo = { runId: r.runId, expiresAt: r.expiresAt, tainted: r.tainted };
+      issuedToken = r.token;
+      void list.first();
+    } catch (err) {
+      iError = formErrorOf(err, 'Laufkennung ausstellen');
+    } finally {
+      iBusy = false;
+    }
+  }
+
   const columns: Column<Run>[] = [
     { id: 'time', label: 'Ausgestellt', cell: timeCell },
     { id: 'status', label: 'Zustand', cell: statusCell },
@@ -170,6 +244,7 @@
   {#snippet actions()}
     <Button icon="refresh" onclick={() => list.first()} loading={list.loading}>Aktualisieren</Button>
     {#if canWriteSomething()}
+      <Button variant="primary" icon="plus" onclick={openIssue} data-testid="runs-issue">Laufkennung ausstellen</Button>
       <Button variant="danger" icon="ban" onclick={askKill} data-testid="runs-kill">Not-Aus</Button>
     {/if}
   {/snippet}
@@ -220,3 +295,49 @@
   <label class="mt-3 block text-sm font-medium text-fg" for="kill-reason">Grund (optional)</label>
   <input id="kill-reason" class={[input, 'mt-1 w-full']} bind:value={killReason} maxlength="1024" data-testid="kill-reason" />
 </ConfirmDialog>
+
+<FormDialog
+  bind:open={iOpen}
+  title="Laufkennung ausstellen"
+  description="Für Agenten ohne eigenen Zugriff auf POST /v1/runs. Die Kennung wird nur einmal angezeigt und gilt zusammen mit dem gewählten API-Key."
+  busy={iBusy}
+  error={iError}
+  submitLabel="Ausstellen"
+  onsubmit={submitIssue}
+  testid="run-issue-form"
+>
+  <Field label="Team" optional hint="grenzt die Auswahl der Keys ein">
+    {#snippet children({ id })}<Select {id} bind:value={iForm.team} onchange={() => (iForm.apiKey = '')} items={[{ value: '', label: 'Alle Teams' }, ...catalog.teams.map((t) => ({ value: t.metadata.name, label: t.metadata.name }))]} />{/snippet}
+  </Field>
+  <Field label="API-Key" required error={iErr.apiKey} hint="Der Agent sendet die Kennung zusammen mit diesem Key (nur aktive Keys).">
+    {#snippet children({ id, describedby, invalid })}<Select {id} {describedby} {invalid} bind:value={iForm.apiKey} items={keyItems} placeholder={keyItems.length ? 'Key wählen …' : 'kein aktiver Key'} />{/snippet}
+  </Field>
+  <Field label="Agent" optional hint="Name des Agenten, z. B. claude-code">
+    {#snippet children({ id, describedby })}<Input {id} bind:value={iForm.agent} aria-describedby={describedby} maxlength={128} autocomplete="off" placeholder="claude-code" />{/snippet}
+  </Field>
+  <Field label="Subjekt" optional hint="Mensch, in dessen Auftrag der Lauf läuft (Zuordnung, keine Anmeldung)">
+    {#snippet children({ id, describedby })}<Input {id} bind:value={iForm.subject} aria-describedby={describedby} maxlength={256} autocomplete="off" placeholder="alice@example.org" />{/snippet}
+  </Field>
+  <Field label="Auslöser">
+    {#snippet children({ id })}<Select {id} bind:value={iForm.kind} items={TRIGGERS} />{/snippet}
+  </Field>
+  <Field label="Bezug" optional hint="z. B. Ticket-Schlüssel oder Message-ID (durchsuchbar)">
+    {#snippet children({ id, describedby })}<Input {id} bind:value={iForm.ref} aria-describedby={describedby} maxlength={512} autocomplete="off" placeholder="OPS-1234" />{/snippet}
+  </Field>
+  <Field label="Vertrauenswürdig" hint="Nicht vertrauenswürdige Auslöser starten den Lauf als „tainted“ (schreibende Tools brauchen dann ggf. Freigaben).">
+    {#snippet children({ id, describedby })}<Select {id} {describedby} bind:value={iForm.trusted} items={[{ value: '', label: 'Standard (nur „manuell“ ist vertrauenswürdig)' }, { value: 'true', label: 'ja' }, { value: 'false', label: 'nein – Lauf startet tainted' }]} />{/snippet}
+  </Field>
+  <Field label="Gültigkeit" hint="höchstens runs.max_ttl_secs und nie länger als der Key">
+    {#snippet children({ id, describedby })}<Select {id} {describedby} bind:value={iForm.ttl} items={TTLS} />{/snippet}
+  </Field>
+</FormDialog>
+
+<SecretDialog
+  bind:secret={issuedToken}
+  title="Laufkennung ausgestellt"
+  description={issuedInfo ? `Lauf ${issuedInfo.runId} · gültig bis ${new Date(issuedInfo.expiresAt).toLocaleString('de-DE')}${issuedInfo.tainted ? ' · startet tainted' : ''}` : undefined}
+  noun="Laufkennung"
+  note="Die Laufkennung wird nicht gespeichert und kann später nicht erneut angezeigt werden. Bei Verlust: neue Kennung ausstellen und die alte sperren."
+  snippet={issuedInfo ? { title: 'Als Header senden (zusammen mit dem API-Key)', code: 'x-aigw-run: <Laufkennung>' } : null}
+  ondone={() => (issuedInfo = null)}
+/>
