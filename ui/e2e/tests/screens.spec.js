@@ -66,6 +66,38 @@ const SCENES = [
       await editor.scrollIntoViewIfNeeded();
     },
   },
+  // AIGW-146: Konfiguration in der Oberfläche (v0.3.0) für die Website – Laufzeit-Einstellungen mit Herkunft,
+  // Startkonfiguration (Neustart nötig, durch Deployment festgelegt), Egress, Webhooks, Tool-Richtlinie mit Bedingungen.
+  { name: 'einstellungen', path: '/settings', vp: ['desktop'], height: 1100, top: 'runtime-settings', act: async (page) => expect(page.getByTestId('setting-runs.profile')).toContainText('strict') },
+  { name: 'startkonfiguration', path: '/settings', vp: ['desktop'], height: 1300, top: 'startup-config', act: async (page) => expect(page.getByTestId('startup-pending')).toContainText('egress.ports') },
+  { name: 'egress', path: '/egress', vp: ['desktop'], act: async (page) => expect(page.getByTestId('egress-table')).toContainText('platform-github') },
+  { name: 'webhooks', path: '/webhooks', vp: ['desktop'], act: async (page) => expect(page.getByTestId('webhooks-table')).toContainText('ops-approvals') },
+  {
+    name: 'webhook-formular',
+    path: '/webhooks',
+    vp: ['desktop'],
+    act: async (page) => {
+      await expect(page.getByTestId('webhooks-table')).toContainText('ops-approvals');
+      await page.getByRole('button', { name: 'Aktionen für ops-approvals' }).click();
+      await page.getByRole('menuitem', { name: /Bearbeiten/ }).click();
+      await expect(page.getByTestId('webhook-form')).toBeVisible();
+    },
+  },
+  {
+    name: 'tool-richtlinie',
+    path: '/tools',
+    vp: ['desktop'],
+    height: 1000,
+    act: async (page) => {
+      await page.getByTestId('tab-policies').click();
+      const row = page.getByTestId('tool-policies-table').locator('tr', { hasText: 'tainted-write-github' });
+      await row.getByRole('button', { name: /Aktionen für tainted-write-github/ }).click();
+      await page.getByRole('menuitem', { name: /Bearbeiten/ }).click();
+      const form = page.getByTestId('tool-policy-form');
+      await expect(form.getByTestId('when-effect-write')).toHaveAttribute('data-state', 'checked');
+      await form.getByTestId('policy-when-fields').scrollIntoViewIfNeeded();
+    },
+  },
   {
     name: 'log-detail',
     path: '/logs',
@@ -100,10 +132,18 @@ for (const theme of ['hell', 'dunkel']) {
   for (const s of SCENES) {
     for (const vp of s.vp) {
       test(`${s.name} ${theme} ${vp}`, async ({ page }) => {
-        await page.setViewportSize(VIEWPORTS[vp]);
+        await page.setViewportSize(s.height ? { ...VIEWPORTS[vp], height: s.height } : VIEWPORTS[vp]);
         await goto(page, s.path, { theme: theme === 'hell' ? 'light' : 'dark' });
         await page.waitForTimeout(300);
         if (s.act) await s.act(page);
+        if (s.top) {
+          const el = page.getByTestId(s.top);
+          await expect(el).toBeVisible();
+          await el.evaluate((e) => {
+            e.style.scrollMarginTop = '72px'; // Kopfzeile der App-Shell
+            e.scrollIntoView({ block: 'start' });
+          });
+        }
         await page.waitForTimeout(400);
         await page.screenshot({ path: `${OUT}/screens/${s.name}-${theme}-${vp}.png`, fullPage: !!s.full && !s.act });
         clean(page);
