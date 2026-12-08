@@ -74,7 +74,7 @@ Datenbank, Migration 0021):
 
 **Nie per UI** (Schutz vor Aussperren, E34): `store.*`, `secrets.*` (Master-Key), Listener der
 Steuerebene und alles unter `admin.*` (Anmeldung, Bootstrap, Upstream-Regeln),
-`mcp.builtin.web_fetch.allow_private_targets` (E31), `observe.otlp.headers` (Geheimnisse) sowie
+`mcp.builtin.web_fetch.allow_private_targets` (E31), `egress.allow_private` und `egress.internal` (lockern SSRF-Schutz bzw. Abflusssperre), `observe.otlp.headers` (Geheimnisse) sowie
 alle übrigen Felder. Der Egress-Proxy hat keine eigenen Anmeldefelder (Anmeldung wie die
 Datenebene).
 

@@ -21,8 +21,6 @@ const BASE: [string, string, unknown, string, string?][] = [
   ['egress.enabled', 'egress', false, 'default'],
   ['egress.listen', 'egress', '0.0.0.0:4003', 'default'],
   ['egress.ports', 'egress', [443, 80], 'default'],
-  ['egress.internal', 'egress', [], 'default'],
-  ['egress.allow_private', 'egress', [], 'default'],
   ['egress.sni', 'egress', 'require', 'default'],
   ['egress.max_connections', 'egress', 4096, 'default'],
   ['egress.idle_timeout_secs', 'egress', 300, 'default'],

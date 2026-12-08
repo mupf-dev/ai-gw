@@ -17,7 +17,9 @@
 //!
 //! Nie per UI änderbar (Schutz vor Aussperren, E34): Datenbank (`store.*`), Master-Key und
 //! Secrets (`secrets.*`), Admin-Listener, Admin-Anmeldung und Bootstrap (`server.control.*`,
-//! `admin.*`), `mcp.builtin.web_fetch.allow_private_targets` (E31) – sie stehen nicht in
+//! `admin.*`), `mcp.builtin.web_fetch.allow_private_targets` (E31) sowie `egress.allow_private`
+//! (Freigabe privater Ziele) und `egress.internal` (Abflusssperre für `sensitive`-Läufe) –
+//! sie lockern Schutzgrenzen und bleiben Configuration as Code; sie stehen nicht in
 //! [`OVERRIDABLE`].
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,8 +49,6 @@ pub const OVERRIDABLE: &[&str] = &[
     "egress.enabled",
     "egress.listen",
     "egress.ports",
-    "egress.internal",
-    "egress.allow_private",
     "egress.sni",
     "egress.max_connections",
     "egress.max_tunnels_per_key",
