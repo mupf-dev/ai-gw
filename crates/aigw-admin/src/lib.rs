@@ -59,6 +59,7 @@ pub mod runs;
 pub mod runtime_settings;
 pub mod secrets;
 pub mod session;
+pub mod startup_config;
 pub mod tools;
 pub mod ui;
 pub mod usage;
@@ -132,6 +133,8 @@ pub struct AdminState {
     pub(crate) config_webhooks: Arc<[runtime_settings::ConfigWebhook]>,
     /// Testversand von Webhooks (AIGW-144).
     pub(crate) webhook_tester: Option<Arc<dyn runtime_settings::WebhookTester>>,
+    /// Startkonfiguration dieser Instanz und Startup-Overrides (AIGW-145).
+    pub(crate) startup: Arc<startup_config::StartupAdmin>,
 }
 
 /// Empfänger von Ereignissen (Webhook): Ereignisname, Daten.
@@ -204,6 +207,7 @@ impl AdminState {
             runtime_base: Arc::default(),
             config_webhooks: Arc::from(Vec::new()),
             webhook_tester: None,
+            startup: Arc::default(),
         }
     }
 
@@ -302,6 +306,13 @@ impl AdminState {
         self
     }
 
+    /// Startkonfiguration (YAML, Umgebung, Overrides) dieser Instanz (AIGW-145).
+    #[must_use]
+    pub fn with_startup(mut self, startup: startup_config::StartupAdmin) -> Self {
+        self.startup = Arc::new(startup);
+        self
+    }
+
     /// Master-Keys zum Verschlüsseln von Anbieter-Zugangsdaten.
     #[must_use]
     pub fn with_keyring(mut self, keyring: Arc<Keyring>) -> Self {
@@ -379,6 +390,7 @@ impl AdminState {
             runtime_base: Arc::default(),
             config_webhooks: Arc::from(Vec::new()),
             webhook_tester: None,
+            startup: Arc::default(),
         })
     }
 
@@ -442,6 +454,7 @@ pub fn router_with(state: AdminState) -> Router {
         .merge(plugin_bindings::router())
         .merge(tools::router())
         .merge(runtime_settings::router())
+        .merge(startup_config::router())
         .merge(runs::router())
         .merge(approvals::router())
         .merge(plugins::router())

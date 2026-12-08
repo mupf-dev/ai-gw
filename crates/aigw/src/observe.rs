@@ -102,6 +102,8 @@ pub(crate) struct MetricsSources {
     pub(crate) runs: Option<Arc<aigw_proxy::runs::RunMetrics>>,
     /// Prüfung auf `/mcp`: `aigw_mcp_guard_*`, `aigw_mcp_injection_signals_total` (AIGW-134).
     pub(crate) mcp_guard: Option<Arc<aigw_proxy::mcp::McpGuardMetrics>>,
+    /// Startup-Overrides: `aigw_startup_overrides_*` (AIGW-145).
+    pub(crate) startup: Option<aigw_core::startup::StartupReport>,
     /// WASM-Plugins: `aigw_wasm_*` (AIGW-63).
     #[cfg(feature = "wasm")]
     pub(crate) wasm: Option<Arc<aigw_wasm::WasmMetrics>>,
@@ -150,6 +152,9 @@ impl MetricsSources {
         }
         if let Some(g) = &self.mcp_guard {
             g.render_prometheus(&mut out);
+        }
+        if let Some(s) = &self.startup {
+            crate::startup_overrides::render_prometheus(&mut out, s);
         }
         #[cfg(feature = "wasm")]
         if let Some(w) = &self.wasm {

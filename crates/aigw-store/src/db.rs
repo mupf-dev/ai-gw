@@ -58,9 +58,15 @@ impl Pool {
         }
     }
 
+    /// Beginnt eine Transaktion. SQLite: `BEGIN IMMEDIATE` (AIGW-145) – die Schreibsperre wird
+    /// sofort genommen und wartet bei Konkurrenz über `busy_timeout`. Ein verzögertes `BEGIN`
+    /// liest erst mit `SHARED`-Sperre und will danach auf `RESERVED` hochstufen; schreibt
+    /// gleichzeitig eine zweite Verbindung, ist das eine Verklemmung, die SQLite ohne Warten mit
+    /// `SQLITE_BUSY` („database is locked“) beendet – z. B. `runs:revoke-all` (erst `SELECT`,
+    /// dann `UPDATE`) neben dem Abgleich der Lauf-Zähler → HTTP 500.
     pub(crate) async fn begin(&self) -> Result<Tx, sqlx::Error> {
         Ok(match self {
-            Self::Sqlite(p) => Tx::Sqlite(p.begin().await?),
+            Self::Sqlite(p) => Tx::Sqlite(p.begin_with("BEGIN IMMEDIATE").await?),
             Self::Postgres(p) => Tx::Postgres(p.begin().await?),
         })
     }
@@ -473,5 +479,60 @@ impl DbRow {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    /// AIGW-145: Transaktionen, die erst lesen und dann schreiben, dürfen sich unter SQLite
+    /// (Datei, mehrere Verbindungen) nicht mit `database is locked` gegenseitig abbrechen.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn sqlite_read_then_write_transactions_do_not_deadlock() {
+        let path = std::env::temp_dir().join(format!("aigw-tx-{}.db", Uuid::now_v7().simple()));
+        let url = format!("sqlite://{}?mode=rwc", path.display());
+        let cfg = aigw_core::config::StoreConfig {
+            url,
+            max_connections: 8,
+            ..aigw_core::config::StoreConfig::default()
+        };
+        let store = crate::Store::connect_with(&cfg).await.unwrap();
+        Q::new("CREATE TABLE t (n INTEGER NOT NULL)")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let pool = store.pool.clone();
+            tasks.push(tokio::spawn(async move {
+                for _ in 0..25 {
+                    let mut tx = pool.begin().await?;
+                    let n = Q::new("SELECT COUNT(*) FROM t").fetch_one(&mut tx).await?;
+                    let n = n
+                        .i64_at(0)
+                        .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+                    tokio::task::yield_now().await;
+                    Q::new("INSERT INTO t (n) VALUES ($1)")
+                        .bind(Val::int(n))
+                        .execute(&mut tx)
+                        .await?;
+                    tx.commit().await?;
+                }
+                Ok::<_, sqlx::Error>(())
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap().unwrap();
+        }
+        let n = Q::new("SELECT COUNT(*) FROM t")
+            .fetch_i64(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(n, 200);
+        store.close().await;
+        let _ = std::fs::remove_file(&path);
     }
 }

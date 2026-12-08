@@ -28,6 +28,7 @@ pub mod repo;
 pub mod runs;
 mod snapshot;
 pub mod snapshot_cache;
+pub mod startup;
 pub mod tools;
 pub mod wasm;
 
@@ -258,6 +259,11 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         "runtime_settings",
         include_str!("../migrations/sqlite/0020_runtime_settings.sql"),
     ),
+    (
+        21,
+        "startup_overrides",
+        include_str!("../migrations/sqlite/0021_startup_overrides.sql"),
+    ),
 ];
 
 /// Migrationssatz für Postgres (`migrations/postgres/`), gleiche Versionen wie SQLite.
@@ -361,6 +367,11 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         20,
         "runtime_settings",
         include_str!("../migrations/postgres/0020_runtime_settings.sql"),
+    ),
+    (
+        21,
+        "startup_overrides",
+        include_str!("../migrations/postgres/0021_startup_overrides.sql"),
     ),
 ];
 

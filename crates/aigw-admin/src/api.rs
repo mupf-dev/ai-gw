@@ -68,6 +68,8 @@ use crate::{admin_keys as ak, session as s};
         crate::runtime_settings::get_webhook, crate::runtime_settings::put_webhook,
         crate::runtime_settings::delete_webhook, crate::runtime_settings::config_webhooks,
         crate::runtime_settings::test_webhook,
+        crate::startup_config::effective_config,
+        crate::startup_config::get_overrides, crate::startup_config::put_overrides,
         crate::tools::list_tools, crate::tools::get_tool, crate::tools::approve_tool,
         crate::tools::block_tool, crate::tools::acknowledge_tool, crate::tools::delete_tool,
         crate::plugins::plugin_catalog, crate::plugins::test_plugin,
@@ -123,6 +125,7 @@ use crate::{admin_keys as ak, session as s};
         (name = "guardrail-profiles", description = "Standard-Guardrail-Profile (Basis, Streng, Offen) als Vorschläge: Inhalt ansehen, Diff berechnen, auf einen Scope anwenden"),
         (name = "tool-policies", description = "Tool-Richtlinien: Freigeben, Sperren, Beobachten von Tools, die Anwendungen mitschicken (AIGW-87)"),
         (name = "gateway-settings", description = "Laufzeit-Einstellungen (Ressource GatewaySettings, Name default): überschreiben ausgewählte Startwerte ohne Neustart; je Feld wirksamer Wert und Herkunft (AIGW-144)"),
+        (name = "startup-config", description = "Startkonfiguration: wirksame Werte mit Herkunft (redigiert), neustartpflichtige Startwerte als Startup-Overrides – wirksam beim nächsten Start, YAML/Umgebung haben Vorrang (AIGW-145)"),
         (name = "egress-policies", description = "Zusätzliche Allow-/Denylisten des Egress-Proxys je Ebene; deny gewinnt immer (AIGW-144)"),
         (name = "webhooks", description = "Ereignis-Webhooks als Ressource (Signatur-Geheimnis als Secret-Verweis), Webhooks der Startkonfiguration (nur lesbar), Testversand (AIGW-144)"),
         (name = "approvals", description = "Freigabeanträge für Tool-Aufrufe: gebunden an Lauf, Tool und SHA-256 der kanonischen Argumente (RFC 8785); freigeben/ablehnen im Vier-Augen-Prinzip (AIGW-132)"),
@@ -319,6 +322,8 @@ mod tests {
             "/admin/api/v1/tool-policies/{name}",
             "/admin/api/v1/tools",
             "/admin/api/v1/tools/{id}/approve",
+            "/admin/api/v1/config/effective",
+            "/admin/api/v1/config/startup-overrides",
         ] {
             assert!(json["paths"][p].is_object(), "Pfad {p} fehlt");
         }

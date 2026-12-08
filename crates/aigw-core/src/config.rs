@@ -1794,6 +1794,10 @@ pub struct AdminConfig {
     pub auth: AdminAuthConfig,
     /// Einstellungen der Admin-UI (AIGW-77).
     pub ui: AdminUiConfig,
+    /// Neustartpflichtige Startwerte in der Admin-UI ändern („Startkonfiguration“, AIGW-145,
+    /// Standard `true`). `false` = Nur-YAML-Modus für Startwerte: gespeicherte Overrides
+    /// werden beim Start ignoriert, die Admin-API lehnt Änderungen ab (`403`).
+    pub ui_startup_overrides: bool,
 }
 
 /// Einstellungen der Admin-UI (AIGW-77, `docs/konzept/04-ux-designsystem.md`).
@@ -1826,6 +1830,7 @@ impl Default for AdminConfig {
             allow_mock: true,
             auth: AdminAuthConfig::default(),
             ui: AdminUiConfig::default(),
+            ui_startup_overrides: true,
         }
     }
 }

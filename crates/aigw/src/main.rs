@@ -29,6 +29,7 @@ mod run_token;
 mod runtime;
 mod serve;
 mod server;
+mod startup_overrides;
 mod tokenizer;
 mod wasm_sign;
 
@@ -190,7 +191,8 @@ fn serve(
         tracing::debug!("rustls-Krypto-Provider war bereits gesetzt");
     }
 
-    let config = aigw_core::Config::load(&config_path)?;
+    // AIGW-145: Herkunft je Wert (YAML-Datei, Umgebung) für Anzeige und Vorrang vor Overrides.
+    let (config, sources) = aigw_core::startup::load(&config_path)?;
     tracing::info!(config = %config_path.display(), "Konfiguration geladen");
     // Vertrauensanker aller ausgehenden Verbindungen (upstream.roots/ca_file, AIGW-72); vor
     // dem Bau des ersten Clients, Fehler (z. B. unlesbare CA-Datei) brechen den Start ab.
@@ -220,9 +222,22 @@ fn serve(
         .enable_all()
         .build()?;
     runtime.block_on(async move {
+        // AIGW-145: Startup-Overrides aus der Admin-UI (YAML/Umgebung haben Vorrang; ungültige
+        // Overrides → Start mit den YAML-Werten, nie Abbruch).
+        let base = config;
+        let (mut config, mut startup) = startup_overrides::resolve(&base, &sources).await;
         // Rangtabellen o200k/cl100k zur Laufzeit (AIGW-95, AIGW-92).
         tokenizer::init(&config).await?;
-        let runtime_state = runtime::Runtime::start(&config, traces).await?;
+        let runtime_state = match runtime::Runtime::start(&config, traces).await {
+            Ok(r) => r,
+            Err(e) if !startup.applied.is_empty() => {
+                startup_overrides::fall_back(&mut startup, "Start der Laufzeit", &e);
+                config = base.clone();
+                runtime::Runtime::start(&config, traces).await?
+            }
+            Err(e) => return Err(e),
+        };
+        let config = config;
         let listeners = server::Listeners::bind(&config.server).await?;
         let (data, control) = listeners.local_addrs()?;
         tracing::info!(
@@ -383,14 +398,25 @@ fn serve(
             runtime_state.snapshot.clone(),
         )?;
         let egress_listener = match &egress_server {
-            Some(e) => {
-                let l = e
-                    .bind()
-                    .await
-                    .map_err(|err| format!("egress.listen {}: {err}", config.egress.listen))?;
-                tracing::info!(listen = %config.egress.listen, "Egress-Proxy gestartet");
-                Some(l)
-            }
+            Some(e) => match e.bind().await {
+                Ok(l) => {
+                    tracing::info!(listen = %config.egress.listen, "Egress-Proxy gestartet");
+                    Some(l)
+                }
+                // AIGW-145: Listener aus einem Startup-Override (Adresse belegt o. ä.) bricht
+                // den Start nicht ab – ohne Egress-Proxy weiter, Warnung in Log/Metrik/UI.
+                Err(err) if startup.touches("egress") || startup.touches("server.roles") => {
+                    startup_overrides::fall_back(
+                        &mut startup,
+                        "Egress-Proxy",
+                        &format!("egress.listen {}: {err}", config.egress.listen),
+                    );
+                    None
+                }
+                Err(err) => {
+                    return Err(format!("egress.listen {}: {err}", config.egress.listen).into());
+                }
+            },
             None => None,
         };
         // Semantischer Cache: Embeddings über das interne Routing (AIGW-21/40).
@@ -491,6 +517,13 @@ fn serve(
                         snapshot: runtime_state.snapshot.clone(),
                     })),
                 })
+                // AIGW-145: Startkonfiguration (Herkunft, Redaktion) und Startup-Overrides.
+                .with_startup(aigw_admin::startup_config::StartupAdmin {
+                    base: base.clone(),
+                    running: config.clone(),
+                    sources: sources.clone(),
+                    report: startup.clone(),
+                })
                 // AIGW-132: Entscheidungen über Freigabeanträge (Metrik, `approval.decided`).
                 .with_approval_hooks(aigw_admin::ApprovalHooks {
                     metrics: run_service.as_ref().map(|r| r.metrics()),
@@ -569,6 +602,7 @@ fn serve(
             roles: Some(config.server.roles.clone()),
             runs: run_service.as_ref().map(|r| r.metrics()),
             mcp_guard: Some(mcp_guard.metrics()),
+            startup: Some(startup.clone()),
             #[cfg(feature = "wasm")]
             wasm: wasm_rt.as_ref().map(|r| std::sync::Arc::clone(r.metrics())),
             ..runtime_state.metrics_sources()
