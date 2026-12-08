@@ -495,7 +495,8 @@ fn bit(flag: RunFlag) -> u8 {
 
 /// Lauf-Kontrolle einer Instanz.
 pub struct RunService {
-    settings: RunSettings,
+    /// Wirksame Einstellungen (AIGW-144: zur Laufzeit über `GatewaySettings` austauschbar).
+    settings: arc_swap::ArcSwap<RunSettings>,
     signer: RunSigner,
     store: Arc<dyn RunStore>,
     /// Gesperrte Läufe → Ablauf (Unix-ms).
@@ -513,7 +514,7 @@ pub struct RunService {
 impl fmt::Debug for RunService {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RunService")
-            .field("settings", &self.settings)
+            .field("settings", &*self.settings.load())
             .field("signer", &self.signer)
             .field("revoked", &self.revoked.len())
             .finish_non_exhaustive()
@@ -571,7 +572,7 @@ impl RunService {
     /// Neuer Dienst. `signer`: Schlüssel aus dem Master-Key ([`SIGNING_LABEL`]).
     pub fn new(settings: RunSettings, signer: RunSigner, store: Arc<dyn RunStore>) -> Self {
         Self {
-            settings,
+            settings: arc_swap::ArcSwap::from_pointee(settings),
             signer,
             store,
             revoked: DashMap::new(),
@@ -592,9 +593,18 @@ impl RunService {
         self
     }
 
-    /// Einstellungen.
-    pub fn settings(&self) -> &RunSettings {
-        &self.settings
+    /// Einstellungen (aktueller Stand).
+    pub fn settings(&self) -> Arc<RunSettings> {
+        self.settings.load_full()
+    }
+
+    /// Ersetzt die Einstellungen (AIGW-144, Hot Reload über `GatewaySettings`). Der
+    /// Abgleichtakt (`sync_interval_ms`) bleibt der beim Start gewählte.
+    pub fn set_settings(&self, settings: RunSettings) {
+        if *self.settings.load_full() != settings {
+            tracing::info!(settings = ?settings, "Lauf-Kontrolle: Einstellungen geändert");
+            self.settings.store(Arc::new(settings));
+        }
     }
 
     /// Zähler.
@@ -618,11 +628,13 @@ impl RunService {
         check_text("agent", req.agent.as_deref(), MAX_AGENT_LEN)?;
         check_text("subject", req.subject.as_deref(), MAX_SUBJECT_LEN)?;
         check_text("trigger.ref", req.trigger.reference.as_deref(), MAX_REF_LEN)?;
-        let ttl = req.ttl_secs.unwrap_or(self.settings.default_ttl_secs);
-        if ttl == 0 || ttl > self.settings.max_ttl_secs {
+        let ttl = req
+            .ttl_secs
+            .unwrap_or(self.settings.load().default_ttl_secs);
+        if ttl == 0 || ttl > self.settings.load().max_ttl_secs {
             return Err(ApiError::invalid_request(format!(
                 "ttlSecs: 1–{} Sekunden",
-                self.settings.max_ttl_secs
+                self.settings.load().max_ttl_secs
             ))
             .with_param("ttlSecs"));
         }
@@ -940,7 +952,7 @@ impl RunService {
         index: &ToolPolicyIndex,
         input: &ToolCallInput<'_>,
     ) -> ToolDecision {
-        decide_tool_call(&self.settings, index, input)
+        decide_tool_call(&self.settings.load(), index, input)
     }
 
     /// Abgleich: neue Sperren lesen, abgelaufene vergessen, Zähler/Ereignisse schreiben,
@@ -949,7 +961,7 @@ impl RunService {
         let now = now_ms();
         let last = self.last_sync_ms.load(Ordering::Relaxed);
         let since = if last == i64::MIN {
-            now.saturating_sub(i64::try_from(self.settings.max_ttl_secs).unwrap_or(0) * 1000)
+            now.saturating_sub(i64::try_from(self.settings.load().max_ttl_secs).unwrap_or(0) * 1000)
                 .saturating_sub(SYNC_OVERLAP_MS)
         } else {
             last.saturating_sub(SYNC_OVERLAP_MS)
@@ -976,8 +988,8 @@ impl RunService {
         if now.saturating_sub(self.last_purge_ms.load(Ordering::Relaxed)) >= PURGE_EVERY_MS {
             self.last_purge_ms.store(now, Ordering::Relaxed);
             // `runs.retention_days: 0` = unbegrenzt aufbewahren (AIGW-139).
-            if self.settings.retention_days > 0 {
-                let keep = i64::from(self.settings.retention_days) * 86_400_000;
+            if self.settings.load().retention_days > 0 {
+                let keep = i64::from(self.settings.load().retention_days) * 86_400_000;
                 match self.store.purge_runs(now.saturating_sub(keep)).await {
                     Ok(n) if n > 0 => tracing::info!(runs = n, "Abgelaufene Läufe aufgeräumt"),
                     Ok(_) => {}
@@ -989,7 +1001,7 @@ impl RunService {
                 id.get_timestamp().is_none_or(|t| {
                     let (s, _) = t.to_unix();
                     i64::try_from(s).unwrap_or(0).saturating_mul(1000)
-                        + i64::try_from(self.settings.max_ttl_secs).unwrap_or(0) * 1000
+                        + i64::try_from(self.settings.load().max_ttl_secs).unwrap_or(0) * 1000
                         > now
                 })
             });
@@ -1015,7 +1027,7 @@ impl RunService {
     /// Startet den Abgleich im Hintergrund (sofort, dann alle `sync_interval_ms`).
     pub fn spawn(self: &Arc<Self>) -> RunTask {
         let me = Arc::clone(self);
-        let every = Duration::from_millis(self.settings.sync_interval_ms.max(100));
+        let every = Duration::from_millis(self.settings.load().sync_interval_ms.max(100));
         let mut tasks = vec![tokio::spawn(async move {
             let mut tick = tokio::time::interval(every);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1139,7 +1151,7 @@ impl RunService {
             return Err(ApprovalError::TooLarge);
         }
         let now = now_ms();
-        let ttl = i64::try_from(self.settings.approval_ttl_secs).unwrap_or(i64::MAX);
+        let ttl = i64::try_from(self.settings.load().approval_ttl_secs).unwrap_or(i64::MAX);
         let mut expires = now.saturating_add(ttl.saturating_mul(1000));
         if let Some(r) = req.run {
             expires = expires.min(r.claims.expires_at.saturating_mul(1000));

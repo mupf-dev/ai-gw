@@ -128,7 +128,7 @@ impl AdminResource for ToolPolicySpec {
 }
 
 /// RBAC-Ziel einer Ebene (wie Plugin-Bindungen, F183). Unbekanntes Ziel → `422`.
-async fn scope_target(st: &AdminState, scope: &Scope) -> Result<Target, Problem> {
+pub(crate) async fn scope_target(st: &AdminState, scope: &Scope) -> Result<Target, Problem> {
     let name = || {
         scope
             .target

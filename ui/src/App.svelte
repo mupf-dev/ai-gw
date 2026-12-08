@@ -32,6 +32,8 @@
     guardrails: () => import('./routes/Guardrails.svelte'),
     mcp: () => import('./routes/Mcp.svelte'),
     approvals: () => import('./routes/Approvals.svelte'),
+    egress: () => import('./routes/Egress.svelte'),
+    webhooks: () => import('./routes/Webhooks.svelte'),
     tools: () => import('./routes/Tools.svelte'),
     prices: () => import('./routes/Prices.svelte'),
     teams: () => import('./routes/Teams.svelte'),

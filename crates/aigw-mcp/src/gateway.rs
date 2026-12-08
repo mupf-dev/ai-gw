@@ -154,8 +154,8 @@ pub struct McpGateway {
     sessions: Sessions,
     progress_seq: AtomicU64,
     notification_buffer: usize,
-    /// Eingebauter Server `aigw` (AIGW-133).
-    builtin: Builtins,
+    /// Eingebauter Server `aigw` (AIGW-133; zur Laufzeit austauschbar, AIGW-144).
+    builtin: arc_swap::ArcSwap<Builtins>,
 }
 
 /// Fingerabdruck der MCP-relevanten Konfiguration (Server, Freigaben).
@@ -212,7 +212,7 @@ impl McpGateway {
             ),
             notification_buffer: cfg.notification_buffer.clamp(1, 65_536),
             progress_seq: AtomicU64::new(1),
-            builtin: Builtins::new(&cfg.builtin)?,
+            builtin: arc_swap::ArcSwap::from_pointee(Builtins::new(&cfg.builtin)?),
         })
     }
 
@@ -234,13 +234,24 @@ impl McpGateway {
     /// Zustand der Upstream-Verbindungen (plus eingebauter Server `aigw`).
     pub fn status(&self) -> Vec<ServerStatus> {
         let mut out = self.pool.status();
-        out.push(self.builtin.status());
+        out.push(self.builtin.load().status());
         out
     }
 
     /// Eingebaute Werkzeuge (AIGW-133).
-    pub fn builtins(&self) -> &Builtins {
-        &self.builtin
+    pub fn builtins(&self) -> Arc<Builtins> {
+        self.builtin.load_full()
+    }
+
+    /// Ersetzt die eingebauten Werkzeuge (AIGW-144, Hot Reload über `GatewaySettings`).
+    /// Laufende Aufrufe behalten ihre Instanz.
+    pub fn set_builtins(&self, builtins: Builtins) {
+        self.builtin.store(Arc::new(builtins));
+        // Werkzeugliste des Servers `aigw` kann sich geändert haben.
+        self.sessions.broadcast(
+            &crate::jsonrpc::Message::notification(ListKind::Tools.changed_method(), None)
+                .to_value(),
+        );
     }
 
     /// Hintergrund-Task: bei Konfigurationsänderungen Verbindungen zu entfernten Servern
@@ -317,7 +328,7 @@ impl McpGateway {
         method: &'static str,
     ) -> Result<Arc<Vec<Value>>, ClientError> {
         if is_builtin(ctx) {
-            return Ok(Arc::new(self.builtin.list(kind)));
+            return Ok(Arc::new(self.builtin.load().list(kind)));
         }
         let mut up = self.upstream(ctx).await?;
         if !up.supports(kind) {
@@ -449,7 +460,8 @@ impl McpGateway {
         call: &CallCtx,
     ) -> Result<Value, ClientError> {
         if target.is_builtin() {
-            let fut = self.builtin.call(&target.tool, &params, call);
+            let builtin = self.builtin.load_full();
+            let fut = builtin.call(&target.tool, &params, call);
             let limit =
                 aigw_core::mcp::McpServerSettings::from_json(&target.ctx.server.spec.settings)
                     .ok()

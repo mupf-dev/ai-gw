@@ -468,6 +468,87 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/egress-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_egress_policies"];
+        put?: never;
+        post: operations["create_egress_policy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/egress-policies/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_egress_policy"];
+        put: operations["put_egress_policy"];
+        post?: never;
+        delete: operations["delete_egress_policy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/gateway-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_gateway_settings"];
+        put?: never;
+        post: operations["create_gateway_settings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/gateway-settings/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_gateway_settings"];
+        put: operations["put_gateway_settings"];
+        post?: never;
+        delete: operations["delete_gateway_settings"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/gateway-settings:effective": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Wirksame Laufzeit-Einstellungen mit Herkunft je Feld (YAML bzw. Ressource). */
+        get: operations["effective_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/guardrail-profiles": {
         parameters: {
             query?: never;
@@ -1471,6 +1552,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_webhooks"];
+        put?: never;
+        post: operations["create_webhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/webhooks/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_webhook"];
+        put: operations["put_webhook"];
+        post?: never;
+        delete: operations["delete_webhook"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/webhooks/{name}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sendet ein Testereignis `webhook.test` an einen gespeicherten Webhook (auch deaktiviert). */
+        post: operations["test_webhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/webhooks:config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Empfänger aus der Startkonfiguration und bekannte Ereignistypen. */
+        get: operations["config_webhooks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/auth/callback": {
         parameters: {
             query?: never;
@@ -1815,6 +1962,23 @@ export interface components {
          * @enum {string}
          */
         ApprovalStatus: "pending" | "approved" | "rejected" | "executed" | "expired";
+        /**
+         * @description Überschreibungen von `mcp.builtin.approval_status` (Warteplätze und Abfragetakt bleiben
+         *     Startwerte, siehe AIGW-145).
+         */
+        ApprovalStatusOverrides: {
+            /**
+             * @description Werkzeug anbieten.
+             * @default null
+             */
+            enabled: boolean | null;
+            /**
+             * Format: int64
+             * @description Obergrenze für `waitSecs` (0–300).
+             * @default null
+             */
+            maxWaitSecs: number | null;
+        };
         /** @description Ein Upstream-Versuch einer Anfrage (Spalte `request_log.attempts`, JSON-Array; AIGW-46). */
         AttemptRow: {
             /** @description Name des Deployments. */
@@ -2200,6 +2364,26 @@ export interface components {
          * @enum {string}
          */
         ChangeAction: "create" | "update" | "delete" | "unchanged" | "retain" | "skip";
+        /** @description Empfänger aus der Startkonfiguration (`events.webhooks`, nur lesbar, ohne Geheimnisse). */
+        ConfigWebhook: {
+            /** @description Ereignistypen (leer = alle). */
+            events: string[];
+            /** @description Name. */
+            name: string;
+            /** @description Herkunft des Geheimnisses (`secret`, `credential`, `env`, `file`; fehlt = unsigniert). */
+            secretSource?: string | null;
+            /** @description Ziel-URL. */
+            url: string;
+        };
+        /** @description Webhooks der Startkonfiguration und bekannte Ereignistypen. */
+        ConfigWebhooks: {
+            /** @description Bekannte Ereignistypen (Auswahl; `präfix.*` und `*` sind ebenfalls erlaubt). */
+            knownEvents: string[];
+            /** @description Kann diese Instanz Testereignisse senden? */
+            testAvailable: boolean;
+            /** @description Empfänger aus `events.webhooks` (nur lesbar). */
+            webhooks: components["schemas"]["ConfigWebhook"][];
+        };
         /** @description Betrag mit Vergleich zur Vorperiode. */
         CostDelta: {
             /** @description Wert im Zeitraum. */
@@ -2600,6 +2784,53 @@ export interface components {
              */
             timeoutMs: number;
         };
+        /** @description Wirksame Laufzeit-Einstellungen je Feld. */
+        EffectiveSettings: {
+            /** @description ETag der Ressource (für `If-Match`). */
+            etag?: string | null;
+            /** @description Gibt es die Ressource `default`? */
+            exists: boolean;
+            /** @description Felder (Pfad, YAML-Schlüssel, Werte, Herkunft). */
+            fields: components["schemas"]["SettingField"][];
+            /** @description Startwerte, die nur mit Neustart änderbar sind (Hinweis für die UI, AIGW-145). */
+            restartOnly: string[];
+        };
+        EgressPolicy: {
+            /**
+             * Format: uuid
+             * @description ID (UUIDv7).
+             */
+            id: string;
+            /** @description Metadaten. */
+            metadata: components["schemas"]["ObjectMeta"];
+            /** @description Spezifikation. */
+            spec: components["schemas"]["EgressPolicySpec"];
+        };
+        EgressPolicyInput: {
+            /** @description Metadaten (`name`, `labels`; vom Server gepflegte Felder werden ignoriert). */
+            metadata: components["schemas"]["ObjectMeta"];
+            /** @description Spezifikation. */
+            spec: components["schemas"]["EgressPolicySpec"];
+        };
+        EgressPolicyList: {
+            /** @description Einträge (nach Name sortiert). */
+            items: components["schemas"]["EgressPolicy"][];
+            /** @description Cursor der nächsten Seite (`?cursor=`), fehlt auf der letzten Seite. */
+            nextCursor?: string | null;
+        };
+        /** @description Zusätzliche Allow-/Denylisten für den Egress-Proxy (Ressource `EgressPolicy`). */
+        EgressPolicySpec: {
+            /** @description Erlaubte Ziele (Glob wie `egress.allow`). */
+            allow?: string[];
+            /** @description Verbotene Ziele (Glob; gewinnen immer). */
+            deny?: string[];
+            /** @description Beschreibung. */
+            description?: string | null;
+            /** @description Aktiv. */
+            enabled?: boolean;
+            /** @description Ebene: `global`, `organization`, `team` oder `api-key`. */
+            scope: components["schemas"]["Scope"];
+        };
         /** @description Entra-ID-Anmeldung einer [`ProviderCredentialSpec`] (AIGW-84). Enthält keine Geheimnisse. */
         EntraAuth: {
             /**
@@ -2662,6 +2893,60 @@ export interface components {
          * @enum {string}
          */
         ForecastMethod: "average" | "linear";
+        GatewaySettings: {
+            /**
+             * Format: uuid
+             * @description ID (UUIDv7).
+             */
+            id: string;
+            /** @description Metadaten. */
+            metadata: components["schemas"]["ObjectMeta"];
+            /** @description Spezifikation. */
+            spec: components["schemas"]["GatewaySettingsSpec"];
+        };
+        GatewaySettingsInput: {
+            /** @description Metadaten (`name`, `labels`; vom Server gepflegte Felder werden ignoriert). */
+            metadata: components["schemas"]["ObjectMeta"];
+            /** @description Spezifikation. */
+            spec: components["schemas"]["GatewaySettingsSpec"];
+        };
+        GatewaySettingsList: {
+            /** @description Einträge (nach Name sortiert). */
+            items: components["schemas"]["GatewaySettings"][];
+            /** @description Cursor der nächsten Seite (`?cursor=`), fehlt auf der letzten Seite. */
+            nextCursor?: string | null;
+        };
+        /** @description Laufzeit-Einstellungen des Gateways (Ressource `GatewaySettings`, Name `default`). */
+        GatewaySettingsSpec: {
+            /**
+             * @description `mcp.builtin.approval_status.*`.
+             * @default {}
+             */
+            approvalStatus: components["schemas"]["ApprovalStatusOverrides"];
+            /**
+             * @description `mcp.guard.*`.
+             * @default {
+             *       "injection": {},
+             *       "sensitivePii": {}
+             *     }
+             */
+            mcpGuard: components["schemas"]["McpGuardOverrides"];
+            /**
+             * @description `runs.*`.
+             * @default {}
+             */
+            runs: components["schemas"]["RunsOverrides"];
+            /**
+             * @description `observe.otlp.traces.*`.
+             * @default {}
+             */
+            traces: components["schemas"]["TracesOverrides"];
+            /**
+             * @description `mcp.builtin.web_fetch.*`.
+             * @default {}
+             */
+            webFetch: components["schemas"]["WebFetchOverrides"];
+        };
         /**
          * @description Abschnitte des Exports.
          * @enum {string}
@@ -2764,6 +3049,24 @@ export interface components {
          * @enum {string}
          */
         HealthState: "ok" | "degraded" | "down" | "unusable" | "disabled" | "unknown";
+        /** @description Überschreibungen von `mcp.guard.injection`. */
+        InjectionOverrides: {
+            /**
+             * @description `signal` | `block`.
+             * @default null
+             */
+            action: string | null;
+            /**
+             * @description An/aus.
+             * @default null
+             */
+            enabled: boolean | null;
+            /**
+             * @description Nur Werkzeuge dieser Herkunft prüfen (leer = alle).
+             * @default null
+             */
+            sources: components["schemas"]["ToolSource"][] | null;
+        };
         /** @description Einladung eines Nutzers (ohne Token). */
         Invitation: {
             /**
@@ -2973,6 +3276,19 @@ export interface components {
             subject: components["schemas"]["Scope"];
             /** @description Freigegebene Tools; leer = alle Tools des Servers. */
             tools?: string[];
+        };
+        /** @description Überschreibungen von `mcp.guard`. */
+        McpGuardOverrides: {
+            /**
+             * @description `mcp.guard.injection`.
+             * @default {}
+             */
+            injection: components["schemas"]["InjectionOverrides"];
+            /**
+             * @description `mcp.guard.sensitive_pii`.
+             * @default {}
+             */
+            sensitivePii: components["schemas"]["SensitivePiiOverrides"];
         };
         McpServer: {
             /**
@@ -3895,7 +4211,7 @@ export interface components {
          * @description Art einer Ressource (`kind` in YAML).
          * @enum {string}
          */
-        ResourceKind: "Organization" | "Team" | "User" | "ApiKey" | "ProviderCredential" | "Secret" | "ModelGroup" | "Deployment" | "Price" | "PluginBinding" | "McpServer" | "McpGrant" | "ToolPolicy";
+        ResourceKind: "Organization" | "Team" | "User" | "ApiKey" | "ProviderCredential" | "Secret" | "ModelGroup" | "Deployment" | "Price" | "PluginBinding" | "McpServer" | "McpGrant" | "ToolPolicy" | "GatewaySettings" | "EgressPolicy" | "Webhook";
         /** @description Ergebnis des Not-Aus. */
         RevokeAllResult: {
             /** @description Anzahl gesperrter Läufe. */
@@ -4141,6 +4457,31 @@ export interface components {
             /** @description Vertrauenswürdig. */
             trusted: boolean;
         };
+        /** @description Überschreibungen von `runs.*`. */
+        RunsOverrides: {
+            /**
+             * Format: int64
+             * @description `runs.approval_ttl_secs` (60 s bis 7 Tage).
+             * @default null
+             */
+            approvalTtlSecs: number | null;
+            /**
+             * @description `runs.profile` (`compat` | `strict`).
+             * @default null
+             */
+            profile: string | null;
+            /**
+             * Format: int32
+             * @description `runs.retention_days` (`0` = unbegrenzt).
+             * @default null
+             */
+            retentionDays: number | null;
+            /**
+             * @description `runs.rules.tainted_write`.
+             * @default null
+             */
+            taintedWrite: boolean | null;
+        };
         /** @description Ziel einer Bindung: Ebene + Name des Ziels (bei `global` ohne Ziel). */
         Scope: {
             /** @description Ebene. */
@@ -4239,6 +4580,16 @@ export interface components {
             /** @description Klartext (wird sofort verschlüsselt, nie wieder ausgegeben). */
             value: components["schemas"]["SecretString"];
         };
+        /** @description Überschreibungen von `mcp.guard.sensitive_pii`. */
+        SensitivePiiOverrides: {
+            /** @description Konfiguration des Plugins `pii` (ersetzt die YAML-Konfiguration vollständig). */
+            config?: Record<string, never> | null;
+            /**
+             * @description An/aus.
+             * @default null
+             */
+            enabled: boolean | null;
+        };
         /** @description Eine Reihe (Gruppe). */
         Series: {
             /**
@@ -4279,6 +4630,26 @@ export interface components {
             /** @description Kennung im Audit-Log (`user:<name>`, `admin-key:<name>`, `bootstrap-admin`). */
             subject: string;
         };
+        /** @description Ein Feld der Laufzeit-Einstellungen. */
+        SettingField: {
+            /** @description Wirksamer Wert. */
+            effective: Record<string, never>;
+            /** @description Pfad in der Ressource (`runs.approvalTtlSecs`). */
+            path: string;
+            /** @description Herkunft. */
+            source: components["schemas"]["SettingSource"];
+            /** @description In der Ressource gesetzter Wert (fehlt = YAML-Wert gilt). */
+            value?: Record<string, never> | null;
+            /** @description Wert aus der Startkonfiguration (wirksam, z. B. laut Profil). */
+            yaml: Record<string, never>;
+            /** @description Schlüssel der Startkonfiguration (`runs.approval_ttl_secs`). */
+            yamlKey: string;
+        };
+        /**
+         * @description Herkunft eines wirksamen Werts.
+         * @enum {string}
+         */
+        SettingSource: "yaml" | "resource";
         /** @description Signatur eines Moduls (AIGW-101). */
         SignatureInfo: {
             /** @description Schlüssel-ID der Signatur (fehlt = unsigniert). */
@@ -4745,6 +5116,14 @@ export interface components {
             /** @description Einheit. */
             unit: components["schemas"]["Unit"];
         };
+        /** @description Überschreibungen von `observe.otlp.traces`. */
+        TracesOverrides: {
+            /**
+             * @description `observe.otlp.traces.per_run`: ein Trace je Lauf.
+             * @default null
+             */
+            perRun: boolean | null;
+        };
         /**
          * @description Art des Auslösers eines Laufs.
          * @enum {string}
@@ -4884,6 +5263,149 @@ export interface components {
             content: string;
             /** @description Sigstore-Bundle (`cosign sign-blob --bundle`, JSON-Objekt). */
             sigstoreBundle?: Record<string, never> | null;
+        };
+        /**
+         * @description Überschreibungen von `mcp.builtin.web_fetch` (ohne `allow_private_targets`: private Ziele
+         *     bleiben bewusst der Startkonfiguration vorbehalten).
+         */
+        WebFetchOverrides: {
+            /**
+             * @description Erlaubte Domains (Glob).
+             * @default null
+             */
+            allowDomains: string[] | null;
+            /**
+             * @description `http://` erlauben.
+             * @default null
+             */
+            allowHttp: boolean | null;
+            /**
+             * @description Domains, die auch im Zustand `sensitive` erreichbar bleiben.
+             * @default null
+             */
+            allowWhenSensitive: string[] | null;
+            /**
+             * @description Erlaubte Content-Types.
+             * @default null
+             */
+            contentTypes: string[] | null;
+            /**
+             * @description Gesperrte Domains (Glob).
+             * @default null
+             */
+            denyDomains: string[] | null;
+            /**
+             * @description Werkzeug anbieten.
+             * @default null
+             */
+            enabled: boolean | null;
+            /**
+             * @description Größte Ausgabe (Zeichen, > 0).
+             * @default null
+             */
+            maxOutputChars: number | null;
+            /**
+             * Format: int32
+             * @description Höchstzahl Weiterleitungen (0–20).
+             * @default null
+             */
+            maxRedirects: number | null;
+            /**
+             * @description Größte Antwort (Bytes, > 0).
+             * @default null
+             */
+            maxResponseBytes: number | null;
+            /**
+             * @description Erlaubte Ports (leer = alle).
+             * @default null
+             */
+            ports: number[] | null;
+            /**
+             * Format: int64
+             * @description Gesamtzeit eines Abrufs (1–600 s).
+             * @default null
+             */
+            timeoutSecs: number | null;
+            /**
+             * @description `User-Agent`.
+             * @default null
+             */
+            userAgent: string | null;
+        };
+        Webhook: {
+            /**
+             * Format: uuid
+             * @description ID (UUIDv7).
+             */
+            id: string;
+            /** @description Metadaten. */
+            metadata: components["schemas"]["ObjectMeta"];
+            /** @description Spezifikation. */
+            spec: components["schemas"]["WebhookSpec"];
+        };
+        WebhookInput: {
+            /** @description Metadaten (`name`, `labels`; vom Server gepflegte Felder werden ignoriert). */
+            metadata: components["schemas"]["ObjectMeta"];
+            /** @description Spezifikation. */
+            spec: components["schemas"]["WebhookSpec"];
+        };
+        WebhookList: {
+            /** @description Einträge (nach Name sortiert). */
+            items: components["schemas"]["Webhook"][];
+            /** @description Cursor der nächsten Seite (`?cursor=`), fehlt auf der letzten Seite. */
+            nextCursor?: string | null;
+        };
+        /**
+         * @description Verweis auf das Signatur-Geheimnis: Feld eines `Secret` (F149). Der Wert selbst steht nie in
+         *     der Ressource; ein `Secret` kann per GitOps aus Umgebungsvariable oder Datei kommen
+         *     (`valueFrom`).
+         */
+        WebhookSecretRef: {
+            /** @description Feld (Standard `value`). */
+            field?: string | null;
+            /** @description Name des `Secret`. */
+            secret: string;
+        };
+        /** @description Ereignis-Empfänger (Ressource `Webhook`). */
+        WebhookSpec: {
+            /** @description Beschreibung. */
+            description?: string | null;
+            /** @description Aktiv. */
+            enabled?: boolean;
+            /** @description Ereignistypen (`budget.warning`, Präfix `budget.*`, `*`); leer = alle. */
+            events?: string[];
+            /**
+             * Format: int32
+             * @description Versuche insgesamt (1–20; Standard 6).
+             */
+            maxAttempts?: number | null;
+            secret?: components["schemas"]["WebhookSecretRef"] | null;
+            /**
+             * Format: int64
+             * @description Zeitlimit je Versuch (ms, 100–60000; Standard 5000).
+             */
+            timeoutMs?: number | null;
+            /** @description Ziel-URL (SSRF-Regeln wie Deployments, `admin.allow_*_upstreams`). */
+            url: string;
+        };
+        /** @description Ergebnis eines Testversands. */
+        WebhookTestResult: {
+            /**
+             * Format: int64
+             * @description Dauer in Millisekunden.
+             */
+            durationMs: number;
+            /** @description Fehler (ohne Geheimnisse). */
+            error?: string | null;
+            /** @description Empfänger hat mit 2xx geantwortet. */
+            ok: boolean;
+            /** @description Signiert gesendet (`x-aigw-signature`). */
+            signed: boolean;
+            /**
+             * Format: int32
+             * @description HTTP-Status der Antwort.
+             */
+            status?: number | null;
         };
         /**
          * @description Eine Workload- bzw. Agent-Identität, die sich mit einem Access-Token statt mit dem
@@ -7337,6 +7859,774 @@ export interface operations {
             };
             /** @description If-Match fehlt (F38) */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_egress_policies: {
+        parameters: {
+            query?: {
+                /** @description Seitengröße (1–500, Standard 50). */
+                limit?: number;
+                /** @description Fortsetzung (`nextCursor` der vorigen Seite). */
+                cursor?: string;
+                /** @description Teilstring im Namen. */
+                q?: string;
+                /** @description Label-Selektor `k=v,k2`. */
+                label?: string;
+                /** @description Nur diese Ebene (`global`, `organization`, `team`, `api-key`). */
+                level?: string;
+                /** @description Nur dieses Ziel der Ebene (Name). */
+                target?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Seite */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressPolicyList"];
+                };
+            };
+            /** @description Ungültige Parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_egress_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EgressPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description Angelegt */
+            201: {
+                headers: {
+                    /** @description Version */
+                    ETag?: string;
+                    /** @description Pfad */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressPolicy"];
+                };
+            };
+            /** @description Ungültige Anfrage */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Name bereits vergeben */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Ungültige Eingabe oder Verweis */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_egress_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gefunden */
+            200: {
+                headers: {
+                    /** @description Version für If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressPolicy"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_egress_policy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description ETag aus dem letzten Lesen oder `*` (Pflicht, F38; fehlt er: 428) */
+                "If-Match": string;
+            };
+            path: {
+                /** @description Name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EgressPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description Geändert */
+            200: {
+                headers: {
+                    /** @description Neue Version */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EgressPolicy"];
+                };
+            };
+            /** @description Ungültige Anfrage */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Konflikt (z. B. bestehende Objekte über neuen Grenzen) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description ETag passt nicht */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Ungültige Eingabe oder Verweis */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match fehlt (F38) */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_egress_policy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description ETag aus dem letzten Lesen oder `*` (Pflicht, F38; fehlt er: 428) */
+                "If-Match": string;
+            };
+            path: {
+                /** @description Name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gelöscht */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Wird noch verwendet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description ETag passt nicht */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match fehlt (F38) */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_gateway_settings: {
+        parameters: {
+            query?: {
+                /** @description Seitengröße (1–500, Standard 50). */
+                limit?: number;
+                /** @description Fortsetzung (`nextCursor` der vorigen Seite). */
+                cursor?: string;
+                /** @description Teilstring im Namen. */
+                q?: string;
+                /** @description Label-Selektor `k=v,k2`. */
+                label?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Seite */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GatewaySettingsList"];
+                };
+            };
+            /** @description Ungültige Parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_gateway_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GatewaySettingsInput"];
+            };
+        };
+        responses: {
+            /** @description Angelegt */
+            201: {
+                headers: {
+                    /** @description Version */
+                    ETag?: string;
+                    /** @description Pfad */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GatewaySettings"];
+                };
+            };
+            /** @description Ungültige Anfrage */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Name bereits vergeben */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Ungültige Eingabe oder Verweis */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_gateway_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gefunden */
+            200: {
+                headers: {
+                    /** @description Version für If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GatewaySettings"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_gateway_settings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description ETag aus dem letzten Lesen oder `*` (Pflicht, F38; fehlt er: 428) */
+                "If-Match": string;
+            };
+            path: {
+                /** @description Name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GatewaySettingsInput"];
+            };
+        };
+        responses: {
+            /** @description Geändert */
+            200: {
+                headers: {
+                    /** @description Neue Version */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GatewaySettings"];
+                };
+            };
+            /** @description Ungültige Anfrage */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Konflikt (z. B. bestehende Objekte über neuen Grenzen) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description ETag passt nicht */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Ungültige Eingabe oder Verweis */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match fehlt (F38) */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_gateway_settings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description ETag aus dem letzten Lesen oder `*` (Pflicht, F38; fehlt er: 428) */
+                "If-Match": string;
+            };
+            path: {
+                /** @description Name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gelöscht */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Wird noch verwendet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description ETag passt nicht */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match fehlt (F38) */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    effective_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Felder */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveSettings"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -13780,6 +15070,466 @@ export interface operations {
             };
             /** @description Keine Einreichung */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_webhooks: {
+        parameters: {
+            query?: {
+                /** @description Seitengröße (1–500, Standard 50). */
+                limit?: number;
+                /** @description Fortsetzung (`nextCursor` der vorigen Seite). */
+                cursor?: string;
+                /** @description Teilstring im Namen. */
+                q?: string;
+                /** @description Label-Selektor `k=v,k2`. */
+                label?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Seite */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookList"];
+                };
+            };
+            /** @description Ungültige Parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookInput"];
+            };
+        };
+        responses: {
+            /** @description Angelegt */
+            201: {
+                headers: {
+                    /** @description Version */
+                    ETag?: string;
+                    /** @description Pfad */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Webhook"];
+                };
+            };
+            /** @description Ungültige Anfrage */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Name bereits vergeben */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Ungültige Eingabe oder Verweis */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gefunden */
+            200: {
+                headers: {
+                    /** @description Version für If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Webhook"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_webhook: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description ETag aus dem letzten Lesen oder `*` (Pflicht, F38; fehlt er: 428) */
+                "If-Match": string;
+            };
+            path: {
+                /** @description Name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookInput"];
+            };
+        };
+        responses: {
+            /** @description Geändert */
+            200: {
+                headers: {
+                    /** @description Neue Version */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Webhook"];
+                };
+            };
+            /** @description Ungültige Anfrage */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Konflikt (z. B. bestehende Objekte über neuen Grenzen) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description ETag passt nicht */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Ungültige Eingabe oder Verweis */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match fehlt (F38) */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_webhook: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description ETag aus dem letzten Lesen oder `*` (Pflicht, F38; fehlt er: 428) */
+                "If-Match": string;
+            };
+            path: {
+                /** @description Name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gelöscht */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Wird noch verwendet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description ETag passt nicht */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match fehlt (F38) */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    test_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ergebnis des Versuchs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookTestResult"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Testversand auf dieser Instanz nicht verfügbar */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    config_webhooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Liste */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigWebhooks"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

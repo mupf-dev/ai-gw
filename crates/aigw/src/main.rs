@@ -23,6 +23,7 @@ mod cli_config;
 mod egress;
 mod healthcheck;
 mod keygen;
+mod live_settings;
 mod observe;
 mod run_token;
 mod runtime;
@@ -379,6 +380,7 @@ fn serve(
                     snapshot: runtime_state.snapshot.clone(),
                 }) as std::sync::Arc<dyn aigw_egress::RunControl>
             }),
+            runtime_state.snapshot.clone(),
         )?;
         let egress_listener = match &egress_server {
             Some(e) => {
@@ -474,6 +476,21 @@ fn serve(
                 )
                 // AIGW-143: Laufkennung durch Admins ausstellen (dieselbe Lauf-Kontrolle).
                 .with_run_service(run_service.clone())
+                // AIGW-144: Startwerte der Laufzeit-Einstellungen, Webhooks der
+                // Startkonfiguration (nur Anzeige), „Test senden“.
+                .with_runtime(aigw_admin::runtime_settings::RuntimeAdmin {
+                    base: aigw_core::runtime_settings::RuntimeBase::from_config(&config),
+                    config_webhooks: config
+                        .events
+                        .webhooks
+                        .iter()
+                        .map(aigw_admin::runtime_settings::ConfigWebhook::from_config)
+                        .collect(),
+                    tester: Some(std::sync::Arc::new(live_settings::Tester {
+                        client: runtime_state.webhooks.clone(),
+                        snapshot: runtime_state.snapshot.clone(),
+                    })),
+                })
                 // AIGW-132: Entscheidungen über Freigabeanträge (Metrik, `approval.decided`).
                 .with_approval_hooks(aigw_admin::ApprovalHooks {
                     metrics: run_service.as_ref().map(|r| r.metrics()),
@@ -561,6 +578,17 @@ fn serve(
         let mcp_task = gateway
             .as_ref()
             .map(|g| g.spawn(runtime_state.snapshot.clone()));
+        // AIGW-144: Laufzeit-Einstellungen (`GatewaySettings`) ohne Neustart übernehmen.
+        let settings_task = live_settings::spawn_settings(
+            aigw_core::runtime_settings::RuntimeBase::from_config(&config),
+            runtime_state.snapshot.clone(),
+            live_settings::Appliers {
+                runs: run_service.clone(),
+                guard: std::sync::Arc::clone(&mcp_guard),
+                gateway: gateway.clone(),
+                traces: traces.clone(),
+            },
+        );
         let data_router =
             aigw_proxy::roles::data_router_with(state, gateway, &config.server.roles, mcp_guard);
         // SIGHUP: Exportdateien neu öffnen (externes logrotate, F31).
@@ -598,6 +626,7 @@ fn serve(
             t.abort();
         }
         drop(mcp_task);
+        settings_task.abort();
         drop(routes_task);
         drop(plugins_task);
         drop(cache_rt);

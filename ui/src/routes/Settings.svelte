@@ -1,7 +1,8 @@
 <!-- SPDX-FileCopyrightText: 2026 mupf-dev -->
 <!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
 <script lang="ts">
-  // Einstellungen: Anmeldung (Principal, Verfahren, Rollen, Abmelden), Nur-YAML-Modus, Verweis auf GitOps
+  // Einstellungen: Anmeldung (Principal, Verfahren, Rollen, Abmelden), Nur-YAML-Modus, Lauf-Kontrolle & Werkzeuge
+  // (GatewaySettings, AIGW-144), Verweis auf GitOps
   // (YAML-Import/-Export, /config), Datenquelle (Mock-Modus), Darstellung (Schema), Über.
   import { RadioGroup, Switch } from 'bits-ui';
   import { isMock, mockAvailable } from '../lib/mode.svelte';
@@ -16,6 +17,7 @@
   import PageHeader from '../lib/ui/PageHeader.svelte';
   import { gateway, loadVersion } from '../lib/version.svelte';
   import { href } from '../lib/router.svelte';
+  import RuntimeSettings from './settings/RuntimeSettings.svelte';
 
   loadVersion();
   const THEME_ICON: Record<Theme, IconName> = { system: 'monitor', light: 'sun', dark: 'moon' };
@@ -23,7 +25,7 @@
     'flex items-center gap-3 rounded-lg border border-line bg-surface p-3 text-left hover:border-line-strong data-[state=checked]:border-accent data-[state=checked]:ring-1 data-[state=checked]:ring-accent';
 </script>
 
-<PageHeader title="Einstellungen" description="Anmeldung, GitOps und Darstellung. Gateway-Einstellungen kommen aus der YAML-Startkonfiguration; Ressourcen lassen sich per GitOps verwalten." />
+<PageHeader title="Einstellungen" description="Anmeldung, Laufzeit-Einstellungen, GitOps und Darstellung. Startwerte kommen aus der YAML-Konfiguration; Laufzeit-Einstellungen und Ressourcen lassen sich hier bzw. per GitOps ändern." />
 
 <div class="flex max-w-3xl flex-col gap-4">
   <Card title="Anmeldung" testid="session-card">
@@ -74,6 +76,10 @@
       </div>
     </div>
   </Card>
+
+  {#if isMock() || auth.session}
+    <RuntimeSettings />
+  {/if}
 
   <Card title="GitOps" description="Konfiguration als YAML-Manifeste (aigw/v1alpha1) exportieren, prüfen und anwenden." testid="gitops-card">
     <div class="flex flex-wrap items-center gap-3">

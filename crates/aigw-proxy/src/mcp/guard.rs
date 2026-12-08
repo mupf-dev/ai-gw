@@ -127,37 +127,16 @@ impl McpGuardMetrics {
     }
 }
 
-/// Einstellungen der Prüfung (aus `mcp.guard`), je Instanz.
-pub struct McpGuard {
+/// Regeln der Prüfung (austauschbar, AIGW-144).
+struct GuardRules {
     /// `pii` für Ergebnisse `sensitive`r Werkzeuge (`None` = aus).
     sensitive_pii: Option<Arc<Entry>>,
     /// Injection-Erkennung (`None` = aus).
     injection: Option<(InjectionAction, Vec<ToolSource>)>,
-    metrics: Arc<McpGuardMetrics>,
-    hook: Option<InjectionHook>,
 }
 
-impl fmt::Debug for McpGuard {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("McpGuard")
-            .field("sensitive_pii", &self.sensitive_pii.is_some())
-            .field("injection", &self.injection)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Default for McpGuard {
-    /// Standard: Injection-Signal an, PII-Maskierung aus (Profil `compat`).
-    fn default() -> Self {
-        Self::new(&McpGuardConfig::default(), false)
-            .unwrap_or_else(|_| unreachable!("Standardkonfiguration ist gültig"))
-    }
-}
-
-impl McpGuard {
-    /// Aus `mcp.guard`; `strict` = `runs.profile: strict` (schaltet `sensitive_pii` ohne
-    /// Angabe ein). Fehler bei ungültiger `pii`-Konfiguration (Startabbruch).
-    pub fn new(cfg: &McpGuardConfig, strict: bool) -> Result<Self, String> {
+impl GuardRules {
+    fn new(cfg: &McpGuardConfig, strict: bool) -> Result<Self, String> {
         let sensitive_pii = if cfg.sensitive_pii.enabled(strict) {
             let plugin = aigw_plugins::builtin::pii::Factory
                 .build(&cfg.sensitive_pii.plugin_config())
@@ -177,9 +156,62 @@ impl McpGuard {
         Ok(Self {
             sensitive_pii,
             injection,
+        })
+    }
+}
+
+/// Einstellungen der Prüfung (aus `mcp.guard`, zur Laufzeit über `GatewaySettings`
+/// austauschbar), je Instanz.
+pub struct McpGuard {
+    rules: arc_swap::ArcSwap<GuardRules>,
+    metrics: Arc<McpGuardMetrics>,
+    hook: Option<InjectionHook>,
+}
+
+impl fmt::Debug for McpGuard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let r = self.rules.load();
+        f.debug_struct("McpGuard")
+            .field("sensitive_pii", &r.sensitive_pii.is_some())
+            .field("injection", &r.injection)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for McpGuard {
+    /// Standard: Injection-Signal an, PII-Maskierung aus (Profil `compat`).
+    fn default() -> Self {
+        Self::new(&McpGuardConfig::default(), false)
+            .unwrap_or_else(|_| unreachable!("Standardkonfiguration ist gültig"))
+    }
+}
+
+impl McpGuard {
+    /// Aus `mcp.guard`; `strict` = `runs.profile: strict` (schaltet `sensitive_pii` ohne
+    /// Angabe ein). Fehler bei ungültiger `pii`-Konfiguration (Startabbruch).
+    pub fn new(cfg: &McpGuardConfig, strict: bool) -> Result<Self, String> {
+        Ok(Self {
+            rules: arc_swap::ArcSwap::from_pointee(GuardRules::new(cfg, strict)?),
             metrics: Arc::default(),
             hook: None,
         })
+    }
+
+    /// Ersetzt die Regeln (AIGW-144, Hot Reload über `GatewaySettings`); Zähler und Webhook
+    /// bleiben. Laufende Aufrufe behalten die Regeln, mit denen sie begonnen haben.
+    pub fn reconfigure(&self, cfg: &McpGuardConfig, strict: bool) -> Result<(), String> {
+        self.rules.store(Arc::new(GuardRules::new(cfg, strict)?));
+        Ok(())
+    }
+
+    /// Maskierung `sensitive`r Ergebnisse aktiv?
+    pub fn masks_sensitive(&self) -> bool {
+        self.rules.load().sensitive_pii.is_some()
+    }
+
+    /// Injection-Erkennung (Wirkung, Herkunftsfilter), falls aktiv.
+    pub fn injection(&self) -> Option<(InjectionAction, Vec<ToolSource>)> {
+        self.rules.load().injection.clone()
     }
 
     /// Meldet erkannte Injections zusätzlich an `hook` (Webhook `run.injection_signal`).
@@ -208,11 +240,12 @@ impl McpGuard {
             &call.server,
             &call.tool,
         );
-        let pii = self
+        let rules = self.rules.load_full();
+        let pii = rules
             .sensitive_pii
             .as_ref()
             .filter(|_| call.class.source == ToolSource::Sensitive);
-        let scan = self
+        let scan = rules
             .injection
             .as_ref()
             .is_some_and(|(_, s)| s.is_empty() || s.contains(&call.class.source));
@@ -236,8 +269,10 @@ impl McpGuard {
             guardrails: GuardrailHits::default(),
             plugin_calls: PluginCalls::default(),
         });
+        let injection = rules.injection.as_ref().map(|(a, _)| *a);
         Some(ToolGuard {
             guard: Arc::clone(self),
+            injection,
             chain,
             result_chain,
             scan,
@@ -334,6 +369,8 @@ pub(super) fn begin(
 /// Prüfung eines Tool-Aufrufs (Argumente, dann Ergebnis), Meta zwischen den Phasen.
 pub(crate) struct ToolGuard {
     guard: Arc<McpGuard>,
+    /// Wirkung der Injection-Erkennung beim Beginn des Aufrufs.
+    injection: Option<InjectionAction>,
     chain: Arc<Chain>,
     result_chain: Arc<Chain>,
     scan: bool,
@@ -463,7 +500,7 @@ impl ToolGuard {
             }
             if !signals.is_empty() {
                 self.injection_signal(signals, runs, run).await?;
-                if let Some((InjectionAction::Block, _)) = self.guard.injection {
+                if self.injection == Some(InjectionAction::Block) {
                     return Err(GuardReply::ToolError(tool_error(
                         "Tool-Ergebnis zurückgehalten: mögliche Prompt-Injection erkannt",
                         "injection_detected",
@@ -553,11 +590,7 @@ impl ToolGuard {
         runs: Option<&Arc<RunService>>,
         run: Option<&RunCtx>,
     ) -> Result<(), GuardReply> {
-        let action = self
-            .guard
-            .injection
-            .as_ref()
-            .map_or(InjectionAction::Signal, |(a, _)| *a);
+        let action = self.injection.unwrap_or(InjectionAction::Signal);
         let m = &self.guard.metrics;
         inc(match action {
             InjectionAction::Signal => &m.injection_signal,
@@ -799,10 +832,19 @@ mod tests {
     #[test]
     fn default_guard_scans_but_does_not_mask() {
         let g = McpGuard::default();
-        assert!(g.sensitive_pii.is_none());
-        assert!(g.injection.is_some());
+        assert!(!g.masks_sensitive());
+        assert!(g.injection().is_some());
         let strict = McpGuard::new(&McpGuardConfig::default(), true).unwrap();
-        assert!(strict.sensitive_pii.is_some());
+        assert!(strict.masks_sensitive());
+        // AIGW-144: zur Laufzeit umschalten, Zähler bleiben.
+        let m = g.metrics();
+        g.reconfigure(&McpGuardConfig::default(), true).unwrap();
+        assert!(g.masks_sensitive());
+        assert!(Arc::ptr_eq(&m, &g.metrics()));
+        let mut off = McpGuardConfig::default();
+        off.injection.enabled = false;
+        g.reconfigure(&off, false).unwrap();
+        assert!(g.injection().is_none());
     }
 
     #[test]

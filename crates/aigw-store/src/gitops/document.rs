@@ -214,6 +214,15 @@ pub(crate) fn validate_spec(spec: &ResourceSpec) -> Result<(), String> {
         ResourceSpec::McpServer(s) => <McpServerSpec as Resource>::validate(s),
         ResourceSpec::McpGrant(s) => <McpGrantSpec as Resource>::validate(s),
         ResourceSpec::ToolPolicy(s) => <aigw_core::tools::ToolPolicySpec as Resource>::validate(s),
+        ResourceSpec::GatewaySettings(s) => {
+            <aigw_core::runtime_settings::GatewaySettingsSpec as Resource>::validate(s)
+        }
+        ResourceSpec::EgressPolicy(s) => {
+            <aigw_core::runtime_settings::EgressPolicySpec as Resource>::validate(s)
+        }
+        ResourceSpec::Webhook(s) => {
+            <aigw_core::runtime_settings::WebhookSpec as Resource>::validate(s)
+        }
     };
     r.map_err(|e| match e {
         crate::StoreError::Invalid(m) => m,

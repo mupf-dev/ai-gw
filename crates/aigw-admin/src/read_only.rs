@@ -52,6 +52,8 @@ pub async fn reject_writes(req: Request, next: Next) -> Response {
         && !path.starts_with(crate::runs::RUNS_PATH)
         // Freigabeanträge entscheiden ist ebenfalls Betrieb (AIGW-132).
         && !path.starts_with(crate::approvals::APPROVALS_PATH)
+        // Testversand eines Webhooks ändert keine Konfiguration (AIGW-144).
+        && !(path.starts_with(crate::runtime_settings::WEBHOOKS_PATH) && path.ends_with("/test"))
     {
         return problem().at(path.to_owned()).into_response();
     }

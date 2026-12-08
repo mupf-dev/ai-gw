@@ -17,6 +17,24 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   gewählten API-Key; Rechte wie Sperren, auditiert ohne Kennung) und Aktion „Laufkennung
   ausstellen“ auf der Seite „Läufe“ – die Kennung wird einmal angezeigt. API/CLI-Weg
   (`POST /v1/runs`, `aigw run-token`) unverändert.
+- **Laufzeit-Einstellungen als Ressourcen** (AIGW-144, Migration 0020): `GatewaySettings`
+  (Name `default`) überschreibt ohne Neustart und auf allen Instanzen `runs.profile`,
+  `approval_ttl_secs`, `retention_days`, `rules.tainted_write`, `mcp.guard.*`,
+  `mcp.builtin.web_fetch.*` (ohne private Ziele), `mcp.builtin.approval_status.{enabled,
+  max_wait_secs}` und `observe.otlp.traces.per_run`; Vorrang Standard < YAML < `AIGW_…`-Variable
+  < Ressource, leeres Feld = Startwert, Prüfung wie beim Start. `EgressPolicy`: zusätzliche
+  Allow-/Denylisten des Egress-Proxys je Ebene (global, Organisation, Team, Key; `deny` gewinnt
+  immer). `Webhook`: Ereignis-Empfänger mit Ereignisauswahl, Signatur-Secret als Verweis auf ein
+  `Secret`, aktiv/inaktiv und Testversand; `events.webhooks` bleibt gültig. Admin-API
+  (`/gateway-settings`, `…:effective`, `/egress-policies`, `/webhooks`, `…:config`,
+  `…/{name}/test`), GitOps, Audit, Modus „nur YAML“. UI: Einstellungen → „Lauf-Kontrolle &
+  Werkzeuge“ (wirksamer Wert und Herkunft je Feld, Zurücksetzen auf YAML), neue Seiten
+  „Egress“ und „Webhooks“. Beispiel `config/examples/runtime-settings/`.
+
+### Geändert
+
+- Ereignis-Webhooks: Der Dispatcher läuft immer (auch ohne `events.webhooks`), damit
+  Ressourcen `Webhook` ohne Neustart wirken.
 
 ### Behoben
 

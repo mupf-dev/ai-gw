@@ -253,6 +253,11 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         "plugin_mcp",
         include_str!("../migrations/sqlite/0019_plugin_mcp.sql"),
     ),
+    (
+        20,
+        "runtime_settings",
+        include_str!("../migrations/sqlite/0020_runtime_settings.sql"),
+    ),
 ];
 
 /// Migrationssatz für Postgres (`migrations/postgres/`), gleiche Versionen wie SQLite.
@@ -351,6 +356,11 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         19,
         "plugin_mcp",
         include_str!("../migrations/postgres/0019_plugin_mcp.sql"),
+    ),
+    (
+        20,
+        "runtime_settings",
+        include_str!("../migrations/postgres/0020_runtime_settings.sql"),
     ),
 ];
 

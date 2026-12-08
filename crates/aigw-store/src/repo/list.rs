@@ -193,7 +193,10 @@ fn scope_sql(kind: ResourceKind, scope: &AuditScope, q: &mut Q) -> Option<String
         | ResourceKind::Secret
         | ResourceKind::McpServer
         | ResourceKind::PluginBinding
-        | ResourceKind::ToolPolicy => return None,
+        | ResourceKind::ToolPolicy
+        | ResourceKind::GatewaySettings
+        | ResourceKind::EgressPolicy
+        | ResourceKind::Webhook => return None,
         ResourceKind::User => "1 = 0".to_owned(),
     })
 }
@@ -274,10 +277,14 @@ fn filter_sql(kind: ResourceKind, f: &ListFilter, q: &mut Q) -> Result<String, S
         ListFilter::Plugin(p) if kind == K::PluginBinding => {
             format!("t.plugin = {}", q.arg(Val::text(p.clone())))
         }
-        ListFilter::Level(l) if matches!(kind, K::PluginBinding | K::ToolPolicy) => {
+        ListFilter::Level(l)
+            if matches!(kind, K::PluginBinding | K::ToolPolicy | K::EgressPolicy) =>
+        {
             format!("t.level = {}", q.arg(Val::text(l.clone())))
         }
-        ListFilter::Target(name) if matches!(kind, K::PluginBinding | K::ToolPolicy) => {
+        ListFilter::Target(name)
+            if matches!(kind, K::PluginBinding | K::ToolPolicy | K::EgressPolicy) =>
+        {
             let mut ors = Vec::new();
             for level in [
                 ScopeLevel::Organization,

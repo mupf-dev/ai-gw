@@ -7,9 +7,10 @@
 //! `transport: builtin` (Name `aigw`, URL `builtin:aigw`), wird über `McpGrant` freigegeben,
 //! liegt im Namensraum (`aigw__web_fetch` am aggregierten Endpunkt, in Claude Code
 //! `mcp__aigw__web_fetch`) und durchläuft Limits, Request-Log und Metriken wie jeder Server.
-//! Welche Werkzeuge er anbietet, entscheidet der Betreiber in der Startkonfiguration
-//! (`mcp.builtin.*`, jedes Werkzeug standardmäßig aus) – kein Admin-Recht genügt, um
-//! ausgehende Abrufe einzuschalten.
+//! Welche Werkzeuge er anbietet, steht in der Startkonfiguration (`mcp.builtin.*`, `web_fetch`
+//! standardmäßig aus); seit AIGW-144 (E31) kann ein globaler `admin` das über die Ressource
+//! `GatewaySettings` zur Laufzeit ändern – private Ziele (`allow_private_targets`) bleiben der
+//! Startkonfiguration vorbehalten.
 //!
 //! Werkzeuge: [`web_fetch`], [`approval_status`] (AIGW-140).
 

@@ -164,6 +164,9 @@ async fn upsert(
         ResourceSpec::McpServer(s) => upsert_plain(tx, existing, meta, s).await,
         ResourceSpec::McpGrant(s) => upsert_plain(tx, existing, meta, s).await,
         ResourceSpec::ToolPolicy(s) => upsert_plain(tx, existing, meta, s).await,
+        ResourceSpec::GatewaySettings(s) => upsert_plain(tx, existing, meta, s).await,
+        ResourceSpec::EgressPolicy(s) => upsert_plain(tx, existing, meta, s).await,
+        ResourceSpec::Webhook(s) => upsert_plain(tx, existing, meta, s).await,
         ResourceSpec::ProviderCredential(s) => {
             let Resolved::Credential(values) = resolved else {
                 return Err(StoreError::Invalid(format!(

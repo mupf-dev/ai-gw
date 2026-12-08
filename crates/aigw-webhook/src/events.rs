@@ -171,6 +171,35 @@ impl EventTarget {
         })
     }
 
+    /// Aus einer Ressource `Webhook` (AIGW-144): SSRF-Prüfung der URL, Geheimnis als Verweis
+    /// auf ein `Secret` (bei jedem Versand aus dem Snapshot gelesen, nie Klartext).
+    pub fn from_resource(
+        client: &WebhookClient,
+        name: &str,
+        spec: &aigw_core::runtime_settings::WebhookSpec,
+        source: Option<Arc<dyn CredentialSource>>,
+    ) -> Result<Self, String> {
+        let ctx = |e: String| format!("Webhook {name:?}: {e}");
+        spec.check().map_err(ctx)?;
+        let uri = client.check_url(&spec.url).map_err(ctx)?;
+        let secret = match &spec.secret {
+            Some(r) => SecretResolver::Secret {
+                name: r.secret.clone(),
+                field: r.field().to_owned(),
+                source,
+            },
+            None => SecretResolver::None,
+        };
+        Ok(Self {
+            name: name.to_owned(),
+            uri,
+            events: spec.events.clone(),
+            secret,
+            timeout: Duration::from_millis(spec.timeout_ms()),
+            max_attempts: spec.max_attempts(),
+        })
+    }
+
     /// Will der Empfänger Ereignisse vom Typ `kind`?
     pub fn wants(&self, kind: &str) -> bool {
         self.events.is_empty()
@@ -290,9 +319,17 @@ impl EventMetrics {
     }
 }
 
+/// Weitere Empfänger, die sich zur Laufzeit ändern (AIGW-144: Ressourcen `Webhook` aus dem
+/// Snapshot). Wird je Ereignis abgefragt und sollte deshalb zwischenspeichern.
+pub trait TargetSource: Send + Sync + fmt::Debug {
+    /// Aktuelle Empfänger.
+    fn targets(&self) -> Arc<Vec<Arc<EventTarget>>>;
+}
+
 struct Ctx {
     client: WebhookClient,
     targets: Vec<Arc<EventTarget>>,
+    source: Option<Arc<dyn TargetSource>>,
     dedup: Option<Arc<dyn EventDedup>>,
     opts: DispatcherOptions,
     metrics: Arc<EventMetrics>,
@@ -348,12 +385,24 @@ impl EventDispatcher {
         dedup: Option<Arc<dyn EventDedup>>,
         opts: DispatcherOptions,
     ) -> (Self, EventTask) {
+        Self::start_with_source(client, targets, None, dedup, opts)
+    }
+
+    /// Wie [`EventDispatcher::start`], zusätzlich mit Empfängern aus `source` (AIGW-144).
+    pub fn start_with_source(
+        client: WebhookClient,
+        targets: Vec<EventTarget>,
+        source: Option<Arc<dyn TargetSource>>,
+        dedup: Option<Arc<dyn EventDedup>>,
+        opts: DispatcherOptions,
+    ) -> (Self, EventTask) {
         let (tx, rx) = mpsc::channel(opts.queue_capacity);
         let metrics = Arc::new(EventMetrics::default());
         let (stop, stop_rx) = watch::channel(false);
         let ctx = Arc::new(Ctx {
             client,
             targets: targets.into_iter().map(Arc::new).collect(),
+            source,
             dedup,
             sem: Arc::new(Semaphore::new(opts.concurrency)),
             opts,
@@ -419,9 +468,11 @@ async fn run(mut rx: mpsc::Receiver<Event>, ctx: Arc<Ctx>, mut stop: watch::Rece
 }
 
 async fn handle(ev: Event, ctx: &Arc<Ctx>, tasks: &mut JoinSet<()>) {
+    let dynamic = ctx.source.as_ref().map(|s| s.targets());
     let targets: Vec<Arc<EventTarget>> = ctx
         .targets
         .iter()
+        .chain(dynamic.iter().flat_map(|d| d.iter()))
         .filter(|t| t.wants(&ev.kind))
         .cloned()
         .collect();
@@ -558,6 +609,69 @@ async fn deliver(ctx: &Ctx, t: &EventTarget, ev: &Event, body: Bytes) {
             .min(ctx.opts.retry_max);
         tokio::time::sleep(sleep).await;
         delay = (delay * 2).min(ctx.opts.retry_max);
+    }
+}
+
+/// Ergebnis eines einzelnen Testversands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestDelivery {
+    /// HTTP-Status (fehlt bei Verbindungsfehlern).
+    pub status: Option<u16>,
+    /// Fehler (ohne Geheimnisse).
+    pub error: Option<String>,
+    /// Signiert gesendet.
+    pub signed: bool,
+}
+
+impl TestDelivery {
+    /// 2xx?
+    pub fn ok(&self) -> bool {
+        self.status.is_some_and(|s| (200..300).contains(&s))
+    }
+}
+
+/// Sendet `ev` genau einmal an `t` (ohne Wiederholung; „Test senden“, AIGW-144).
+pub async fn deliver_once(client: &WebhookClient, t: &EventTarget, ev: &Event) -> TestDelivery {
+    let mut headers = HeaderMap::new();
+    if let Ok(v) = HeaderValue::from_str(&ev.id.to_string()) {
+        headers.insert(DELIVERY_HEADER, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&ev.kind) {
+        headers.insert(EVENT_TYPE_HEADER, v);
+    }
+    headers.insert(ATTEMPT_HEADER, HeaderValue::from(1));
+    let secret = match t.secret.get() {
+        Ok(s) => s,
+        Err(e) => {
+            return TestDelivery {
+                status: None,
+                error: Some(e),
+                signed: false,
+            };
+        }
+    };
+    let signed = secret.is_some();
+    match client
+        .post_json(
+            &t.uri,
+            headers,
+            ev.body(),
+            secret.as_ref(),
+            t.timeout,
+            64 * 1024,
+        )
+        .await
+    {
+        Ok(r) => TestDelivery {
+            status: Some(r.status.as_u16()),
+            error: (!r.status.is_success()).then(|| format!("Status {}", r.status.as_u16())),
+            signed,
+        },
+        Err(e) => TestDelivery {
+            status: None,
+            error: Some(e.to_string()),
+            signed,
+        },
     }
 }
 

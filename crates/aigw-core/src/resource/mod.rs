@@ -73,11 +73,17 @@ pub enum ResourceKind {
     McpGrant,
     /// [`crate::tools::ToolPolicySpec`] (AIGW-87)
     ToolPolicy,
+    /// [`crate::runtime_settings::GatewaySettingsSpec`] (AIGW-144)
+    GatewaySettings,
+    /// [`crate::runtime_settings::EgressPolicySpec`] (AIGW-144)
+    EgressPolicy,
+    /// [`crate::runtime_settings::WebhookSpec`] (AIGW-144)
+    Webhook,
 }
 
 impl ResourceKind {
     /// Alle Arten in Abhängigkeitsreihenfolge (Verweisziele zuerst) – für Import und Export.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 16] = [
         Self::Organization,
         Self::Team,
         Self::User,
@@ -91,6 +97,9 @@ impl ResourceKind {
         Self::McpGrant,
         Self::PluginBinding,
         Self::ToolPolicy,
+        Self::GatewaySettings,
+        Self::EgressPolicy,
+        Self::Webhook,
     ];
 
     /// Name wie in YAML (`kind`).
@@ -109,6 +118,9 @@ impl ResourceKind {
             Self::McpServer => "McpServer",
             Self::McpGrant => "McpGrant",
             Self::ToolPolicy => "ToolPolicy",
+            Self::GatewaySettings => "GatewaySettings",
+            Self::EgressPolicy => "EgressPolicy",
+            Self::Webhook => "Webhook",
         }
     }
 }
@@ -130,6 +142,9 @@ impl ResourceKind {
             Self::McpServer => "mcp-server",
             Self::McpGrant => "mcp-grant",
             Self::ToolPolicy => "tool-policy",
+            Self::GatewaySettings => "gateway-settings",
+            Self::EgressPolicy => "egress-policy",
+            Self::Webhook => "webhook",
         }
     }
 

@@ -7,10 +7,16 @@
 //! `deny`-Muster aus global/Team/Key passt (Ausschluss gewinnt), mindestens ein
 //! `allow`-Muster aus global/Team/Key passt (Standard: alles verboten). Ist der Lauf
 //! `sensitive`, zusätzlich nur Ziele aus `egress.internal` (Abflusssperre).
+//!
+//! AIGW-144: Ressourcen `EgressPolicy` ([`EgressPolicyIndex`], Hot Reload über den Snapshot)
+//! ergänzen die Listen der Startkonfiguration auf den Ebenen global, Organisation, Team und
+//! Key. Alle Quellen werden vereinigt: ein `deny` irgendeiner Quelle gewinnt immer, sonst
+//! genügt ein `allow` irgendeiner Quelle.
 
 use std::collections::HashMap;
 
 use aigw_core::egress::{EgressConfig, EgressRuleList};
+use aigw_core::runtime_settings::EgressPolicyIndex;
 
 use crate::auth::Principal;
 
@@ -146,6 +152,19 @@ impl EgressRules {
         who: &Principal,
         sensitive: bool,
     ) -> Result<(), Deny> {
+        self.decide_with(host, port, who, sensitive, None)
+    }
+
+    /// Wie [`EgressRules::decide`], zusätzlich mit den Listen der `EgressPolicy`-Ressourcen
+    /// (AIGW-144). Muster dort sind bereits normalisiert.
+    pub fn decide_with(
+        &self,
+        host: &str,
+        port: u16,
+        who: &Principal,
+        sensitive: bool,
+        extra: Option<&EgressPolicyIndex>,
+    ) -> Result<(), Deny> {
         if !self.ports.contains(&port) {
             return Err(Deny::Port);
         }
@@ -156,12 +175,30 @@ impl EgressRules {
             self.keys.get(&who.key_name),
         ];
         let levels = levels.iter().flatten();
-        if levels.clone().any(|l| l.deny.iter().any(|g| g.matches(&h))) {
+        let extra_levels: Vec<&EgressRuleList> = match extra {
+            Some(x) => [
+                Some(&x.global),
+                who.organization
+                    .as_deref()
+                    .and_then(|o| x.organizations.get(o)),
+                who.team.as_deref().and_then(|t| x.teams.get(t)),
+                x.keys.get(&who.key_name),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            None => Vec::new(),
+        };
+        let hit = |list: &[String]| list.iter().any(|p| glob_match(p.as_bytes(), h.as_bytes()));
+        if levels.clone().any(|l| l.deny.iter().any(|g| g.matches(&h)))
+            || extra_levels.iter().any(|l| hit(&l.deny))
+        {
             return Err(Deny::Excluded);
         }
         if !levels
             .clone()
             .any(|l| l.allow.iter().any(|g| g.matches(&h)))
+            && !extra_levels.iter().any(|l| hit(&l.allow))
         {
             return Err(Deny::NotAllowed);
         }
@@ -233,6 +270,62 @@ mod tests {
         assert!(!r.is_internal("github.com"));
         assert_eq!(
             EgressRules::from_config(&EgressConfig::default()).decide("x.org", 443, &anon, false),
+            Err(Deny::NotAllowed)
+        );
+    }
+
+    /// AIGW-144: Ressourcen `EgressPolicy` ergänzen YAML; `deny` gewinnt aus jeder Quelle.
+    #[test]
+    fn decide_with_policies() {
+        use aigw_core::resource::{Scope, ScopeLevel};
+        use aigw_core::runtime_settings::EgressPolicySpec;
+        let cfg: EgressConfig =
+            serde_saphyr::from_str("allow: ['*.github.com', github.com]\n").unwrap();
+        let r = EgressRules::from_config(&cfg);
+        let p = |level, target: Option<&str>, allow: &[&str], deny: &[&str]| EgressPolicySpec {
+            scope: Scope {
+                level,
+                target: target.map(Into::into),
+            },
+            allow: allow.iter().map(|s| (*s).to_owned()).collect(),
+            deny: deny.iter().map(|s| (*s).to_owned()).collect(),
+            enabled: true,
+            description: None,
+        };
+        let idx = EgressPolicyIndex::new([
+            &p(
+                ScopeLevel::Global,
+                None,
+                &["PyPI.org"],
+                &["gist.github.com"],
+            ),
+            &p(
+                ScopeLevel::Organization,
+                Some("acme"),
+                &["*.acme.example"],
+                &[],
+            ),
+            &p(ScopeLevel::Team, Some("dev"), &[], &["pypi.org"]),
+            &p(ScopeLevel::ApiKey, Some("k1"), &["crates.io"], &[]),
+        ]);
+        let mut anon = who(None, "x");
+        let dev = who(Some("dev"), "k1");
+        let ok = |h: &str, w: &Principal| r.decide_with(h, 443, w, false, Some(&idx));
+        // Zusätzliches allow (global) wirkt, YAML-allow bleibt.
+        assert_eq!(ok("pypi.org", &anon), Ok(()));
+        assert_eq!(ok("github.com", &anon), Ok(()));
+        // deny der Ressource gewinnt gegen allow aus YAML …
+        assert_eq!(ok("gist.github.com", &anon), Err(Deny::Excluded));
+        // … und gegen allow einer anderen Ebene (Team-deny vs. globales allow).
+        assert_eq!(ok("pypi.org", &dev), Err(Deny::Excluded));
+        assert_eq!(ok("crates.io", &dev), Ok(()));
+        assert_eq!(ok("crates.io", &anon), Err(Deny::NotAllowed));
+        assert_eq!(ok("git.acme.example", &anon), Err(Deny::NotAllowed));
+        anon.organization = Some("acme".into());
+        assert_eq!(ok("git.acme.example", &anon), Ok(()));
+        // Ohne Ressourcen wie bisher.
+        assert_eq!(
+            r.decide("pypi.org", 443, &anon, false),
             Err(Deny::NotAllowed)
         );
     }

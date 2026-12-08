@@ -618,3 +618,113 @@ impl Resource for aigw_core::tools::ToolPolicySpec {
     }
 }
 impl PlainResource for aigw_core::tools::ToolPolicySpec {}
+
+// ---------------------------------------------------------------------------------------------
+// Laufzeit-Ressourcen (AIGW-144, Migration 0020)
+// ---------------------------------------------------------------------------------------------
+
+impl Resource for aigw_core::runtime_settings::GatewaySettingsSpec {
+    const KIND: ResourceKind = ResourceKind::GatewaySettings;
+
+    fn to_columns(&self) -> Result<Vec<(&'static str, Col)>, StoreError> {
+        Ok(vec![("settings", Col::json(self)?)])
+    }
+
+    fn from_row(row: &Row<'_>) -> Result<Self, StoreError> {
+        row.json("settings")
+    }
+
+    fn validate(&self) -> Result<(), StoreError> {
+        self.check().map_err(StoreError::Invalid)
+    }
+}
+impl PlainResource for aigw_core::runtime_settings::GatewaySettingsSpec {}
+
+impl Resource for aigw_core::runtime_settings::EgressPolicySpec {
+    const KIND: ResourceKind = ResourceKind::EgressPolicy;
+    const REFS: &'static [RefCol] = &[RefCol::ByLevel("target_id", "level")];
+
+    fn to_columns(&self) -> Result<Vec<(&'static str, Col)>, StoreError> {
+        Ok(vec![
+            ("level", Col::text(self.scope.level.as_str())),
+            ("target_id", scope_ref(&self.scope)?),
+            ("allow_list", Col::json(&self.allow)?),
+            ("deny_list", Col::json(&self.deny)?),
+            ("enabled", Col::bool(self.enabled)),
+            ("description", Col::opt_text(self.description.as_deref())),
+        ])
+    }
+
+    fn from_row(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            scope: scope_from_row(row, "level", "target_id")?,
+            allow: row.json("allow_list")?,
+            deny: row.json("deny_list")?,
+            enabled: row.bool("enabled")?,
+            description: row.opt_text("description")?,
+        })
+    }
+
+    fn validate(&self) -> Result<(), StoreError> {
+        self.check().map_err(StoreError::Invalid)?;
+        scope_ref(&self.scope).map(drop)
+    }
+}
+impl PlainResource for aigw_core::runtime_settings::EgressPolicySpec {}
+
+impl Resource for aigw_core::runtime_settings::WebhookSpec {
+    const KIND: ResourceKind = ResourceKind::Webhook;
+    const REFS: &'static [RefCol] = &[RefCol::Fixed("secret_id", ResourceKind::Secret)];
+    const SEARCH: &'static [&'static str] = &["url"];
+
+    fn to_columns(&self) -> Result<Vec<(&'static str, Col)>, StoreError> {
+        Ok(vec![
+            ("url", Col::text(self.url.clone())),
+            ("events", Col::json(&self.events)?),
+            (
+                "secret_id",
+                Col::reference(
+                    ResourceKind::Secret,
+                    self.secret.as_ref().map(|s| s.secret.as_str()),
+                ),
+            ),
+            (
+                "secret_field",
+                Col::opt_text(self.secret.as_ref().and_then(|s| s.field.clone())),
+            ),
+            ("enabled", Col::bool(self.enabled)),
+            ("timeout_ms", u64_col(self.timeout_ms)?),
+            ("max_attempts", u64_col(self.max_attempts.map(u64::from))?),
+            ("description", Col::opt_text(self.description.as_deref())),
+        ])
+    }
+
+    fn from_row(row: &Row<'_>) -> Result<Self, StoreError> {
+        let secret = row.ref_name("secret_id")?.map(|secret| {
+            aigw_core::runtime_settings::WebhookSecretRef {
+                secret,
+                field: None,
+            }
+        });
+        let field = row.opt_text("secret_field")?;
+        Ok(Self {
+            url: row.text("url")?,
+            events: row.json("events")?,
+            secret: secret.map(|mut s| {
+                s.field = field;
+                s
+            }),
+            enabled: row.bool("enabled")?,
+            timeout_ms: row.opt_u64("timeout_ms")?,
+            max_attempts: row
+                .opt_u64("max_attempts")?
+                .map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
+            description: row.opt_text("description")?,
+        })
+    }
+
+    fn validate(&self) -> Result<(), StoreError> {
+        self.check().map_err(StoreError::Invalid)
+    }
+}
+impl PlainResource for aigw_core::runtime_settings::WebhookSpec {}

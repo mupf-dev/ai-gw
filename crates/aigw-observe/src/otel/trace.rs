@@ -263,7 +263,8 @@ struct Tracer {
     parent_based: bool,
     accept_traceparent: bool,
     propagate: bool,
-    per_run: bool,
+    /// `observe.otlp.traces.per_run` (zur Laufzeit umschaltbar, AIGW-144).
+    per_run: std::sync::atomic::AtomicBool,
     tx: mpsc::Sender<SpanData>,
     metrics: Arc<OtlpMetrics>,
 }
@@ -401,8 +402,23 @@ impl TraceActivator {
         self.shared.get().is_some()
     }
 
+    /// Ein Trace je Lauf (`observe.otlp.traces.per_run`) zur Laufzeit umschalten (AIGW-144);
+    /// `false`, solange Tracing nicht aktiv ist.
+    pub fn set_per_run(&self, on: bool) -> bool {
+        match self.shared.get() {
+            Some(t) => {
+                t.per_run.store(on, Ordering::Relaxed);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Aktiviert Aufzeichnung und Export nach `cfg` (Abschnitt `observe.otlp`). Benötigt eine
     /// laufende Tokio-Runtime. Ein zweiter Aufruf ist ein Fehler.
+    ///
+    /// `observe.otlp.traces.per_run` lässt sich danach mit [`TraceActivator::set_per_run`]
+    /// umschalten (AIGW-144).
     pub fn activate(
         &self,
         cfg: &OtlpConfig,
@@ -416,7 +432,7 @@ impl TraceActivator {
             parent_based: t.parent_based,
             accept_traceparent: t.accept_traceparent,
             propagate: t.propagate,
-            per_run: t.per_run,
+            per_run: std::sync::atomic::AtomicBool::new(t.per_run),
             tx,
             metrics: Arc::clone(&metrics),
         });
@@ -493,7 +509,7 @@ where
             }
             None => {
                 attrs.record(&mut fields);
-                let run = if tracer.per_run {
+                let run = if tracer.per_run.load(Ordering::Relaxed) {
                     fields.run_id.as_deref().and_then(parse_run_id)
                 } else {
                     None
@@ -729,7 +745,7 @@ mod tests {
                 parent_based: true,
                 accept_traceparent: true,
                 propagate: true,
-                per_run: true,
+                per_run: std::sync::atomic::AtomicBool::new(true),
                 tx,
                 metrics: Arc::default(),
             }))
@@ -799,7 +815,7 @@ mod tests {
             parent_based: true,
             accept_traceparent: true,
             propagate: true,
-            per_run: true,
+            per_run: std::sync::atomic::AtomicBool::new(true),
             tx,
             metrics: Arc::default(),
         };

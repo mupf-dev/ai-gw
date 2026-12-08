@@ -53,6 +53,9 @@ pub(crate) fn table(kind: ResourceKind) -> &'static str {
         ResourceKind::McpServer => "mcp_server",
         ResourceKind::McpGrant => "mcp_grant",
         ResourceKind::ToolPolicy => "tool_policy",
+        ResourceKind::GatewaySettings => "gateway_settings",
+        ResourceKind::EgressPolicy => "egress_policy",
+        ResourceKind::Webhook => "webhook",
     }
 }
 
@@ -680,6 +683,12 @@ impl AdminTx {
                 .bind(Val::uuid(id))
                 .execute(&mut self.tx)
                 .await?;
+            // Egress-Regeln des Ziels (AIGW-144).
+            Q::new("DELETE FROM egress_policy WHERE level = $1 AND target_id = $2")
+                .bind(Val::text(level.as_str()))
+                .bind(Val::uuid(id))
+                .execute(&mut self.tx)
+                .await?;
         }
         let mut q =
             Q::new(format!("DELETE FROM {} WHERE id = $1", table(kind))).bind(Val::uuid(id));
@@ -1016,6 +1025,18 @@ impl Store {
             ResourceKind::ToolPolicy => {
                 serde_json::to_value(self.get::<aigw_core::tools::ToolPolicySpec>(name).await?)
             }
+            ResourceKind::GatewaySettings => serde_json::to_value(
+                self.get::<aigw_core::runtime_settings::GatewaySettingsSpec>(name)
+                    .await?,
+            ),
+            ResourceKind::EgressPolicy => serde_json::to_value(
+                self.get::<aigw_core::runtime_settings::EgressPolicySpec>(name)
+                    .await?,
+            ),
+            ResourceKind::Webhook => serde_json::to_value(
+                self.get::<aigw_core::runtime_settings::WebhookSpec>(name)
+                    .await?,
+            ),
         };
         Ok(v?)
     }

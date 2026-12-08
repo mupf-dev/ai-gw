@@ -32,7 +32,8 @@ pub use client::{
 };
 pub use events::{
     ATTEMPT_HEADER, Dedup, DispatcherOptions, EVENT_TYPE_HEADER, Event, EventDedup,
-    EventDispatcher, EventMetrics, EventTarget, EventTask,
+    EventDispatcher, EventMetrics, EventTarget, EventTask, TargetSource, TestDelivery,
+    deliver_once,
 };
 pub use secret::{CredentialSource, SecretResolver};
 pub use sign::{DEFAULT_TOLERANCE, SIGNATURE_HEADER};

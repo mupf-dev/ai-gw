@@ -32,6 +32,9 @@ use aigw_core::resource::{
     ApiKeySpec, DeploymentSpec, Id, McpGrantSpec, McpServerSpec, ModelGroupSpec, Object,
     OrganizationSpec, PluginBindingSpec, PriceSpec, ResourceKind, TeamSpec,
 };
+use aigw_core::runtime_settings::{
+    EgressPolicySpec, GatewaySettingsSpec, RuntimeResources, WebhookSpec,
+};
 use aigw_core::snapshot::{Change, Snapshot, SnapshotParts, SnapshotPatch};
 use aigw_core::tools::ToolPolicySpec;
 
@@ -111,6 +114,16 @@ async fn read_all(
         mcp_grants: store.list::<McpGrantSpec>().await?,
         tool_policies: store.list::<ToolPolicySpec>().await?,
         wasm_modules: store.all_wasm_modules().await?,
+        runtime: runtime_resources(store).await?,
+    })
+}
+
+/// Laufzeit-Ressourcen (AIGW-144; kleine Tabellen, immer vollständig gelesen).
+async fn runtime_resources(store: &Store) -> Result<RuntimeResources, StoreError> {
+    Ok(RuntimeResources {
+        gateway_settings: store.list::<GatewaySettingsSpec>().await?,
+        egress_policies: store.list::<EgressPolicySpec>().await?,
+        webhooks: store.list::<WebhookSpec>().await?,
     })
 }
 
@@ -284,7 +297,10 @@ fn snapshot_kind(s: &str) -> Option<ResourceKind> {
         | ResourceKind::PluginBinding
         | ResourceKind::McpServer
         | ResourceKind::McpGrant
-        | ResourceKind::ToolPolicy => Some(kind),
+        | ResourceKind::ToolPolicy
+        | ResourceKind::GatewaySettings
+        | ResourceKind::EgressPolicy
+        | ResourceKind::Webhook => Some(kind),
     }
 }
 
@@ -471,6 +487,19 @@ async fn fetch_patch(
         patch.replace_plugin_bindings = Some(store.list::<PluginBindingSpec>().await?);
         patch.replace_mcp_grants = Some(store.list::<McpGrantSpec>().await?);
         patch.replace_tool_policies = Some(store.list::<ToolPolicySpec>().await?);
+    }
+    // Laufzeit-Ressourcen (AIGW-144): bei jeder Änderung (auch gelöschten Zielen von
+    // `EgressPolicy`) vollständig neu.
+    if target_deleted
+        || [
+            ResourceKind::GatewaySettings,
+            ResourceKind::EgressPolicy,
+            ResourceKind::Webhook,
+        ]
+        .into_iter()
+        .any(|k| !changed.of(k).is_empty())
+    {
+        patch.runtime = Some(runtime_resources(store).await?);
     }
     Ok(patch)
 }

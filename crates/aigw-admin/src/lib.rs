@@ -56,6 +56,7 @@ pub mod rbac;
 pub mod read_only;
 pub mod resources;
 pub mod runs;
+pub mod runtime_settings;
 pub mod secrets;
 pub mod session;
 pub mod tools;
@@ -125,6 +126,12 @@ pub struct AdminState {
     /// Lauf-Kontrolle der Datenebene (AIGW-143: Laufkennung durch Admins ausstellen;
     /// ohne: `404` auf `POST /runs`).
     pub(crate) runs: Option<Arc<aigw_proxy::runs::RunService>>,
+    /// Startwerte der Laufzeit-Einstellungen (AIGW-144, `GatewaySettings`).
+    pub(crate) runtime_base: Arc<aigw_core::runtime_settings::RuntimeBase>,
+    /// Ereignis-Webhooks aus `events.webhooks` (nur Anzeige, AIGW-144).
+    pub(crate) config_webhooks: Arc<[runtime_settings::ConfigWebhook]>,
+    /// Testversand von Webhooks (AIGW-144).
+    pub(crate) webhook_tester: Option<Arc<dyn runtime_settings::WebhookTester>>,
 }
 
 /// Empfänger von Ereignissen (Webhook): Ereignisname, Daten.
@@ -194,6 +201,9 @@ impl AdminState {
             workload_issuers: Arc::from(Vec::new()),
             approvals: ApprovalHooks::default(),
             runs: None,
+            runtime_base: Arc::default(),
+            config_webhooks: Arc::from(Vec::new()),
+            webhook_tester: None,
         }
     }
 
@@ -282,6 +292,16 @@ impl AdminState {
         self
     }
 
+    /// Laufzeit-Einstellungen (AIGW-144): Startwerte, Webhooks aus der Startkonfiguration,
+    /// Testversand.
+    #[must_use]
+    pub fn with_runtime(mut self, rt: runtime_settings::RuntimeAdmin) -> Self {
+        self.runtime_base = Arc::new(rt.base);
+        self.config_webhooks = Arc::from(rt.config_webhooks);
+        self.webhook_tester = rt.tester;
+        self
+    }
+
     /// Master-Keys zum Verschlüsseln von Anbieter-Zugangsdaten.
     #[must_use]
     pub fn with_keyring(mut self, keyring: Arc<Keyring>) -> Self {
@@ -356,6 +376,9 @@ impl AdminState {
             workload_issuers: Arc::from(Vec::new()),
             approvals: ApprovalHooks::default(),
             runs: None,
+            runtime_base: Arc::default(),
+            config_webhooks: Arc::from(Vec::new()),
+            webhook_tester: None,
         })
     }
 
@@ -418,6 +441,7 @@ pub fn router_with(state: AdminState) -> Router {
         .merge(mcp::router())
         .merge(plugin_bindings::router())
         .merge(tools::router())
+        .merge(runtime_settings::router())
         .merge(runs::router())
         .merge(approvals::router())
         .merge(plugins::router())

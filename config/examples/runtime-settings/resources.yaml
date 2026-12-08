@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 mupf-dev
+# SPDX-License-Identifier: FSL-1.1-ALv2
+#
+# Laufzeit-Ressourcen per GitOps (AIGW-144): `aigw config apply -c aigw.yaml resources.yaml` bzw.
+# POST /admin/api/v1/config:apply. Benötigt AIGW_SECRET_OPS_WEBHOOK_HMAC (HMAC-Schlüssel des Webhooks –
+# kein Klartext im Manifest).
+---
+apiVersion: aigw/v1alpha1
+kind: Organization
+metadata: {name: acme}
+spec: {}
+---
+apiVersion: aigw/v1alpha1
+kind: Team
+metadata: {name: platform}
+spec: {organization: acme}
+---
+# Genau ein Objekt `default`. Leere Felder = Startwert aus aigw.yaml/Umgebung.
+apiVersion: aigw/v1alpha1
+kind: GatewaySettings
+metadata: {name: default}
+spec:
+  runs:
+    profile: strict            # eingebaute Regeln, Laufkennung Pflicht
+    approvalTtlSecs: 14400     # Freigabeanträge 4 h gültig
+  mcpGuard:
+    injection: {action: signal}
+  webFetch:
+    enabled: true
+    allowDomains: [docs.rs, "*.python.org"]
+    denyDomains: [pastebin.com]
+  approvalStatus:
+    maxWaitSecs: 120
+  traces:
+    perRun: true
+---
+# Zusätzlich zu egress.allow/deny aus aigw.yaml; deny gewinnt immer.
+apiVersion: aigw/v1alpha1
+kind: EgressPolicy
+metadata: {name: platform-registries}
+spec:
+  scope: {level: team, target: platform}
+  allow: [pypi.org, files.pythonhosted.org, registry.npmjs.org]
+  deny: [gist.github.com]
+  description: Paketquellen des Plattform-Teams
+---
+apiVersion: aigw/v1alpha1
+kind: Secret
+metadata: {name: ops-webhook-hmac}
+spec:
+  data:
+    value: {valueFrom: {env: AIGW_SECRET_OPS_WEBHOOK_HMAC}}
+---
+apiVersion: aigw/v1alpha1
+kind: Webhook
+metadata: {name: ops-approvals}
+spec:
+  url: https://hooks.example.org/aigw
+  events: [approval.requested, approval.decided, run.policy_denied, run.injection_signal]
+  secret: {secret: ops-webhook-hmac}

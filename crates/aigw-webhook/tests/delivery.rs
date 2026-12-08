@@ -320,3 +320,93 @@ async fn dedup_across_dispatchers() {
     ta.shutdown(Duration::from_secs(1)).await;
     tb.shutdown(Duration::from_secs(1)).await;
 }
+
+/// Geheimnisse aus einem festen `Secret` (wie der Snapshot).
+#[derive(Debug)]
+struct SecretSrc;
+
+impl aigw_webhook::CredentialSource for SecretSrc {
+    fn credential_field(&self, _name: &str, _field: &str) -> Option<SecretString> {
+        None
+    }
+    fn secret_field(&self, name: &str, field: &str) -> Option<SecretString> {
+        (name == "hook-hmac" && field == "value").then(|| SecretString::new("hmac-geheim"))
+    }
+}
+
+/// Wechselnde Empfänger (wie Ressourcen `Webhook` im Snapshot).
+#[derive(Debug, Default)]
+struct Dynamic(Mutex<Arc<Vec<Arc<EventTarget>>>>);
+
+impl aigw_webhook::TargetSource for Dynamic {
+    fn targets(&self) -> Arc<Vec<Arc<EventTarget>>> {
+        Arc::clone(&self.0.lock().unwrap())
+    }
+}
+
+/// AIGW-144: Ressource `Webhook` – Empfänger zur Laufzeit hinzugefügt (ohne Neustart des
+/// Dispatchers), Ereignisfilter, Signatur mit Secret-Verweis, Geheimnis nie im `Debug`,
+/// Testversand (ein Versuch).
+#[tokio::test]
+async fn resource_webhooks_hot_reload_and_signature() {
+    use aigw_core::runtime_settings::{WebhookSecretRef, WebhookSpec};
+    let (addr, s) = server(vec![]).await;
+    let client = local_client();
+    let spec = WebhookSpec {
+        url: format!("http://{addr}/e"),
+        events: vec!["approval.*".into()],
+        secret: Some(WebhookSecretRef {
+            secret: "hook-hmac".into(),
+            field: None,
+        }),
+        enabled: true,
+        timeout_ms: Some(2000),
+        max_attempts: Some(1),
+        description: None,
+    };
+    let src: Arc<dyn aigw_webhook::CredentialSource> = Arc::new(SecretSrc);
+    let t = EventTarget::from_resource(&client, "ops", &spec, Some(Arc::clone(&src))).unwrap();
+    assert!(!format!("{t:?}").contains("hmac-geheim"));
+
+    let dynamic = Arc::new(Dynamic::default());
+    let (d, task) = EventDispatcher::start_with_source(
+        client.clone(),
+        Vec::new(),
+        Some(Arc::clone(&dynamic) as Arc<dyn aigw_webhook::TargetSource>),
+        None,
+        opts(),
+    );
+    // Noch kein Empfänger: nichts gesendet.
+    d.emit(Event::new("approval.requested", json!({"n": 0})));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(s.hits.load(Ordering::SeqCst), 0);
+    // Empfänger kommt hinzu (Hot Reload).
+    *dynamic.0.lock().unwrap() = Arc::new(vec![Arc::new(t.clone())]);
+    d.emit(Event::new("budget.warning", json!({})));
+    d.emit(Event::new("approval.requested", json!({"n": 1})));
+    wait_for(d.metrics(), |m| EventMetrics::get(&m.delivered) == 1).await;
+    let (h, body) = s.bodies.lock().unwrap()[0].clone();
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["type"], "approval.requested");
+    let sig = h.get(sign::SIGNATURE_HEADER).unwrap().to_str().unwrap();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    sign::verify(b"hmac-geheim", sig, &body, now, sign::DEFAULT_TOLERANCE).unwrap();
+    assert!(!String::from_utf8_lossy(&body).contains("hmac-geheim"));
+    task.shutdown(Duration::from_secs(1)).await;
+
+    // Testversand: ein Versuch, signiert.
+    let r = aigw_webhook::deliver_once(&client, &t, &Event::new("webhook.test", json!({}))).await;
+    assert!(r.ok() && r.signed, "{r:?}");
+    // Fehlendes Secret: Fehler ohne Wert.
+    let mut missing = spec.clone();
+    missing.secret = Some(WebhookSecretRef {
+        secret: "fehlt".into(),
+        field: None,
+    });
+    let t2 = EventTarget::from_resource(&client, "x", &missing, Some(src)).unwrap();
+    let r = aigw_webhook::deliver_once(&client, &t2, &Event::new("webhook.test", json!({}))).await;
+    assert!(!r.ok() && r.error.is_some());
+    // SSRF: privates Ziel ohne Ausnahme abgelehnt.
+    let strict = WebhookClient::new(UpstreamPolicy::strict(), ClientOptions::default()).unwrap();
+    assert!(EventTarget::from_resource(&strict, "ops", &spec, None).is_err());
+}

@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 mupf-dev
+# SPDX-License-Identifier: FSL-1.1-ALv2
+#
+# Laufzeit-Einstellungen als Ressourcen (AIGW-144, docs/konzept/19-lauf-kontrolle.md §15).
+# Die Startwerte hier (bzw. per AIGW_…__…-Umgebungsvariable, z. B. AIGW_RUNS__APPROVAL_TTL_SECS=3600)
+# gelten, solange die Ressource GatewaySettings ein Feld nicht setzt. Vorrang:
+#   Standard < YAML-Datei < Umgebungsvariable < gesetztes Feld der Ressource.
+# Nicht zur Laufzeit änderbar (Neustart): Listener, Ports, Egress-Proxy-Listener/-Ports/-Anmeldung, OTLP-Endpunkt …
+store:
+  url: "sqlite://aigw.db?mode=rwc"
+runs:
+  profile: compat
+  approval_ttl_secs: 86400
+mcp:
+  builtin:
+    web_fetch:
+      enabled: false
+egress:
+  enabled: true
+  allow: ["*.github.com", github.com]
+# Mit read_only_admin: true lassen sich die Ressourcen nur noch per GitOps ändern (UI/Admin-API: 403).
+gitops:
+  read_only_admin: false

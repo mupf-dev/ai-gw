@@ -41,6 +41,22 @@ egress:
 Prüfen: `aigw config check --config aigw.yaml`. Der Proxy nutzt die API-Keys der Datenebene;
 für Agenten einen eigenen Key (z. B. `agent-sandbox`) anlegen.
 
+**Listen ohne Neustart ergänzen (AIGW-144):** Ressource `EgressPolicy` (UI „Egress“, Admin-API
+`/egress-policies` oder GitOps) je Ebene global, Organisation, Team oder Key. Sie gilt
+zusätzlich zu den Listen oben; ein `deny` aus irgendeiner Quelle (YAML oder Ressource) gewinnt
+immer, sonst genügt ein `allow`. Team-Admins pflegen die Regeln ihres Teams selbst. Listener,
+Ports, Anmeldung und `internal` bleiben in der Startkonfiguration.
+
+```yaml
+apiVersion: aigw/v1alpha1
+kind: EgressPolicy
+metadata: {name: data-science-hf}
+spec:
+  scope: {level: team, target: data-science}
+  allow: [huggingface.co, "*.hf.co"]
+  deny: [gist.github.com]
+```
+
 ## 2. Firewall der Sandbox
 
 Ausgehend erlauben: Gateway-Host Port `4000` (LLM), Port des Tool-Gateways (gleich `4000`,

@@ -130,6 +130,30 @@ async fn load_once(store: &Store, keyring: Option<&Keyring>) -> Result<State, St
                 plain::<aigw_core::tools::ToolPolicySpec>(store, out, ResourceSpec::ToolPolicy)
                     .await?;
             }
+            ResourceKind::GatewaySettings => {
+                plain::<aigw_core::runtime_settings::GatewaySettingsSpec>(
+                    store,
+                    out,
+                    ResourceSpec::GatewaySettings,
+                )
+                .await?;
+            }
+            ResourceKind::EgressPolicy => {
+                plain::<aigw_core::runtime_settings::EgressPolicySpec>(
+                    store,
+                    out,
+                    ResourceSpec::EgressPolicy,
+                )
+                .await?;
+            }
+            ResourceKind::Webhook => {
+                plain::<aigw_core::runtime_settings::WebhookSpec>(
+                    store,
+                    out,
+                    ResourceSpec::Webhook,
+                )
+                .await?;
+            }
             ResourceKind::ApiKey => {
                 let rows = store
                     .fetch_rows(ResourceKind::ApiKey, ApiKeySpec::REFS, "", None)
@@ -368,6 +392,7 @@ impl ScopeSet {
             ResourceSpec::PluginBinding(b) => self.covers(&b.scope),
             ResourceSpec::McpGrant(g) => self.covers(&g.subject),
             ResourceSpec::ToolPolicy(t) => self.covers(&t.scope),
+            ResourceSpec::EgressPolicy(e) => self.covers(&e.scope),
             _ => false,
         }
     }

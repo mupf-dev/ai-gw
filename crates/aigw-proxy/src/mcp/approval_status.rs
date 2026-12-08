@@ -105,6 +105,8 @@ pub(crate) struct StatusCall {
     pub(crate) run_id: Option<Id>,
     /// API-Key (Bindung `key:<id>` ohne Lauf; Begrenzung je Key).
     pub(crate) api_key_id: Option<Id>,
+    /// Obergrenze für `waitSecs` (aktueller Stand, AIGW-144).
+    pub(crate) max_wait_secs: u64,
 }
 
 const BUSY_NOTE: &str = "Alle Warteplätze sind belegt – ohne Warten beantwortet; in einigen \
@@ -160,7 +162,7 @@ impl StatusCall {
         let Input {
             approval_id: id,
             wait_secs,
-        } = match tool::parse_input(args, cfg.max_wait_secs) {
+        } = match tool::parse_input(args, self.max_wait_secs) {
             Ok(i) => i,
             Err(m) => {
                 return Ok(tool::tool_error(

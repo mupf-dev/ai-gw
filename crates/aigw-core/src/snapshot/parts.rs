@@ -25,6 +25,7 @@ use crate::resource::{
 };
 
 use super::{DeploymentCtx, KeyCtx, KeyHash, McpServerCtx, ModelGroupCtx, Snapshot};
+use crate::runtime_settings::{EgressPolicyIndex, RuntimeResources};
 use crate::tools::{ToolPolicy, ToolPolicyIndex};
 use crate::wasm::WasmModule;
 
@@ -62,6 +63,8 @@ pub struct SnapshotParts {
     pub tool_policies: Vec<ToolPolicy>,
     /// WASM-Module (AIGW-63).
     pub wasm_modules: Vec<WasmModule>,
+    /// Laufzeit-Ressourcen (AIGW-144).
+    pub runtime: RuntimeResources,
 }
 
 /// Änderung eines Objekts: neuer Stand (wie in der Datenbank, auch inaktiv/deaktiviert) oder
@@ -112,6 +115,8 @@ pub struct SnapshotPatch {
     pub replace_tool_policies: Option<Vec<ToolPolicy>>,
     /// WASM-Module (AIGW-63).
     pub wasm_modules: Vec<Change<WasmModule>>,
+    /// Laufzeit-Ressourcen neu (AIGW-144; kleine Listen, bei jeder Änderung vollständig).
+    pub runtime: Option<RuntimeResources>,
 }
 
 impl SnapshotPatch {
@@ -138,6 +143,7 @@ impl SnapshotPatch {
             && self.replace_plugin_bindings.is_none()
             && self.replace_mcp_grants.is_none()
             && self.replace_tool_policies.is_none()
+            && self.runtime.is_none()
     }
 }
 
@@ -175,6 +181,15 @@ fn set_tool_policies(snap: &mut Snapshot, mut list: Vec<Arc<ToolPolicy>>) {
     list.sort_by(|a, b| a.metadata.name.cmp(&b.metadata.name));
     snap.tool_index = Arc::new(ToolPolicyIndex::new(list.iter().map(|p| &**p)));
     snap.tool_policies = list;
+}
+
+/// Laufzeit-Ressourcen setzen und den Egress-Index neu bauen (AIGW-144).
+fn set_runtime(snap: &mut Snapshot, r: RuntimeResources) {
+    let r = r.sorted();
+    snap.egress_policies = Arc::new(EgressPolicyIndex::new(
+        r.egress_policies.iter().map(|p| &p.spec),
+    ));
+    snap.runtime = Arc::new(r);
 }
 
 fn sort_deployments(d: &mut [DeploymentCtx]) {
@@ -359,6 +374,7 @@ impl Snapshot {
         for m in parts.wasm_modules {
             snap.wasm_modules.insert(m.name.clone(), Arc::new(m));
         }
+        set_runtime(&mut snap, parts.runtime);
         snap
     }
 
@@ -419,6 +435,7 @@ impl Snapshot {
             mcp_grants: sorted(self.mcp_grants.iter().map(|g| (**g).clone()), |g| g.id),
             tool_policies: sorted(self.tool_policies.iter().map(|p| (**p).clone()), |p| p.id),
             wasm_modules: sorted(self.wasm_modules.values().map(|m| (**m).clone()), |m| m.id),
+            runtime: (*self.runtime).clone(),
         }
     }
 
@@ -761,6 +778,15 @@ impl Snapshot {
                     s.wasm_modules.insert(m.name.clone(), Arc::new(m));
                 }
                 Change::Remove(id) => s.wasm_modules.retain(|_, old| old.id != id),
+            }
+        }
+
+        // Laufzeit-Ressourcen (AIGW-144): bei Änderung vollständig ersetzt.
+        match patch.runtime {
+            Some(r) => set_runtime(&mut s, r),
+            None => {
+                s.runtime = Arc::clone(&self.runtime);
+                s.egress_policies = Arc::clone(&self.egress_policies);
             }
         }
         s

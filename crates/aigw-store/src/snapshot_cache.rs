@@ -147,6 +147,15 @@ struct Body {
     /// WASM-Module (AIGW-63; Inhalt Base64; ältere Caches ohne Feld lesbar).
     #[serde(default)]
     wasm_modules: Vec<CachedWasm>,
+    /// Laufzeit-Ressourcen (AIGW-144; ältere Caches ohne Felder lesbar).
+    #[serde(default)]
+    gateway_settings:
+        Vec<aigw_core::resource::Object<aigw_core::runtime_settings::GatewaySettingsSpec>>,
+    #[serde(default)]
+    egress_policies:
+        Vec<aigw_core::resource::Object<aigw_core::runtime_settings::EgressPolicySpec>>,
+    #[serde(default)]
+    webhooks: Vec<aigw_core::resource::Object<aigw_core::runtime_settings::WebhookSpec>>,
 }
 
 /// WASM-Modul im Cache (Inhalt Base64).
@@ -216,6 +225,9 @@ impl Body {
             mcp_servers: p.mcp_servers,
             mcp_grants: p.mcp_grants,
             tool_policies: p.tool_policies,
+            gateway_settings: p.runtime.gateway_settings,
+            egress_policies: p.runtime.egress_policies,
+            webhooks: p.runtime.webhooks,
             wasm_modules: p
                 .wasm_modules
                 .into_iter()
@@ -278,6 +290,11 @@ impl Body {
             mcp_servers: self.mcp_servers,
             mcp_grants: self.mcp_grants,
             tool_policies: self.tool_policies,
+            runtime: aigw_core::runtime_settings::RuntimeResources {
+                gateway_settings: self.gateway_settings,
+                egress_policies: self.egress_policies,
+                webhooks: self.webhooks,
+            },
             wasm_modules: self
                 .wasm_modules
                 .into_iter()

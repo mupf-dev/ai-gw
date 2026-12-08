@@ -400,7 +400,9 @@ fn warn_limits(config: &Config, snap: &aigw_core::snapshot::Snapshot) {
     }
 }
 
-/// Startet die Ereignis-Webhooks (`events.webhooks`, AIGW-61); `None` ohne Empfänger.
+/// Startet die Ereignis-Webhooks (`events.webhooks`, AIGW-61) samt Ressourcen `Webhook`
+/// aus dem Snapshot (AIGW-144, Hot Reload). Läuft immer, damit Ressourcen ohne Neustart
+/// wirken; ohne Empfänger wird nichts gesendet.
 fn start_events(
     config: &Config,
     client: &aigw_webhook::WebhookClient,
@@ -408,9 +410,6 @@ fn start_events(
     snapshot: &SnapshotHandle,
 ) -> Result<Option<(aigw_webhook::EventDispatcher, aigw_webhook::EventTask)>, String> {
     let cfg = &config.events;
-    if cfg.webhooks.is_empty() {
-        return Ok(None);
-    }
     let source: Arc<dyn aigw_webhook::CredentialSource> = Arc::new(snapshot.clone());
     let targets = cfg
         .webhooks
@@ -425,9 +424,13 @@ fn start_events(
         dedup = cfg.dedup,
         "Ereignis-Webhooks bereit"
     );
-    Ok(Some(aigw_webhook::EventDispatcher::start(
+    let dynamic: Arc<dyn aigw_webhook::TargetSource> = Arc::new(
+        crate::live_settings::SnapshotTargets::new(client.clone(), snapshot.clone()),
+    );
+    Ok(Some(aigw_webhook::EventDispatcher::start_with_source(
         client.clone(),
         targets,
+        Some(dynamic),
         dedup,
         aigw_webhook::DispatcherOptions::from_config(cfg),
     )))

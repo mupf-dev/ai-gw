@@ -17,6 +17,7 @@ pub mod observe;
 pub mod paths;
 pub mod resource;
 pub mod runs;
+pub mod runtime_settings;
 pub mod snapshot;
 pub mod tools;
 pub mod types;

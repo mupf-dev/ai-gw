@@ -762,6 +762,13 @@ fn collect_refs(
         }
         ResourceSpec::PluginBinding(b) => scope_ref("spec.scope", &b.scope, refs, errs),
         ResourceSpec::ToolPolicy(t) => scope_ref("spec.scope", &t.scope, refs, errs),
+        ResourceSpec::GatewaySettings(_) => {}
+        ResourceSpec::EgressPolicy(e) => scope_ref("spec.scope", &e.scope, refs, errs),
+        ResourceSpec::Webhook(w) => {
+            if let Some(s) = &w.secret {
+                refs.push(r("spec.secret.secret", ResourceKind::Secret, &s.secret));
+            }
+        }
         ResourceSpec::McpServer(s) => {
             if let Some(c) = &s.credential {
                 refs.push(r("spec.credential", ResourceKind::ProviderCredential, c));
@@ -938,6 +945,29 @@ fn check_rules(
                     })
                 }
                 ResourceSpec::McpGrant(g) => aigw_core::mcp::validate_grant(g),
+                // AIGW-144: genau ein Objekt `default`; Webhook-URL mit SSRF-Regeln, Feld des
+                // Secret vorhanden.
+                ResourceSpec::GatewaySettings(_) => {
+                    if name == aigw_core::runtime_settings::GATEWAY_SETTINGS_NAME {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "GatewaySettings: Name muss {:?} sein",
+                            aigw_core::runtime_settings::GATEWAY_SETTINGS_NAME
+                        ))
+                    }
+                }
+                ResourceSpec::Webhook(w) => w.check_url(&opts.upstreams).and_then(|()| {
+                    let Some(s) = &w.secret else { return Ok(()) };
+                    match fields(ResourceKind::Secret, &s.secret) {
+                        Some(f) if !f.iter().any(|x| *x == s.field()) => Err(format!(
+                            "spec.secret.field: Secret {:?} hat kein Feld {:?}",
+                            s.secret,
+                            s.field()
+                        )),
+                        _ => Ok(()),
+                    }
+                }),
                 // F90: OIDC-Identität vorab (Issuer + Kennung), Rollen (F55: gitops global).
                 ResourceSpec::User(u) => validate::user(u),
                 // Plugin-Kette (F118/F165): wie in der Admin-API.

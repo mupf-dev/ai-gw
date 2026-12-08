@@ -235,6 +235,12 @@ pub struct Snapshot {
     /// WASM-Module (AIGW-63) nach Name – Inhalt geteilt (`Bytes`), kompiliert wird in
     /// `aigw-wasm` (Cache nach SHA-256).
     pub wasm_modules: HashMap<String, Arc<crate::wasm::WasmModule>>,
+    /// Laufzeit-Ressourcen (AIGW-144): `GatewaySettings`, `EgressPolicy`, `Webhook` (auch
+    /// deaktivierte; nach ID sortiert).
+    pub runtime: Arc<crate::runtime_settings::RuntimeResources>,
+    /// Vorberechnete Listen der aktiven `EgressPolicy`s (AIGW-144). Gepflegt von
+    /// [`Snapshot::from_parts`] und [`Snapshot::apply_patch`].
+    pub egress_policies: Arc<crate::runtime_settings::EgressPolicyIndex>,
 }
 
 impl Snapshot {

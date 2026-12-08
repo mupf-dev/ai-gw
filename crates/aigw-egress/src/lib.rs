@@ -36,4 +36,4 @@ pub use auth::{EgressAuth, Principal, ProxyCredentials, StaticAuth, parse_proxy_
 pub use metrics::EgressMetrics;
 pub use rules::EgressRules;
 pub use run::{EgressEvent, NoRuns, RunBinding, RunControl, RunState};
-pub use server::{EgressBuilder, EgressServer};
+pub use server::{EgressBuilder, EgressServer, PolicySource};

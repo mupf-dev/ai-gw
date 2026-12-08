@@ -50,6 +50,7 @@ dependencies = [
  "aigw-core",
  "aigw-counters",
  "aigw-egress",
+ "aigw-mcp",
  "aigw-observe",
  "aigw-outbound",
  "aigw-plugins",
@@ -232,6 +233,7 @@ version = "0.2.1"
 dependencies = [
  "aigw-core",
  "aigw-outbound",
+ "arc-swap",
  "aws-lc-rs",
  "bytes",
  "futures-util",

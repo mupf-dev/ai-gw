@@ -827,6 +827,15 @@ export async function mockFetch(req: Request): Promise<Response> {
     if (parts[0] === 'config:apply') return json(200, applyPlan(text, url.searchParams));
     store();
     if (parts[0] === 'playground') return playground(parts[1], text, url.searchParams);
+    // AIGW-144: Laufzeit-Einstellungen, Egress-Regeln, Webhooks.
+    if (['gateway-settings', 'gateway-settings:effective', 'egress-policies', 'webhooks', 'webhooks:config'].includes(parts[0])) {
+      const { runtimeMock } = await import('./runtime');
+      const r = runtimeMock(req.method, parts, text, req.headers);
+      if (r) {
+        if (r.status >= 400) return new Response(JSON.stringify(r.body ?? {}), { status: r.status, headers: { 'Content-Type': 'application/problem+json' } });
+        return json(r.status, r.body ?? null, r.headers);
+      }
+    }
     if (['runs', 'runs:revoke-all', 'approvals', 'mcp-servers', 'mcp-servers:status', 'secrets', 'tool-policies', 'plugin-bindings', 'mcp-grants'].includes(parts[0])) {
       const { approvalsMock, mcpMock, policyMock, runsMock } = await import('./runs');
       const r =

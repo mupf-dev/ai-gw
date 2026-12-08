@@ -171,6 +171,7 @@ pub(crate) fn build(
     config: &aigw_core::Config,
     auth: SnapshotAuthenticator,
     runs: Option<Arc<dyn aigw_egress::RunControl>>,
+    snapshot: aigw_core::snapshot::SnapshotHandle,
 ) -> Result<Option<aigw_egress::EgressServer>, String> {
     // Nur mit Rolle `egress` (AIGW-135, Standard aktiv) **und** `egress.enabled`.
     if !config.egress.enabled || !config.server.roles.egress() {
@@ -184,6 +185,8 @@ pub(crate) fn build(
     aigw_egress::EgressServer::builder(&config.egress)
         .auth(Arc::new(SnapshotEgressAuth(auth)))
         .runs(runs.unwrap_or_else(|| Arc::new(aigw_egress::NoRuns)))
+        // AIGW-144: `EgressPolicy`-Ressourcen aus dem Snapshot (Hot Reload).
+        .policies(Arc::new(snapshot))
         .build()
         .map(Some)
         .map_err(|e| format!("egress: {e}"))

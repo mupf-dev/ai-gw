@@ -22,6 +22,8 @@ export type PageId =
   | 'cache'
   | 'mcp'
   | 'approvals'
+  | 'egress'
+  | 'webhooks'
   | 'costs'
   | 'logs'
   | 'runs'
@@ -74,18 +76,20 @@ export const PAGES: Record<PageId, Page> = {
   cache: p('cache', '/cache', 'Cache', 'database', 'Exakter und semantischer Cache: Trefferquote, Ersparnis, TTL-Regeln, Vektorindex und gezieltes Leeren.', false, 'semantic vector ttl'),
   mcp: { ...p('mcp', '/mcp', 'MCP-Server', 'network', 'Angebundene MCP-Server mit Verbindungszustand (verbunden, gestört, unbenutzt, deaktiviert), Fehlern und Fehlversuchen.', true, 'tools model context protocol status'), needsAuth: true },
   approvals: { ...p('approvals', '/approvals', 'Freigaben', 'check-circle', 'Freigabeanträge für Tool-Aufrufe von Agenten (Lauf-Kontrolle): Lauf, Agent, Auslöser, Tool, Argumente mit SHA-256; freigeben oder ablehnen im Vier-Augen-Prinzip, genau einmal ausführbar.', true, 'approval freigabe genehmigung vier-augen agent tool lauf pförtner'), needsAuth: true },
+  egress: { ...p('egress', '/egress', 'Egress', 'external', 'Zusätzliche Allow-/Denylisten des Egress-Proxys je Ebene (global, Organisation, Team, Key); wirken ohne Neustart zusätzlich zur Startkonfiguration, Sperren gewinnen.', true, 'egress proxy allowlist denylist domain ausgehend'), needsAuth: true },
+  webhooks: { ...p('webhooks', '/webhooks', 'Webhooks', 'bell', 'Ereignis-Webhooks (Budget, Tools, Lauf-Kontrolle, Freigaben) mit Signatur-Secret, aktiv/inaktiv und Testversand; Webhooks der Startkonfiguration nur lesbar.', true, 'webhook ereignis event hmac signatur benachrichtigung'), adminOnly: true, needsAuth: true },
   costs: { ...p('costs', '/costs', 'Kosten', 'trend-up', 'Kostenanalyse: Verlauf gestapelt nach Team, Modell, Anbieter oder Key, Vergleich mit der Vorperiode, Kosten je Anfrage und Token, Ersparnis durch Caching, Plugin-Kosten, Budget-Prognosen und Chargeback-Export (CSV/JSON).', true, 'finops kosten chargeback budget prognose export showback ersparnis'), needsAuth: true },
   logs: { ...p('logs', '/logs', 'Logs', 'list', 'Request-Explorer: Filter nach Status, Modell, Key, Team und Zeitraum; Detailansicht mit Request, Response, Fallback-Versuchen und Zeitleiste.', true, 'requests traces explorer'), needsAuth: true },
   runs: { ...p('runs', '/runs', 'Läufe', 'activity', 'Agentenläufe mit Laufkennung: Zustand (tainted/sensitive), Ablehnungen, Sperren und Not-Aus; Zeitleiste je Lauf mit LLM- und Tool-Aufrufen, Egress und Export.', true, 'run lauf agent trace zeitleiste taint not-aus traceability'), needsAuth: true },
   audit: { ...p('audit', '/audit', 'Audit', 'clipboard', 'Änderungsprotokoll der Steuerungsebene: wer hat wann was geändert (Vorher/Nachher), Filter, Export als JSON Lines.', true, 'änderungen protokoll compliance siem'), needsAuth: true },
-  settings: p('settings', '/settings', 'Einstellungen', 'settings', 'Anmeldung und Rollen, Darstellung, Datenquelle (Mock-Modus), Hinweis auf GitOps (YAML-Import/-Export).', true, 'theme darstellung mock'),
+  settings: p('settings', '/settings', 'Einstellungen', 'settings', 'Anmeldung und Rollen, Lauf-Kontrolle & Werkzeuge (Laufzeit-Einstellungen ohne Neustart), Darstellung, Datenquelle (Mock-Modus), Hinweis auf GitOps (YAML-Import/-Export).', true, 'theme darstellung mock laufzeit profil web_fetch'),
   config: { ...p('config', '/config', 'YAML-Import/-Export', 'file-text', 'Ressourcen als YAML-Manifeste exportieren (gesamt, je Art, Organisation, Team oder Ressource) und mit Trockenlauf, Diff und Bestätigung importieren.', true, 'gitops yaml export import apply diff manifest'), needsAuth: true },
   design: p('design', '/design', 'Design-System', 'sparkles', 'Komponentenübersicht des Design-Systems (Entwicklerseite).', true, 'komponenten tokens ui kit'),
 };
 
 export const NAV: NavGroup[] = [
   { items: [PAGES.overview, PAGES.playground] },
-  { label: 'Gateway', items: [PAGES.models, PAGES.providers, PAGES.secrets, PAGES.prices, PAGES.guardrails, PAGES.tools, PAGES.cache, PAGES.mcp, PAGES.runs, PAGES.approvals] },
+  { label: 'Gateway', items: [PAGES.models, PAGES.providers, PAGES.secrets, PAGES.prices, PAGES.guardrails, PAGES.tools, PAGES.cache, PAGES.mcp, PAGES.egress, PAGES.runs, PAGES.approvals, PAGES.webhooks] },
   { label: 'Zugriff', items: [PAGES.keys, PAGES.teams, PAGES.limits, PAGES['admin-keys']] },
   { label: 'Beobachten', items: [PAGES.costs, PAGES.logs, PAGES.audit] },
 ];

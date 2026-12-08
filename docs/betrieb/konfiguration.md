@@ -416,6 +416,8 @@ egress:
 - Ablehnungen: `403` (Port, Regel, SSRF, sensibler Lauf), `429` (Tunnel je Key), `502`/`504`
   (Ziel). Header `x-aigw-egress-decision` nennt den Grund.
 - ENV wie üblich, z. B. `AIGW_EGRESS__ENABLED=true`, `AIGW_EGRESS__LISTEN=0.0.0.0:4003`.
+- Zusätzliche Listen ohne Neustart: Ressource `EgressPolicy` (UI „Egress“, AIGW-144, §3
+  „Laufzeit-Einstellungen“) – global, je Organisation, Team oder Key; `deny` gewinnt immer.
 - Rolle `egress` in `server.roles` folgt mit AIGW-135; bis dahin startet der Listener allein
   über `egress.enabled`.
 
@@ -673,6 +675,67 @@ aigw config apply  -c aigw.yaml bestand.yaml [--prune] [--dry-run]
   gezielt über die Admin-API/-UI entfernen.
 - `gitops.read_only_admin: true` sperrt die Schreibrouten der Admin-API (Modus „nur YAML“).
 - API-Keys werden ohne `--api-keys include` weder exportiert noch angewendet (F4).
+
+### Laufzeit-Einstellungen als Ressourcen (AIGW-144)
+
+Einige Startwerte lassen sich ohne Neustart über Ressourcen ändern (Admin-UI „Einstellungen →
+Lauf-Kontrolle & Werkzeuge“, „Egress“, „Webhooks“; Admin-API; GitOps). Konzept und Feldliste:
+[19-lauf-kontrolle.md §15](../konzept/19-lauf-kontrolle.md#15-laufzeit-einstellungen-als-ressourcen-aigw-144),
+Beispiel: [config/examples/runtime-settings/](../../config/examples/runtime-settings/).
+
+**Vorrang** (schwach → stark): eingebauter Standard < YAML-Datei < Umgebungsvariable
+`AIGW_<ABSCHNITT>__<FELD>` < gesetztes Feld der Ressource `GatewaySettings`. Ein leeres Feld der
+Ressource („Zurücksetzen auf YAML“) lässt wieder den Startwert gelten. Alle YAML-Schlüssel
+bleiben per Umgebungsvariable überschreibbar, z. B.:
+
+```sh
+AIGW_RUNS__PROFILE=strict
+AIGW_RUNS__APPROVAL_TTL_SECS=3600
+AIGW_MCP__GUARD__INJECTION__ACTION=block
+AIGW_MCP__BUILTIN__WEB_FETCH__ENABLED=true
+AIGW_MCP__BUILTIN__WEB_FETCH__DENY_DOMAINS=pastebin.com,paste.example
+AIGW_OBSERVE__OTLP__TRACES__PER_RUN=false
+```
+
+| Ressource | Inhalt | Rechte |
+|---|---|---|
+| `GatewaySettings` (`default`) | `runs.{profile,approvalTtlSecs,retentionDays,taintedWrite}`, `mcpGuard.*`, `webFetch.*` (ohne private Ziele), `approvalStatus.{enabled,maxWaitSecs}`, `traces.perRun` | globaler `admin` |
+| `EgressPolicy` | `scope` (global/organization/team/api-key), `allow`, `deny`, `enabled` | wie Tool-Richtlinien |
+| `Webhook` | `url`, `events`, `secret: {secret, field?}` (Verweis auf `Secret`), `enabled`, `timeoutMs`, `maxAttempts` | globaler `admin` |
+
+```yaml
+apiVersion: aigw/v1alpha1
+kind: GatewaySettings
+metadata: {name: default}
+spec:
+  runs: {profile: strict, approvalTtlSecs: 14400}
+  webFetch: {enabled: true, denyDomains: [pastebin.com]}
+---
+apiVersion: aigw/v1alpha1
+kind: Secret
+metadata: {name: ops-webhook-hmac}
+spec:
+  data: {value: {valueFrom: {env: AIGW_SECRET_OPS_WEBHOOK_HMAC}}}   # nie Klartext im Manifest
+---
+apiVersion: aigw/v1alpha1
+kind: Webhook
+metadata: {name: ops-approvals}
+spec:
+  url: https://hooks.example.org/aigw
+  events: [approval.requested, approval.decided]
+  secret: {secret: ops-webhook-hmac}
+```
+
+- Deklarativ (Configuration as Code): dieselben Manifeste mit `aigw config apply` (z. B. als
+  Init-Job vor dem Rollout) oder `POST /admin/api/v1/config:apply`; `config export` enthält sie.
+- Modus „nur YAML“ (`gitops.read_only_admin: true`): UI/Admin-API lehnen Änderungen ab (`403
+  read-only`); Ressourcen nur per GitOps. Lesen und „Test senden“ bleiben erlaubt.
+- `events.webhooks` bleibt gültig; diese Empfänger erscheinen in der UI „aus
+  Konfigurationsdatei, nur lesbar“ und gelten zusätzlich zu den Ressourcen.
+- Nur mit Neustart änderbar (Startkonfiguration): Listener/Ports (`server.*`, `egress.listen`,
+  `egress.ports`), Anmeldung und Grenzen des Egress-Proxys, `runs.enabled`/TTL/Abgleichtakt,
+  Warteplätze von `approval_status`, `events.*` (Puffer, Parallelität), OTLP-Exporter. Die
+  vollständige Liste liefert `GET /admin/api/v1/gateway-settings:effective` (`restartOnly`).
 
 ### Guardrails: Link-Schutz und Sprachen
 

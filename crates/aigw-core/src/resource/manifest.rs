@@ -45,6 +45,12 @@ pub enum ResourceSpec {
     McpGrant(McpGrantSpec),
     /// Tool-Richtlinie (AIGW-87).
     ToolPolicy(crate::tools::ToolPolicySpec),
+    /// Laufzeit-Einstellungen (AIGW-144).
+    GatewaySettings(crate::runtime_settings::GatewaySettingsSpec),
+    /// Egress-Regeln (AIGW-144).
+    EgressPolicy(crate::runtime_settings::EgressPolicySpec),
+    /// Ereignis-Webhook (AIGW-144).
+    Webhook(crate::runtime_settings::WebhookSpec),
 }
 
 impl ResourceSpec {
@@ -64,6 +70,9 @@ impl ResourceSpec {
             Self::McpServer(_) => ResourceKind::McpServer,
             Self::McpGrant(_) => ResourceKind::McpGrant,
             Self::ToolPolicy(_) => ResourceKind::ToolPolicy,
+            Self::GatewaySettings(_) => ResourceKind::GatewaySettings,
+            Self::EgressPolicy(_) => ResourceKind::EgressPolicy,
+            Self::Webhook(_) => ResourceKind::Webhook,
         }
     }
 
@@ -82,6 +91,9 @@ impl ResourceSpec {
             Self::McpServer(s) => serde_json::to_value(s),
             Self::McpGrant(s) => serde_json::to_value(s),
             Self::ToolPolicy(s) => serde_json::to_value(s),
+            Self::GatewaySettings(s) => serde_json::to_value(s),
+            Self::EgressPolicy(s) => serde_json::to_value(s),
+            Self::Webhook(s) => serde_json::to_value(s),
         }
     }
 
@@ -101,6 +113,9 @@ impl ResourceSpec {
             ResourceKind::McpServer => Self::McpServer(f(v)?),
             ResourceKind::McpGrant => Self::McpGrant(f(v)?),
             ResourceKind::ToolPolicy => Self::ToolPolicy(f(v)?),
+            ResourceKind::GatewaySettings => Self::GatewaySettings(f(v)?),
+            ResourceKind::EgressPolicy => Self::EgressPolicy(f(v)?),
+            ResourceKind::Webhook => Self::Webhook(f(v)?),
         })
     }
 }

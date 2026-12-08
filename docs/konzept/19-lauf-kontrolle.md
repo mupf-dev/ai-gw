@@ -28,6 +28,7 @@ umstimmen. Standards sind konservativ (ohne Einstufung: `untrusted` + `write`).
 | AIGW-136 | UI: Läufe, Freigaben, Einstufung | §11 |
 | AIGW-137 | Claude-Code-Anbindung (Rezept, `headersHelper`, e2e) | §2.5, [Rezept](../betrieb/rezept-claude-code.md) |
 | AIGW-139 | Traceability: ein Lauf lückenlos in einer Sicht (Zeitleiste, Export, OTel) | §14 |
+| AIGW-144 | Laufzeit-Einstellungen als Ressourcen (`GatewaySettings`, `EgressPolicy`, `Webhook`) | §15 |
 
 ## 1. Überblick
 
@@ -1140,3 +1141,117 @@ ohne `request` in der Zeitleiste.
   JSON) und Übersicht (IDs, Trace-ID zum Kopieren, Auslöser, Zustand mit Taint-Quellen).
 - Log-Explorer: Suchfeld „Lauf“ (`runId`).
 
+
+## 15. Laufzeit-Einstellungen als Ressourcen (AIGW-144)
+
+Einstellungen der Lauf-Kontrolle und der Werkzeuge standen bisher nur in der
+Startkonfiguration. Drei Ressourcen (`aigw/v1alpha1`, Migration 0020) machen sie in der Admin-UI,
+über die Admin-API und per GitOps änderbar – **ohne Neustart und auf allen Instanzen** (Snapshot
+und Reloader wie bei jeder Ressource: In-Prozess-Commit, Postgres `NOTIFY`, Abfrage
+`store.reload_poll_secs`). Audit je Objekt, `If-Match`, Export/Apply, Modus „nur YAML“ wie gehabt.
+
+### 15.1 `GatewaySettings` (E31)
+
+Genau ein Objekt mit dem Namen `default` (andere Namen: `422`). Jedes Feld ist optional; ein
+gesetztes Feld überschreibt den Startwert, ein leeres („Zurücksetzen“) lässt den Startwert
+gelten. Vorrang, von schwach nach stark:
+
+1. eingebauter Standardwert,
+2. YAML-Datei (`aigw serve --config`),
+3. Umgebungsvariable `AIGW_<ABSCHNITT>__<FELD>` (z. B. `AIGW_RUNS__APPROVAL_TTL_SECS=600`),
+4. gesetztes Feld der Ressource `GatewaySettings`.
+
+Geprüft wird mit **denselben Grenzen wie beim Start** (`RunsConfig::validate`,
+`McpBuiltinConfig::validate`, Plugin-Konfiguration von `pii`); ungültige Werte → `422` bzw.
+Fehler im GitOps-Plan.
+
+| Feld (Ressource) | Startwert (YAML) |
+|---|---|
+| `runs.profile` | `runs.profile` |
+| `runs.approvalTtlSecs` | `runs.approval_ttl_secs` |
+| `runs.retentionDays` | `runs.retention_days` |
+| `runs.taintedWrite` | `runs.rules.tainted_write` |
+| `mcpGuard.sensitivePii.{enabled,config}` | `mcp.guard.sensitive_pii.*` |
+| `mcpGuard.injection.{enabled,action,sources}` | `mcp.guard.injection.*` |
+| `webFetch.{enabled,allowDomains,denyDomains,allowWhenSensitive,allowHttp,ports,timeoutSecs,maxResponseBytes,maxOutputChars,maxRedirects,contentTypes,userAgent}` | `mcp.builtin.web_fetch.*` |
+| `approvalStatus.{enabled,maxWaitSecs}` | `mcp.builtin.approval_status.*` |
+| `traces.perRun` | `observe.otlp.traces.per_run` |
+
+Abgeleitete Werte folgen dem wirksamen Profil: Setzt die Ressource `runs.profile: strict` und
+lässt `taintedWrite` leer, gilt die Regel (wie in YAML ohne `rules.tainted_write`). Dasselbe
+gilt für `mcp.guard.sensitive_pii` und `runs.require_run`.
+
+`GET /admin/api/v1/gateway-settings:effective` liefert je Feld Pfad, YAML-Schlüssel, YAML-Wert,
+gesetzten Wert, wirksamen Wert und Herkunft (`yaml`/`resource`) sowie die Liste der nur mit
+Neustart änderbaren Startwerte. Die UI (Einstellungen → „Lauf-Kontrolle & Werkzeuge“) zeigt das
+je Feld mit „Ändern“ und „Zurücksetzen auf YAML“.
+
+Übernahme im Prozess: Ein Task hört auf neue Snapshots und setzt bei Änderungen die wirksamen
+Werte in Lauf-Kontrolle (`RunService::set_settings`), Prüfung auf `/mcp`
+(`McpGuard::reconfigure`), eingebaute Werkzeuge (`McpGateway::set_builtins`, Clients erhalten
+`notifications/tools/list_changed`) und Tracer (`TraceActivator::set_per_run`). Laufende Aufrufe
+behalten die Einstellungen, mit denen sie begonnen haben.
+
+**Bewusst nicht in der Ressource** (Startkonfiguration, Neustart; Kandidaten für AIGW-145):
+`runs.enabled`, `runs.default_ttl_secs`, `runs.max_ttl_secs`, `runs.sync_interval_ms`,
+`runs.require_run`, `runs.rules.sensitive_egress`,
+`mcp.builtin.web_fetch.allow_private_targets` (SSRF-Ausnahmen bleiben Betreiberentscheidung),
+`mcp.builtin.approval_status.{max_waiters,max_waiters_per_key,poll_interval_ms}` (Semaphore
+beim Start), `egress.{enabled,listen,ports,internal,allow_private,sni,max_*,*_timeout_secs}`,
+`events.{queue_capacity,concurrency,retry_*,dedup}`, `observe.otlp.*` außer `traces.per_run`.
+
+### 15.2 `EgressPolicy` (E32)
+
+Zusätzliche Allow-/Denylisten des Egress-Proxys (§8a) je Ebene `global`, `organization`, `team`
+oder `api-key` (`scope`, wie Tool-Richtlinien; `model-group` → `422`). Muster wie `egress.allow`
+(Glob, `validate_pattern`). Entscheidung je Verbindung:
+
+1. Port in `egress.ports` (nur YAML),
+2. **ein `deny` aus irgendeiner Quelle** – YAML global/Team/Key oder Ressource
+   global/Organisation/Team/Key – lehnt ab (`excluded`),
+3. sonst genügt ein `allow` aus irgendeiner Quelle,
+4. Lauf `sensitive` → nur `egress.internal`.
+
+Ressourcen erweitern also die YAML-Listen; sie können eine YAML-Sperre nicht aufheben, wohl aber
+ein YAML-`allow` durch ein eigenes `deny` überstimmen. Deaktivierte Regeln (`enabled: false`)
+wirken nicht. Der Snapshot hält einen vorberechneten Index (`Snapshot.egress_policies`); der
+Proxy liest ihn je Verbindung (`PolicySource`). Löschen des Ziels (Organisation, Team, Key)
+löscht seine Regeln mit. Rechte: `global` nur globaler `admin`; `organization` auch `org-admin`
+der Organisation; `team` auch `team-admin` des Teams; `api-key` wie der Key. Lesen: jede wirksame
+Rolle (wie Tool-Richtlinien). Listener, Ports und Anmeldung des Proxys bleiben YAML.
+
+### 15.3 `Webhook` (E33)
+
+Ereignis-Empfänger als Ressource, zusätzlich zu `events.webhooks` (beide gelten). Felder: `url`
+(SSRF-Prüfung wie Deployments beim Schreiben und nach der Namensauflösung beim Senden),
+`events` (Typen, `präfix.*`, `*`; leer = alle), `secret: {secret, field?}` (Verweis auf ein
+`Secret`, Standardfeld `value` – nie ein Wert in Ressource, Audit oder Export; das Secret kann
+per GitOps aus `valueFrom.env`/`file` kommen), `enabled`, `timeoutMs` (100–60 000, Standard
+5 000), `maxAttempts` (1–20, Standard 6), `description`. Ein `Secret` mit Webhook-Verweis lässt
+sich nicht löschen. Bekannte Ereignisse: `budget.warning`, `budget.exhausted`, `tool.changed`,
+`tool.suspicious`, `run.policy_denied`, `run.injection_signal`, `approval.requested`,
+`approval.decided`, `webhook.test`.
+
+Der Ereignis-Dispatcher läuft jetzt immer (auch ohne `events.webhooks`) und fragt je Ereignis
+die Empfänger aus dem Snapshot ab (zwischengespeichert je Version; Geheimnis bei jedem Versand
+aus dem Snapshot – Rotation ohne Neustart). Signatur, Wiederholung, Dead Letter und
+Deduplizierung wie bei YAML-Webhooks.
+
+- `GET /admin/api/v1/webhooks:config` – Empfänger aus `events.webhooks` (Name, URL, Ereignisse,
+  Art der Geheimnisquelle; nie Werte oder Variablennamen) und bekannte Ereignistypen. Die UI
+  zeigt sie als „aus Konfigurationsdatei, nur lesbar“.
+- `POST /admin/api/v1/webhooks/{name}/test` – sendet `webhook.test` genau einmal (auch an
+  deaktivierte), Antwort `{ok, status, error, signed, durationMs}`. Kein Schreibzugriff: auch
+  im Modus „nur YAML“ erlaubt.
+
+Rechte: `GatewaySettings` und `Webhook` lesen/schreiben nur globale Rollen (`admin` schreibt).
+
+### 15.4 Tests
+
+`aigw-core` (Anwenden, Feldansicht, Grenzen), `aigw-egress` (`decide_with`: Vereinigung,
+Vorrang `deny`), `aigw-webhook` (Empfänger zur Laufzeit, Signatur über Secret-Verweis,
+Testversand, SSRF), `aigw-store` (GitOps-Manifeste, Export ohne Geheimnis, inkrementell =
+vollständig, Kaskade, Vorrang Umgebungsvariable/YAML/Ressource; SQLite + Postgres),
+`aigw-admin` (CRUD, Prüfungen, Rechte, Audit ohne Geheimnis, Nur-YAML, zweite Instanz mit
+eigenem Reloader; SQLite + Postgres), Binary (Übernahme ohne Neustart und Zurücksetzen), e2e
+(`ui/e2e/tests/aigw144.spec.js`).

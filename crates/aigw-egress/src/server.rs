@@ -36,6 +36,19 @@ use crate::run::{EgressEvent, NoRuns, RunControl};
 use crate::sni::{Hello, MAX_HELLO_BYTES, parse_client_hello};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// Quelle der `EgressPolicy`-Listen (AIGW-144; Betrieb: der aktuelle Snapshot – Änderungen
+/// wirken ohne Neustart).
+pub trait PolicySource: Send + Sync + std::fmt::Debug {
+    /// Aktueller Index.
+    fn policies(&self) -> Arc<aigw_core::runtime_settings::EgressPolicyIndex>;
+}
+
+impl PolicySource for aigw_core::snapshot::SnapshotHandle {
+    fn policies(&self) -> Arc<aigw_core::runtime_settings::EgressPolicyIndex> {
+        Arc::clone(&self.load().egress_policies)
+    }
+}
 type Body = BoxBody<Bytes, BoxError>;
 
 /// Realm in `Proxy-Authenticate`.
@@ -47,6 +60,7 @@ const DECISION_HEADER: &str = "x-aigw-egress-decision";
 #[derive(Debug)]
 pub struct EgressBuilder {
     cfg: EgressConfig,
+    policies: Option<Arc<dyn PolicySource>>,
     auth: Arc<dyn EgressAuth>,
     runs: Arc<dyn RunControl>,
     guard: Option<AddressGuard>,
@@ -58,6 +72,13 @@ impl EgressBuilder {
     #[must_use]
     pub fn auth(mut self, auth: Arc<dyn EgressAuth>) -> Self {
         self.auth = auth;
+        self
+    }
+
+    /// Zusätzliche Regeln aus Ressourcen `EgressPolicy` (AIGW-144; Betrieb: Snapshot).
+    #[must_use]
+    pub fn policies(mut self, policies: Arc<dyn PolicySource>) -> Self {
+        self.policies = Some(policies);
         self
     }
 
@@ -102,6 +123,7 @@ impl EgressBuilder {
         Ok(EgressServer {
             inner: Arc::new(Inner {
                 rules: EgressRules::from_config(&cfg),
+                policies: self.policies,
                 listen: cfg.listen,
                 sni: cfg.sni,
                 max_connections: cfg.max_connections,
@@ -135,6 +157,7 @@ pub struct EgressServer {
 #[derive(Debug)]
 struct Inner {
     rules: EgressRules,
+    policies: Option<Arc<dyn PolicySource>>,
     listen: SocketAddr,
     sni: SniMode,
     max_connections: usize,
@@ -164,6 +187,7 @@ impl EgressServer {
     pub fn builder(cfg: &EgressConfig) -> EgressBuilder {
         EgressBuilder {
             cfg: cfg.clone(),
+            policies: None,
             auth: Arc::new(StaticAuth::new()),
             runs: Arc::new(NoRuns),
             guard: None,
@@ -528,9 +552,11 @@ async fn handle(inner: Arc<Inner>, req: Request<Incoming>, peer: SocketAddr) -> 
         Some(id) => inner.runs.state(id).await.sensitive,
         None => false,
     };
-    if let Err(d) = inner
-        .rules
-        .decide(&target.host, target.port, &who, sensitive)
+    let extra = inner.policies.as_ref().map(|p| p.policies());
+    if let Err(d) =
+        inner
+            .rules
+            .decide_with(&target.host, target.port, &who, sensitive, extra.as_deref())
     {
         let msg = match d {
             Deny::Port => "Zielport nicht erlaubt",

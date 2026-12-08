@@ -694,12 +694,19 @@ async fn tool_call(
     let request_id = rid.0.clone();
     // AIGW-140: `approval_status` liest und wartet im Proxy (Bindung, Datenbank).
     let status_call = match (&gate, status_tool) {
-        (Some(g), true) => Some(approval_status::StatusCall {
-            runs: Arc::clone(&g.runs),
-            waiters: Arc::clone(&st.waiters),
-            run_id: caller.run.as_ref().map(|r| r.id()),
-            api_key_id: caller.auth.api_key_id(),
-        }),
+        // AIGW-144: eingeschaltet und `maxWaitSecs` laut aktuellem Stand (`GatewaySettings`).
+        (Some(g), true) => {
+            st.gateway
+                .builtins()
+                .approval_status()
+                .map(|c| approval_status::StatusCall {
+                    runs: Arc::clone(&g.runs),
+                    waiters: Arc::clone(&st.waiters),
+                    run_id: caller.run.as_ref().map(|r| r.id()),
+                    api_key_id: caller.auth.api_key_id(),
+                    max_wait_secs: c.max_wait_secs,
+                })
+        }
         _ => None,
     };
     let call = async move {
