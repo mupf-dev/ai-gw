@@ -57,8 +57,9 @@ printf 'server:\n  data:\n    listen: "127.0.0.1:%s"\n  control:\n    listen: "1
 printf 'wasm:\n  four_eyes: true\n  require_signature: false\n  sigstore:\n    trusted_root: "%s"\n    identities:\n      - issuer: "https://token\\\\.actions\\\\.githubusercontent\\\\.com"\n        subject: "https://github\\\\.com/sigstore-conformance/.*"\n' \
   "$ROOT/crates/aigw-sigstore/tests/data/trusted_root.public-good.json" >> "$RUN/four/aigw.yaml"
 TOKEN="aigw-admin-e2e-$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
+# AIGW-145: ein Startwert aus der Umgebung („durch Deployment festgelegt“ in der Startkonfiguration).
 (cd "$RUN" && AIGW_MASTER_KEY=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n') AIGW_BOOTSTRAP_TOKEN="$TOKEN" \
-  exec "$BIN" serve --config "$RUN/aigw.yaml") > "$OUT/server.log" 2>&1 &
+  AIGW_EVENTS__CONCURRENCY=4 exec "$BIN" serve --config "$RUN/aigw.yaml") > "$OUT/server.log" 2>&1 &
 PID=$!
 (cd "$RUN/oidc" && AIGW_MASTER_KEY=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n') AIGW_BOOTSTRAP_TOKEN="$TOKEN" \
   exec "$BIN" serve --config "$RUN/oidc/aigw.yaml") > "$OUT/server-oidc.log" 2>&1 &

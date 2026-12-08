@@ -2620,6 +2620,212 @@
         }
       }
     },
+    "/admin/api/v1/config/effective": {
+      "get": {
+        "tags": [
+          "startup-config"
+        ],
+        "summary": "Wirksame Startkonfiguration dieser Instanz (Werte nach Positivliste, Herkunft je Feld).",
+        "operationId": "effective_config",
+        "responses": {
+          "200": {
+            "description": "Felder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffectiveConfig"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Nur globale Admins",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/config/startup-overrides": {
+      "get": {
+        "tags": [
+          "startup-config"
+        ],
+        "summary": "Änderbare Startwerte: aktuell ↔ beim nächsten Start.",
+        "operationId": "get_overrides",
+        "responses": {
+          "200": {
+            "description": "Startwerte",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartupOverridesView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Nur globale Admins",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "startup-config"
+        ],
+        "summary": "Ersetzt die Startup-Overrides (wirksam beim nächsten Start).",
+        "operationId": "put_overrides",
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "ETag aus GET oder `*`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartupOverridesInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Gespeichert",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartupOverridesView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Nur globale Admins bzw. admin.ui_startup_overrides: false",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Wert durch Deployment (YAML/Umgebung) festgelegt",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Zwischenzeitlich geändert",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ungültig (Pfad, Typ, Grenzen)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match fehlt",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/admin/api/v1/config:apply": {
       "post": {
         "tags": [
@@ -17979,6 +18185,82 @@
           "error_class"
         ]
       },
+      "EffectiveConfig": {
+        "type": "object",
+        "description": "Wirksame Startkonfiguration.",
+        "required": [
+          "fields",
+          "startup"
+        ],
+        "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EffectiveField"
+            },
+            "description": "Felder (Blätter der Konfiguration)."
+          },
+          "startup": {
+            "$ref": "#/components/schemas/StartupReport",
+            "description": "Übernahme der Startup-Overrides beim Start dieser Instanz."
+          }
+        }
+      },
+      "EffectiveField": {
+        "type": "object",
+        "description": "Ein Feld der wirksamen Startkonfiguration.",
+        "required": [
+          "path",
+          "section",
+          "value",
+          "redacted",
+          "origin",
+          "restartRequired",
+          "overridable",
+          "locked"
+        ],
+        "properties": {
+          "envVar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Umgebungsvariable bei Herkunft `env`."
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "Durch YAML/Umgebung festgelegt (Override wirkungslos)."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin",
+            "description": "Herkunft."
+          },
+          "overridable": {
+            "type": "boolean",
+            "description": "Per Admin-UI als Startup-Override änderbar (sofern nicht durch Deployment festgelegt)."
+          },
+          "path": {
+            "type": "string",
+            "description": "YAML-Pfad (`runs.enabled`)."
+          },
+          "redacted": {
+            "type": "boolean",
+            "description": "Wert redigiert oder gekürzt?"
+          },
+          "restartRequired": {
+            "type": "boolean",
+            "description": "Änderung erst nach Neustart wirksam (`false`: Ressource `GatewaySettings`)."
+          },
+          "section": {
+            "type": "string",
+            "description": "Abschnitt (erstes Segment)."
+          },
+          "value": {
+            "type": "object",
+            "description": "Wert (ggf. redigiert bzw. URL ohne Zugangsdaten)."
+          }
+        }
+      },
       "EffectivePluginControl": {
         "type": "object",
         "description": "Wirksame Kettensteuerung einer Bindung (F148), für die Anzeige in der UI.",
@@ -18625,6 +18907,33 @@
           "disabled",
           "unknown"
         ]
+      },
+      "IgnoreReason": {
+        "type": "string",
+        "description": "Grund, warum ein gespeicherter Override nicht gilt.",
+        "enum": [
+          "deployment",
+          "disabled",
+          "not-overridable"
+        ]
+      },
+      "IgnoredOverride": {
+        "type": "object",
+        "description": "Ein nicht angewandter Override.",
+        "required": [
+          "path",
+          "reason"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "YAML-Pfad."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/IgnoreReason",
+            "description": "Grund."
+          }
+        }
       },
       "InjectionOverrides": {
         "type": "object",
@@ -19654,6 +19963,17 @@
         },
         "additionalProperties": false
       },
+      "Origin": {
+        "type": "string",
+        "description": "Herkunft eines Werts der Startkonfiguration.",
+        "enum": [
+          "default",
+          "yaml",
+          "env",
+          "override",
+          "resource"
+        ]
+      },
       "OutputRejectMode": {
         "type": "string",
         "description": "Wirkung einer Guardrail-Ablehnung **der Ausgabe** (F160). Eingabe-Ablehnungen sind immer\nFehler (`400`).",
@@ -19661,6 +19981,68 @@
           "finish",
           "error"
         ]
+      },
+      "OverrideField": {
+        "type": "object",
+        "description": "Ein per Admin-UI änderbarer Startwert.",
+        "required": [
+          "path",
+          "group",
+          "base",
+          "origin",
+          "current",
+          "next",
+          "locked",
+          "pendingRestart"
+        ],
+        "properties": {
+          "base": {
+            "type": "object",
+            "description": "Wert ohne Override (YAML, Umgebung oder Standard)."
+          },
+          "current": {
+            "type": "object",
+            "description": "Aktuell wirksam (seit dem Start dieser Instanz)."
+          },
+          "envVar": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Umgebungsvariable bei Herkunft `env`."
+          },
+          "group": {
+            "type": "string",
+            "description": "Gruppe (`runs`, `egress` …)."
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "Durch YAML/Umgebung festgelegt („durch Deployment festgelegt“, nicht editierbar)."
+          },
+          "next": {
+            "type": "object",
+            "description": "Wirksam ab dem nächsten Start."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin",
+            "description": "Herkunft von `base`."
+          },
+          "path": {
+            "type": "string",
+            "description": "YAML-Pfad."
+          },
+          "pendingRestart": {
+            "type": "boolean",
+            "description": "`current` ≠ `next`: Neustart nötig."
+          },
+          "value": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Gespeicherter Override."
+          }
+        }
       },
       "PayloadMode": {
         "type": "string",
@@ -22912,6 +23294,123 @@
           }
         }
       },
+      "StartupOverridesInput": {
+        "type": "object",
+        "description": "Neue Overrides (ersetzen alle bisherigen; leeres Objekt = alle zurücksetzen).",
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "values": {
+            "type": "object",
+            "description": "YAML-Pfad → Wert (z. B. `{\"runs.sync_interval_ms\": 500, \"egress.ports\": [443]}`)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "StartupOverridesView": {
+        "type": "object",
+        "description": "Änderbare Startwerte.",
+        "required": [
+          "enabled",
+          "revision",
+          "fields",
+          "pendingRestart",
+          "startup",
+          "yaml"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Overrides erlaubt (`admin.ui_startup_overrides`)."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OverrideField"
+            },
+            "description": "Felder: aktuell ↔ beim nächsten Start."
+          },
+          "nextStartError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Die gespeicherten Overrides wären beim nächsten Start ungültig (Start mit YAML-Werten)."
+          },
+          "pendingRestart": {
+            "type": "boolean",
+            "description": "Ein Neustart ändert mindestens einen Wert."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Revision der gespeicherten Overrides (`0` = nie gespeichert)."
+          },
+          "startup": {
+            "$ref": "#/components/schemas/StartupReport",
+            "description": "Übernahme beim Start dieser Instanz (angewandt, ignoriert, Fehler)."
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Letzte Änderung."
+          },
+          "updatedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Akteur der letzten Änderung."
+          },
+          "yaml": {
+            "type": "string",
+            "description": "Wirksame Overrides als YAML-Schnipsel zum Übernehmen in die Deployment-Konfiguration\n(E34: Overrides sind Betriebszustand und nicht Teil des GitOps-Exports)."
+          }
+        }
+      },
+      "StartupReport": {
+        "type": "object",
+        "description": "Ergebnis der Übernahme beim Start.",
+        "required": [
+          "enabled",
+          "revision",
+          "applied",
+          "ignored"
+        ],
+        "properties": {
+          "applied": {
+            "type": "object",
+            "description": "Angewandte Overrides (Pfad → Wert)."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Overrides erlaubt (`admin.ui_startup_overrides`)."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Overrides ungültig oder nicht lesbar – Start mit den YAML-Werten."
+          },
+          "ignored": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IgnoredOverride"
+            },
+            "description": "Gespeichert, aber nicht angewandt."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Revision der beim Start gelesenen Overrides (`0` = keine)."
+          }
+        }
+      },
       "Step": {
         "type": "string",
         "description": "Bucket-Breite einer Zeitreihe.",
@@ -24863,6 +25362,10 @@
     {
       "name": "gateway-settings",
       "description": "Laufzeit-Einstellungen (Ressource GatewaySettings, Name default): überschreiben ausgewählte Startwerte ohne Neustart; je Feld wirksamer Wert und Herkunft (AIGW-144)"
+    },
+    {
+      "name": "startup-config",
+      "description": "Startkonfiguration: wirksame Werte mit Herkunft (redigiert), neustartpflichtige Startwerte als Startup-Overrides – wirksam beim nächsten Start, YAML/Umgebung haben Vorrang (AIGW-145)"
     },
     {
       "name": "egress-policies",

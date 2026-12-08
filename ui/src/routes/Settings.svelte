@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
 <script lang="ts">
   // Einstellungen: Anmeldung (Principal, Verfahren, Rollen, Abmelden), Nur-YAML-Modus, Lauf-Kontrolle & Werkzeuge
-  // (GatewaySettings, AIGW-144), Verweis auf GitOps
+  // (GatewaySettings, AIGW-144), Startkonfiguration (Startup-Overrides, AIGW-145), Verweis auf GitOps
   // (YAML-Import/-Export, /config), Datenquelle (Mock-Modus), Darstellung (Schema), Über.
   import { RadioGroup, Switch } from 'bits-ui';
   import { isMock, mockAvailable } from '../lib/mode.svelte';
@@ -18,7 +18,8 @@
   import { gateway, loadVersion } from '../lib/version.svelte';
   import { href } from '../lib/router.svelte';
   import RuntimeSettings from './settings/RuntimeSettings.svelte';
-  import { canReadGlobal } from '../lib/rbac.svelte';
+  import StartupConfig from './settings/StartupConfig.svelte';
+  import { canReadGlobal, isGlobalAdmin } from '../lib/rbac.svelte';
 
   loadVersion();
   const THEME_ICON: Record<Theme, IconName> = { system: 'monitor', light: 'sun', dark: 'moon' };
@@ -80,6 +81,10 @@
 
   {#if isMock() || (auth.session && canReadGlobal())}
     <RuntimeSettings />
+  {/if}
+
+  {#if isMock() || (auth.session && isGlobalAdmin())}
+    <StartupConfig />
   {/if}
 
   <Card title="GitOps" description="Konfiguration als YAML-Manifeste (aigw/v1alpha1) exportieren, prüfen und anwenden." testid="gitops-card">

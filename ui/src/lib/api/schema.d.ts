@@ -331,6 +331,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/config/effective": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Wirksame Startkonfiguration dieser Instanz (Werte nach Positivliste, Herkunft je Feld). */
+        get: operations["effective_config"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/config/startup-overrides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Änderbare Startwerte: aktuell ↔ beim nächsten Start. */
+        get: operations["get_overrides"];
+        /** Ersetzt die Startup-Overrides (wirksam beim nächsten Start). */
+        put: operations["put_overrides"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/config:apply": {
         parameters: {
             query?: never;
@@ -2761,6 +2796,34 @@ export interface components {
          * @enum {string}
          */
         Dimension: "model_group" | "deployment" | "provider" | "team" | "key" | "org" | "error_class";
+        /** @description Wirksame Startkonfiguration. */
+        EffectiveConfig: {
+            /** @description Felder (Blätter der Konfiguration). */
+            fields: components["schemas"]["EffectiveField"][];
+            /** @description Übernahme der Startup-Overrides beim Start dieser Instanz. */
+            startup: components["schemas"]["StartupReport"];
+        };
+        /** @description Ein Feld der wirksamen Startkonfiguration. */
+        EffectiveField: {
+            /** @description Umgebungsvariable bei Herkunft `env`. */
+            envVar?: string | null;
+            /** @description Durch YAML/Umgebung festgelegt (Override wirkungslos). */
+            locked: boolean;
+            /** @description Herkunft. */
+            origin: components["schemas"]["Origin"];
+            /** @description Per Admin-UI als Startup-Override änderbar (sofern nicht durch Deployment festgelegt). */
+            overridable: boolean;
+            /** @description YAML-Pfad (`runs.enabled`). */
+            path: string;
+            /** @description Wert redigiert oder gekürzt? */
+            redacted: boolean;
+            /** @description Änderung erst nach Neustart wirksam (`false`: Ressource `GatewaySettings`). */
+            restartRequired: boolean;
+            /** @description Abschnitt (erstes Segment). */
+            section: string;
+            /** @description Wert (ggf. redigiert bzw. URL ohne Zugangsdaten). */
+            value: Record<string, never>;
+        };
         /** @description Wirksame Kettensteuerung einer Bindung (F148), für die Anzeige in der UI. */
         EffectivePluginControl: {
             /**
@@ -3049,6 +3112,18 @@ export interface components {
          * @enum {string}
          */
         HealthState: "ok" | "degraded" | "down" | "unusable" | "disabled" | "unknown";
+        /**
+         * @description Grund, warum ein gespeicherter Override nicht gilt.
+         * @enum {string}
+         */
+        IgnoreReason: "deployment" | "disabled" | "not-overridable";
+        /** @description Ein nicht angewandter Override. */
+        IgnoredOverride: {
+            /** @description YAML-Pfad. */
+            path: string;
+            /** @description Grund. */
+            reason: components["schemas"]["IgnoreReason"];
+        };
         /** @description Überschreibungen von `mcp.guard.injection`. */
         InjectionOverrides: {
             /**
@@ -3477,11 +3552,39 @@ export interface components {
             payloadModeMax?: components["schemas"]["PayloadMode"] | null;
         };
         /**
+         * @description Herkunft eines Werts der Startkonfiguration.
+         * @enum {string}
+         */
+        Origin: "default" | "yaml" | "env" | "override" | "resource";
+        /**
          * @description Wirkung einer Guardrail-Ablehnung **der Ausgabe** (F160). Eingabe-Ablehnungen sind immer
          *     Fehler (`400`).
          * @enum {string}
          */
         OutputRejectMode: "finish" | "error";
+        /** @description Ein per Admin-UI änderbarer Startwert. */
+        OverrideField: {
+            /** @description Wert ohne Override (YAML, Umgebung oder Standard). */
+            base: Record<string, never>;
+            /** @description Aktuell wirksam (seit dem Start dieser Instanz). */
+            current: Record<string, never>;
+            /** @description Umgebungsvariable bei Herkunft `env`. */
+            envVar?: string | null;
+            /** @description Gruppe (`runs`, `egress` …). */
+            group: string;
+            /** @description Durch YAML/Umgebung festgelegt („durch Deployment festgelegt“, nicht editierbar). */
+            locked: boolean;
+            /** @description Wirksam ab dem nächsten Start. */
+            next: Record<string, never>;
+            /** @description Herkunft von `base`. */
+            origin: components["schemas"]["Origin"];
+            /** @description YAML-Pfad. */
+            path: string;
+            /** @description `current` ≠ `next`: Neustart nötig. */
+            pendingRestart: boolean;
+            /** @description Gespeicherter Override. */
+            value?: Record<string, never> | null;
+        };
         /**
          * @description Umfang des Payload-Loggings.
          *
@@ -4723,6 +4826,57 @@ export interface components {
              * @description `config_version` des aktiven Snapshots.
              */
             version: number;
+        };
+        /** @description Neue Overrides (ersetzen alle bisherigen; leeres Objekt = alle zurücksetzen). */
+        StartupOverridesInput: {
+            /** @description YAML-Pfad → Wert (z. B. `{"runs.sync_interval_ms": 500, "egress.ports": [443]}`). */
+            values: Record<string, never>;
+        };
+        /** @description Änderbare Startwerte. */
+        StartupOverridesView: {
+            /** @description Overrides erlaubt (`admin.ui_startup_overrides`). */
+            enabled: boolean;
+            /** @description Felder: aktuell ↔ beim nächsten Start. */
+            fields: components["schemas"]["OverrideField"][];
+            /** @description Die gespeicherten Overrides wären beim nächsten Start ungültig (Start mit YAML-Werten). */
+            nextStartError?: string | null;
+            /** @description Ein Neustart ändert mindestens einen Wert. */
+            pendingRestart: boolean;
+            /**
+             * Format: int64
+             * @description Revision der gespeicherten Overrides (`0` = nie gespeichert).
+             */
+            revision: number;
+            /** @description Übernahme beim Start dieser Instanz (angewandt, ignoriert, Fehler). */
+            startup: components["schemas"]["StartupReport"];
+            /**
+             * Format: date-time
+             * @description Letzte Änderung.
+             */
+            updatedAt?: string | null;
+            /** @description Akteur der letzten Änderung. */
+            updatedBy?: string | null;
+            /**
+             * @description Wirksame Overrides als YAML-Schnipsel zum Übernehmen in die Deployment-Konfiguration
+             *     (E34: Overrides sind Betriebszustand und nicht Teil des GitOps-Exports).
+             */
+            yaml: string;
+        };
+        /** @description Ergebnis der Übernahme beim Start. */
+        StartupReport: {
+            /** @description Angewandte Overrides (Pfad → Wert). */
+            applied: Record<string, never>;
+            /** @description Overrides erlaubt (`admin.ui_startup_overrides`). */
+            enabled: boolean;
+            /** @description Overrides ungültig oder nicht lesbar – Start mit den YAML-Werten. */
+            error?: string | null;
+            /** @description Gespeichert, aber nicht angewandt. */
+            ignored: components["schemas"]["IgnoredOverride"][];
+            /**
+             * Format: int64
+             * @description Revision der beim Start gelesenen Overrides (`0` = keine).
+             */
+            revision: number;
         };
         /**
          * @description Bucket-Breite einer Zeitreihe.
@@ -7075,6 +7229,163 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthInfo"];
+                };
+            };
+        };
+    };
+    effective_config: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Felder */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffectiveConfig"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nur globale Admins */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_overrides: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Startwerte */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartupOverridesView"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nur globale Admins */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_overrides: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description ETag aus GET oder `*` */
+                "If-Match": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartupOverridesInput"];
+            };
+        };
+        responses: {
+            /** @description Gespeichert */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartupOverridesView"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nur globale Admins bzw. admin.ui_startup_overrides: false */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Wert durch Deployment (YAML/Umgebung) festgelegt */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Zwischenzeitlich geändert */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Ungültig (Pfad, Typ, Grenzen) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match fehlt */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };
