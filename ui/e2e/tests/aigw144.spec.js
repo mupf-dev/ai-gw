@@ -16,7 +16,7 @@ const ORG = `e144-org-${RUN}`;
 const TEAM = `e144-team-${RUN}`;
 
 async function pick(page, scope, name, option) {
-  await scope.getByRole('combobox', { name, exact: true }).click();
+  await scope.getByRole('combobox', { name: new RegExp(`^${name}`) }).click();
   await page.getByRole('option', { name: option, exact: true }).click();
 }
 
@@ -30,7 +30,7 @@ test('Lauf-Kontrolle & Werkzeuge: Feld ändern, Herkunft, Zurücksetzen auf YAML
   await expect(card.getByTestId('setting-webFetch.enabled')).toContainText('an'); // run.sh: web_fetch an
   await row.getByRole('button', { name: /ändern$/ }).click();
   const dlg = page.getByTestId('setting-form');
-  await dlg.getByLabel('Wert').fill('45');
+  await dlg.getByRole('textbox', { name: 'Wert', exact: true }).fill('45');
   await dlg.getByRole('button', { name: 'Speichern' }).click();
   await expect(dlg).toBeHidden();
   await expect(row.getByTestId('setting-value')).toHaveText('45');
@@ -43,7 +43,7 @@ test('Lauf-Kontrolle & Werkzeuge: Feld ändern, Herkunft, Zurücksetzen auf YAML
 
   // Ungültiger Wert wie in YAML abgelehnt (approvalTtlSecs < 60).
   await card.getByTestId('setting-runs.approvalTtlSecs').getByRole('button', { name: /ändern$/ }).click();
-  await dlg.getByLabel('Wert').fill('5');
+  await dlg.getByRole('textbox', { name: 'Wert', exact: true }).fill('5');
   await dlg.getByRole('button', { name: 'Speichern' }).click();
   await expect(dlg).toContainText('approval_ttl_secs');
   await page.keyboard.press('Escape');
@@ -67,10 +67,10 @@ test('Egress: Regel je Team anlegen und löschen', async ({ page, request }) => 
   await gotoReal(page, '/egress');
   await page.getByTestId('create-egress').click();
   const dlg = page.getByTestId('egress-form');
-  await dlg.getByLabel('Name').fill(`e144-${RUN}`);
-  await dlg.getByLabel('Ziel').fill(TEAM);
-  await dlg.getByLabel('Erlaubte Ziele').fill('pypi.org\n*.pythonhosted.org');
-  await dlg.getByLabel('Gesperrte Ziele').fill('evil.example');
+  await dlg.getByRole('textbox', { name: 'Name', exact: true }).fill(`e144-${RUN}`);
+  await dlg.getByRole('textbox', { name: 'Ziel', exact: true }).fill(TEAM);
+  await dlg.getByRole('textbox', { name: 'Erlaubte Ziele', exact: true }).fill('pypi.org\n*.pythonhosted.org');
+  await dlg.getByRole('textbox', { name: 'Gesperrte Ziele', exact: true }).fill('evil.example');
   await dlg.getByRole('button', { name: 'Anlegen' }).click();
   await expect(dlg).toBeHidden();
   const table = page.getByTestId('egress-table');
@@ -82,9 +82,9 @@ test('Egress: Regel je Team anlegen und löschen', async ({ page, request }) => 
 
   // Globale Regel mit Modellgruppen-Ebene gibt es nicht; ungültiges Muster wird abgelehnt.
   await page.getByTestId('create-egress').click();
-  await dlg.getByLabel('Name').fill(`e144-bad-${RUN}`);
+  await dlg.getByRole('textbox', { name: 'Name', exact: true }).fill(`e144-bad-${RUN}`);
   await pick(page, dlg, 'Ebene', 'Global (alle Keys)');
-  await dlg.getByLabel('Erlaubte Ziele').fill('a b/c');
+  await dlg.getByRole('textbox', { name: 'Erlaubte Ziele', exact: true }).fill('a b/c');
   await dlg.getByRole('button', { name: 'Anlegen' }).click();
   await expect(dlg).toContainText('Muster');
   await page.keyboard.press('Escape');
@@ -104,8 +104,8 @@ test('Webhooks: Secret-Verweis, Test senden, Startkonfiguration nur lesbar', asy
   await expect(page.getByTestId('config-webhooks')).toContainText('Keine Webhooks in der Startkonfiguration');
   await page.getByTestId('create-webhook').click();
   const dlg = page.getByTestId('webhook-form');
-  await dlg.getByLabel('Name').fill(`e144-${RUN}`);
-  await dlg.getByLabel('URL').fill('https://hooks.example.org/aigw');
+  await dlg.getByRole('textbox', { name: 'Name', exact: true }).fill(`e144-${RUN}`);
+  await dlg.getByRole('textbox', { name: 'URL', exact: true }).fill('https://hooks.example.org/aigw');
   await dlg.getByLabel('approval.requested').check();
   await dlg.getByLabel('run.policy_denied').check();
   await pick(page, dlg, 'Signatur-Secret', secret);
@@ -125,8 +125,8 @@ test('Webhooks: Secret-Verweis, Test senden, Startkonfiguration nur lesbar', asy
 
   // Privates Ziel: SSRF-Schutz.
   await page.getByTestId('create-webhook').click();
-  await dlg.getByLabel('Name').fill(`e144-intern-${RUN}`);
-  await dlg.getByLabel('URL').fill('http://127.0.0.1:9/x');
+  await dlg.getByRole('textbox', { name: 'Name', exact: true }).fill(`e144-intern-${RUN}`);
+  await dlg.getByRole('textbox', { name: 'URL', exact: true }).fill('http://127.0.0.1:9/x');
   await dlg.getByRole('button', { name: 'Anlegen' }).click();
   await expect(dlg).toContainText('url:');
   await page.keyboard.press('Escape');
