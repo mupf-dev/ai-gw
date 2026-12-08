@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 mupf-dev
+# SPDX-License-Identifier: FSL-1.1-ALv2
+#
+# CI auf Forgejo Actions (git.miefda.org, AIGW-127). Liegt ein Verzeichnis .forgejo/workflows vor,
+# führt Forgejo die Workflows unter .github/workflows NICHT mehr aus – insbesondere nicht
+# release.yml (Releases, GHCR und Attestierungen laufen auf GitHub über den Spiegel).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  AIGW_STRICT: "1"
+
+jobs:
+  check:
+    name: scripts/check.sh
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: pnpm
+        run: npm install -g pnpm@12
+      - name: Werkzeuge (rustup-Toolchain, cargo-deny, reuse)
+        run: scripts/setup-tools.sh
+      - name: Prüfungen
+        run: |
+          . "$HOME/.cargo/env"
+          export PATH="$HOME/.local/bin:$PATH"
+          # pnpm-Store außerhalb des Arbeitsverzeichnisses (sonst findet REUSE-Lint ihn).
+          pnpm config set store-dir "$HOME/.pnpm-store"
+          AIGW_TOKENIZER_RANKS=fetch scripts/check.sh
+      - name: Drittanbieter-Lizenzen (THIRD-PARTY.md aktuell?)
+        run: |
+          . "$HOME/.cargo/env"
+          scripts/third-party.sh --check
+
+  manifests:
+    name: Kubernetes-Manifeste und Helm-Chart (kubeconform)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: kustomize, helm lint/template + kubeconform
+        run: scripts/k8s-check.sh
