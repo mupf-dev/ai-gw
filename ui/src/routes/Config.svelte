@@ -46,6 +46,9 @@
     { kind: 'McpServer', label: 'MCP-Server' },
     { kind: 'McpGrant', label: 'MCP-Freigaben' },
     { kind: 'ToolPolicy', label: 'Tool-Richtlinien' },
+    { kind: 'GatewaySettings', label: 'Laufzeit-Einstellungen' },
+    { kind: 'EgressPolicy', label: 'Egress-Regeln' },
+    { kind: 'Webhook', label: 'Webhooks' },
   ];
 
   const isGitops = () => roles().some((b) => b.role === 'gitops' && !b.organization && !b.team);
