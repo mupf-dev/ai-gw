@@ -18,6 +18,7 @@
   import { gateway, loadVersion } from '../lib/version.svelte';
   import { href } from '../lib/router.svelte';
   import RuntimeSettings from './settings/RuntimeSettings.svelte';
+  import { canReadGlobal } from '../lib/rbac.svelte';
 
   loadVersion();
   const THEME_ICON: Record<Theme, IconName> = { system: 'monitor', light: 'sun', dark: 'moon' };
@@ -77,7 +78,7 @@
     </div>
   </Card>
 
-  {#if isMock() || auth.session}
+  {#if isMock() || (auth.session && canReadGlobal())}
     <RuntimeSettings />
   {/if}
 

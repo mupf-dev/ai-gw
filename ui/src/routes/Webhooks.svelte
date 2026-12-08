@@ -244,7 +244,7 @@
     {#snippet children({ id, describedby })}<Input {id} bind:value={f.extra} aria-describedby={describedby} autocomplete="off" />{/snippet}
   </Field>
   <Field label="Signatur-Secret" optional hint="Verweis auf ein Secret (HMAC, x-aigw-signature); der Wert bleibt verborgen">
-    {#snippet children({ id })}<Select {id} bind:value={f.secret} items={[{ value: '', label: 'ohne (unsigniert)' }, ...secretList.map((s) => ({ value: s.metadata.name, label: s.metadata.name, hint: s.spec.fields.join(', ') }))]} />{/snippet}
+    {#snippet children({ id })}<Select {id} bind:value={f.secret} items={[{ value: '', label: 'ohne (unsigniert)' }, ...secretList.map((s) => ({ value: s.metadata.name, label: s.metadata.name }))]} />{/snippet}
   </Field>
   <Field label="Feld" optional hint="Standard: value">
     {#snippet children({ id })}<Input {id} bind:value={f.field} autocomplete="off" placeholder="value" disabled={!f.secret} />{/snippet}

@@ -128,7 +128,7 @@ test('Webhooks: Secret-Verweis, Test senden, Startkonfiguration nur lesbar', asy
   await dlg.getByLabel('Name').fill(`e144-intern-${RUN}`);
   await dlg.getByLabel('URL').fill('http://127.0.0.1:9/x');
   await dlg.getByRole('button', { name: 'Anlegen' }).click();
-  await expect(dlg.getByRole('alert').first()).toBeVisible();
+  await expect(dlg).toContainText('url:');
   await page.keyboard.press('Escape');
 
   // Audit ohne Geheimnis.
