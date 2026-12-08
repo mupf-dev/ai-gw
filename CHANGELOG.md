@@ -31,12 +31,27 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   Werkzeuge“ (wirksamer Wert und Herkunft je Feld, Zurücksetzen auf YAML), neue Seiten
   „Egress“ und „Webhooks“. Beispiel `config/examples/runtime-settings/`.
 
+- **Startkonfiguration in der Admin-UI** (AIGW-145, Migration 0021): Einstellungen →
+  „Startkonfiguration“ zeigt die wirksame Startkonfiguration je Feld mit Herkunft (Standard,
+  YAML, Umgebung, Override, Ressource) und Kennzeichen „Neustart“; Geheimnisse und Zugangsdaten
+  in URLs werden nach Positivliste redigiert. Neustartpflichtige Werte (`runs.*`-Grenzen,
+  `approval_status`-Warteplätze, `egress.*`, `events.*`, `observe.otlp.*`, `server.roles`) lassen
+  sich als Startup-Override ändern – wirksam beim nächsten Start, mit Diff „aktuell ↔ nächster
+  Start“ und Export als YAML-Schnipsel. Per YAML/Umgebung gesetzte Werte haben Vorrang („durch
+  Deployment festgelegt“). Ungültige Overrides → Start mit YAML-Werten und Warnung (Log, Metrik
+  `aigw_startup_overrides_invalid`, UI). Admin-API `GET /admin/api/v1/config/effective`,
+  `GET|PUT /admin/api/v1/config/startup-overrides`; Schalter `admin.ui_startup_overrides`.
+
 ### Geändert
 
 - Ereignis-Webhooks: Der Dispatcher läuft immer (auch ohne `events.webhooks`), damit
   Ressourcen `Webhook` ohne Neustart wirken.
 
 ### Behoben
+
+- SQLite: sporadisch `500` („database is locked“) bei gleichzeitigen Schreibvorgängen, z. B.
+  `POST /admin/api/v1/runs:revoke-all` neben dem Abgleich der Lauf-Zähler. Transaktionen beginnen
+  jetzt mit `BEGIN IMMEDIATE` und warten auf die Schreibsperre (E35).
 
 - Admin-UI: Bearbeiten einer Tool-Richtlinie verwarf `when`/`appliesTo`, Bearbeiten einer
   MCP-Freigabe verwarf `requireRun`. Formulare übernehmen jetzt die geladene Spec und

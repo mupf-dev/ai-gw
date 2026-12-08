@@ -155,7 +155,8 @@
         {/each}
         <p class="text-xs text-fg-muted">
           Nur mit Neustart änderbar (Startkonfiguration):
-          {#each d.restartOnly as k, i (k)}<code class="font-mono">{k}</code>{i < d.restartOnly.length - 1 ? ', ' : ''}{/each}.
+          {#each d.restartOnly as k, i (k)}<code class="font-mono">{k}</code>{i < d.restartOnly.length - 1 ? ', ' : ''}{/each}
+          – die meisten davon unter „Startkonfiguration“ (wirksam beim nächsten Start).
         </p>
       </div>
     {/snippet}

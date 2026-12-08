@@ -1192,7 +1192,8 @@ Werte in Lauf-Kontrolle (`RunService::set_settings`), Prüfung auf `/mcp`
 `notifications/tools/list_changed`) und Tracer (`TraceActivator::set_per_run`). Laufende Aufrufe
 behalten die Einstellungen, mit denen sie begonnen haben.
 
-**Bewusst nicht in der Ressource** (Startkonfiguration, Neustart; Kandidaten für AIGW-145):
+**Bewusst nicht in der Ressource** (Startkonfiguration, Neustart; seit AIGW-145 großteils als
+Startup-Override in der UI änderbar, siehe §16):
 `runs.enabled`, `runs.default_ttl_secs`, `runs.max_ttl_secs`, `runs.sync_interval_ms`,
 `runs.require_run`, `runs.rules.sensitive_egress`,
 `mcp.builtin.web_fetch.allow_private_targets` (SSRF-Ausnahmen bleiben Betreiberentscheidung),
@@ -1255,3 +1256,15 @@ vollständig, Kaskade, Vorrang Umgebungsvariable/YAML/Ressource; SQLite + Postgr
 `aigw-admin` (CRUD, Prüfungen, Rechte, Audit ohne Geheimnis, Nur-YAML, zweite Instanz mit
 eigenem Reloader; SQLite + Postgres), Binary (Übernahme ohne Neustart und Zurücksetzen), e2e
 (`ui/e2e/tests/aigw144.spec.js`).
+
+## 16. Startkonfiguration und Startup-Overrides (AIGW-145)
+
+Die neustartpflichtigen Werte aus §15.1 („bewusst nicht in der Ressource“) lassen sich in der
+Admin-UI (Einstellungen → „Startkonfiguration“) als **Startup-Override** ändern; sie gelten ab
+dem nächsten Start jeder Instanz. Ausgenommen bleibt
+`mcp.builtin.web_fetch.allow_private_targets` (E31). Anders als bei `GatewaySettings` hat
+**Configuration as Code Vorrang**: per YAML oder `AIGW_…` gesetzte Startwerte gewinnen über
+Overrides und sind in der UI „durch Deployment festgelegt“ (E34). Ungültige Overrides führen nie
+zum Startabbruch (Start mit YAML-Werten, Warnung in Log, Metrik und UI). Einzelheiten, Feldliste
+und Redaktion der Anzeige: [konfiguration.md](../betrieb/konfiguration.md#startkonfiguration-in-der-admin-ui-aigw-145).
+

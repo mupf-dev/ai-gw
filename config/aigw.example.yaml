@@ -161,6 +161,10 @@ admin:
     mock: true
     # Link vom Log-Explorer zum Tracing-System; {traceId} wird ersetzt (ohne = kein Link)
     # trace_url: "https://grafana.example.org/explore?traceId={traceId}"
+  # Neustartpflichtige Startwerte in der Admin-UI ändern (Einstellungen → „Startkonfiguration“,
+  # AIGW-145): wirksam beim nächsten Start; in dieser Datei oder per AIGW_… gesetzte Werte haben
+  # Vorrang. false = Nur-YAML für Startwerte (Overrides ignoriert, Änderungen gesperrt).
+  ui_startup_overrides: true
   # Anmeldung an Admin-API und Admin-UI (§5).
   auth:
     # Bootstrap-Token für die Erstinstallation (AIGW_BOOTSTRAP_TOKEN oder Startausgabe):

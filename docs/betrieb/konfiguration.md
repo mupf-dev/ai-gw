@@ -37,6 +37,68 @@ AIGW_SECRETS__MASTER_KEY_FILE=/run/secrets/aigw-master-key
   `RUST_LOG`), `AIGW_LOG_FORMAT` (`text|json`), `AIGW_MASTER_KEY`, `AIGW_BOOTSTRAP_TOKEN`,
   `AIGW_OIDC_CLIENT_SECRET`, `AIGW_SECRET_*` (GitOps-Verweise).
 
+### Startkonfiguration in der Admin-UI (AIGW-145)
+
+Einstellungen → „Startkonfiguration“ (nur globale `admin`) zeigt die **wirksame
+Startkonfiguration** dieser Instanz – jedes Feld mit Wert, Herkunft und Kennzeichen „Neustart“ –
+und lässt ausgewählte neustartpflichtige Werte als **Startup-Override** ändern. Admin-API:
+`GET /admin/api/v1/config/effective`, `GET|PUT /admin/api/v1/config/startup-overrides`
+(`If-Match`).
+
+**Herkunft** je Feld: `default` (eingebaut), `yaml` (Konfigurationsdatei), `env`
+(`AIGW_…`-Variable, Name wird angezeigt), `override` (Startup-Override, beim Start übernommen),
+`resource` (Ressource `GatewaySettings`, ohne Neustart). **Redaktion nach Positivliste:** Zahlen
+und Wahrheitswerte werden immer gezeigt, Texte/Listen/Maps nur bei bekannt unkritischen Feldern
+(Listener, Rollen, Profile, Domainlisten …), URLs (`store.url`, `counters.redis_url`,
+`observe.otlp.endpoint`, Cache-URLs) ohne Zugangsdaten, Query und Fragment; alles andere
+erscheint als `<redacted>` (z. B. `observe.otlp.headers`, `events.webhooks`, Dateipfade von
+Schlüsseln).
+
+**Vorrang für Startwerte** (schwach → stark): Standard < Startup-Override < YAML-Datei <
+Umgebungsvariable. Configuration as Code gewinnt: Ein per YAML oder `AIGW_…` gesetzter Wert ist
+in der UI „durch Deployment festgelegt“ (nicht editierbar, `PUT` → `409`), ein älterer Override
+für diesen Wert wird beim Start ignoriert (Log-Hinweis). Für die Laufzeit-Einstellungen
+(`GatewaySettings`, unten) gilt dagegen weiter: Ressource > Umgebung > YAML.
+
+Per UI änderbar (wirksam beim **nächsten Start** jeder Instanz – die Overrides liegen in der
+Datenbank, Migration 0021):
+
+| Abschnitt | Felder |
+|---|---|
+| `runs` | `enabled`, `default_ttl_secs`, `max_ttl_secs`, `sync_interval_ms`, `require_run`, `rules.sensitive_egress` |
+| `mcp.builtin.approval_status` | `max_waiters`, `max_waiters_per_key`, `poll_interval_ms` |
+| `egress` | `enabled`, `listen`, `ports`, `internal`, `allow_private`, `sni`, `max_connections`, `max_tunnels_per_key`, `handshake_timeout_secs`, `connect_timeout_secs`, `idle_timeout_secs`, `max_duration_secs`, `shutdown_grace_secs` |
+| `events` | `queue_capacity`, `concurrency`, `retry_initial_ms`, `retry_max_ms`, `dedup` |
+| `observe.otlp` | `endpoint` (ohne Zugangsdaten), `timeout_ms`, `service_name`, `traces.{enabled,sampling_ratio,parent_based,accept_traceparent,propagate,queue_capacity,batch_size,flush_interval_ms}`, `logs.{enabled,include_payload}`, `retry.*` |
+| `server` | `roles` |
+
+**Nie per UI** (Schutz vor Aussperren, E34): `store.*`, `secrets.*` (Master-Key), Listener der
+Steuerebene und alles unter `admin.*` (Anmeldung, Bootstrap, Upstream-Regeln),
+`mcp.builtin.web_fetch.allow_private_targets` (E31), `observe.otlp.headers` (Geheimnisse) sowie
+alle übrigen Felder. Der Egress-Proxy hat keine eigenen Anmeldefelder (Anmeldung wie die
+Datenebene).
+
+- **Hinweis:** Wer die vollständige Beispieldatei `config/aigw.example.yaml` übernimmt, legt
+  damit jeden Wert per YAML fest – Werte, die in der UI änderbar bleiben sollen, in der Datei
+  weglassen (bzw. auskommentieren).
+- **Prüfung beim Speichern** mit den Start-Validatoren (`runs`, `mcp.builtin`, `egress`,
+  `server.roles`, `events`, `observe.otlp`, Egress-Adresse ≠ HTTP-Listener) → `422`.
+- **Beim Start** liest `aigw serve` die Overrides vor dem Aufbau der Laufzeit. Ungültige oder
+  nicht lesbare Overrides **brechen den Start nie ab**: Es gelten die Werte aus YAML/Umgebung,
+  mit Warnung im Log, Metrik `aigw_startup_overrides_invalid 1` und Banner in der UI. Scheitert
+  der Start der Laufzeit bzw. das Binden des Egress-Listeners mit Overrides, startet `aigw serve`
+  erneut mit den YAML-Werten bzw. ohne Egress-Proxy (ebenfalls Warnung). Weitere Metriken:
+  `aigw_startup_overrides_applied`, `aigw_startup_overrides_ignored`.
+- **„Neustart nötig“**: Die UI vergleicht je Feld den aktuell wirksamen Wert mit dem Wert beim
+  nächsten Start (`pendingRestart`).
+- **Nur-YAML für Startwerte:** `admin.ui_startup_overrides: false` (Standard `true`) –
+  gespeicherte Overrides werden ignoriert, `PUT` → `403`. Der Modus „nur YAML“
+  (`gitops.read_only_admin: true`) sperrt das Speichern ebenfalls (`403 read-only`).
+- **Kein GitOps-Export** (E34): Overrides sind Betriebszustand einer Installation, keine
+  Ressource. Die UI bietet sie stattdessen als YAML-Schnipsel zum Übernehmen in die
+  Deployment-Konfiguration an (`yaml` in der Antwort); danach die Overrides zurücksetzen.
+- Jede Änderung steht im Audit-Log (`kind: startup-overrides`, geänderte Pfade mit alt/neu).
+
 ### Prüfen
 
 ```sh
@@ -735,7 +797,9 @@ spec:
 - Nur mit Neustart änderbar (Startkonfiguration): Listener/Ports (`server.*`, `egress.listen`,
   `egress.ports`), Anmeldung und Grenzen des Egress-Proxys, `runs.enabled`/TTL/Abgleichtakt,
   Warteplätze von `approval_status`, `events.*` (Puffer, Parallelität), OTLP-Exporter. Die
-  vollständige Liste liefert `GET /admin/api/v1/gateway-settings:effective` (`restartOnly`).
+  vollständige Liste liefert `GET /admin/api/v1/gateway-settings:effective` (`restartOnly`);
+  viele davon lassen sich als Startup-Override in der UI ändern (siehe
+  [Startkonfiguration in der Admin-UI](#startkonfiguration-in-der-admin-ui-aigw-145)).
 
 ### Guardrails: Link-Schutz und Sprachen
 
