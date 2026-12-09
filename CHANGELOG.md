@@ -7,6 +7,8 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+## [0.7.0] – 2026-12-09
+
 ### Hinzugefügt
 
 - **MCP-Upstream-Anmeldung mit Profilen und Bindungen** (AIGW-154, Stufe 2 aus Konzept 20):
@@ -692,7 +694,8 @@ Vorabständen):
 
 - GitOps-Manifeste: höchstens 1 024 YAML-Dokumente je Datei.
 
-[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.7.0
 [0.6.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.6.0
 [0.5.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.5.0
 [0.4.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.4.0
