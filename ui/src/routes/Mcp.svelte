@@ -512,7 +512,7 @@
 {/snippet}
 {#snippet subjectCell(g: McpGrant)}
   <span class="flex flex-wrap items-center gap-1.5 text-sm" data-testid="mcp-grant-subject">
-    <span>{LEVEL_LABEL[g.spec.subject.level] ?? g.spec.subject.level}{#if g.spec.subject.target} · <span class="font-mono">{g.spec.subject.target}</span>{/if}</span>
+    <span>{LEVEL_LABEL[g.spec.subject.level] ?? g.spec.subject.level}{#if g.spec.subject.target}{' · '}<span class="font-mono">{g.spec.subject.target}</span>{/if}</span>
     {#if g.spec.mode === 'limit'}<Badge tone="warning" icon="lock">Obergrenze</Badge>{:else}<Badge tone="success">erteilt</Badge>{/if}
   </span>
 {/snippet}
