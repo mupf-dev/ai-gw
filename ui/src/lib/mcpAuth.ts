@@ -1,24 +1,26 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Anmeldeprofile der MCP-Server (AIGW-154, Konzept 20 §5): Formularzustand ↔ `McpAuth`.
+// Anmeldeprofile der MCP-Server (AIGW-154, Konzept 20 §5; AIGW-156: entra-obo): Formularzustand ↔ `McpAuth`.
 // Felderhalt: Beim Bearbeiten startet `fromAuthForm` mit dem geladenen Profil (gleiches Verfahren) und setzt nur die
 // Felder des Formulars – unbekannte Felder (z. B. aus GitOps) bleiben erhalten.
 
 /** Profil, wie es die Admin-API liefert (`method` + Felder des Verfahrens). */
 export type AuthJson = Record<string, unknown> & { method?: string };
 
-export type AuthMethod = '' | 'static' | 'oauth2-client-credentials' | 'entra-managed-identity';
+export type AuthMethod = '' | 'static' | 'oauth2-client-credentials' | 'entra-managed-identity' | 'entra-obo';
 
 export const AUTH_METHODS: { value: AuthMethod; label: string }[] = [
   { value: 'static', label: 'static – geteiltes Geheimnis (Secret)' },
   { value: 'oauth2-client-credentials', label: 'oauth2-client-credentials – Dienstidentität (OAuth/Entra)' },
   { value: 'entra-managed-identity', label: 'entra-managed-identity – Managed/Workload Identity des Gateways' },
+  { value: 'entra-obo', label: 'entra-obo – je Nutzer per Entra On-Behalf-Of' },
 ];
 export const METHOD_SHORT: Record<string, string> = {
   static: 'static',
   'oauth2-client-credentials': 'Client Credentials',
   'entra-managed-identity': 'Managed Identity',
+  'entra-obo': 'Entra OBO (je Nutzer)',
 };
 
 export type AuthForm = {
@@ -50,6 +52,8 @@ export type AuthForm = {
   scope: string;
   miKind: 'managed' | 'workload';
   identityClientId: string;
+  oboIssuer: string;
+  oboAudiences: string;
   assignableTo: string;
 };
 
@@ -82,6 +86,8 @@ export const blankAuthForm = (method: AuthMethod = ''): AuthForm => ({
   scope: '',
   miKind: 'managed',
   identityClientId: '',
+  oboIssuer: '',
+  oboAudiences: '',
   assignableTo: '',
 });
 
@@ -104,6 +110,16 @@ export function parseScopes(s: string): { level: string; target: string }[] | nu
   return out;
 }
 
+function entraToForm(f: AuthForm, e: Record<string, unknown>) {
+  f.entraCredential = (str(e.credential) as AuthForm['entraCredential']) || 'clientSecret';
+  f.tenantId = str(e.tenantId);
+  f.entraClientId = str(e.clientId);
+  f.authority = str(e.authority);
+  f.entraSecret = (e.secret as Ref)?.name ?? '';
+  f.entraSecretField = (e.secret as Ref)?.field ?? '';
+  f.miClientId = str(e.managedIdentityClientId);
+}
+
 export function toAuthForm(a: AuthJson | null | undefined): AuthForm {
   const f = blankAuthForm();
   if (!a?.method) return f;
@@ -115,19 +131,17 @@ export function toAuthForm(a: AuthJson | null | undefined): AuthForm {
     const r = a.secret as Ref;
     f.secret = r?.name ?? '';
     f.field = r?.field ?? '';
+  } else if (a.method === 'entra-obo') {
+    f.scopes = ((a.scopes as string[]) ?? []).join('\n');
+    f.oboIssuer = str(a.issuer);
+    f.oboAudiences = ((a.audiences as string[]) ?? []).join('\n');
+    entraToForm(f, o(a.entra));
   } else if (a.method === 'oauth2-client-credentials') {
     f.scopes = ((a.scopes as string[]) ?? []).join('\n');
     f.resource = str(a.resource);
     if (a.entra) {
-      const e = o(a.entra);
       f.ccKind = 'entra';
-      f.entraCredential = (str(e.credential) as AuthForm['entraCredential']) || 'clientSecret';
-      f.tenantId = str(e.tenantId);
-      f.entraClientId = str(e.clientId);
-      f.authority = str(e.authority);
-      f.entraSecret = (e.secret as Ref)?.name ?? '';
-      f.entraSecretField = (e.secret as Ref)?.field ?? '';
-      f.miClientId = str(e.managedIdentityClientId);
+      entraToForm(f, o(a.entra));
     } else {
       const s = o(a.authorizationServer);
       const c = o(a.client);
@@ -173,18 +187,7 @@ export function fromAuthForm(f: AuthForm, base: AuthJson | null | undefined, nam
       delete out.authorizationServer;
       delete out.client;
       delete out.resource;
-      const ambient = f.entraCredential === 'workloadIdentity' || f.entraCredential === 'federatedManagedIdentity';
-      const e: Record<string, unknown> = { ...o(out.entra), credential: f.entraCredential };
-      set(e, 'tenantId', f.tenantId.trim());
-      set(e, 'clientId', f.entraClientId.trim());
-      set(e, 'authority', ambient ? '' : f.authority.trim());
-      set(e, 'secret', ambient || !f.entraSecret ? null : ref(f.entraSecret, f.entraSecretField));
-      set(e, 'managedIdentityClientId', f.entraCredential === 'federatedManagedIdentity' ? f.miClientId.trim() : '');
-      if (f.entraCredential !== 'clientCertificate') {
-        delete e.password;
-        delete e.sendX5c;
-      }
-      out.entra = e;
+      out.entra = entraFromForm(f, out.entra, set);
     } else {
       delete out.entra;
       set(out, 'resource', f.resource.trim());
@@ -198,12 +201,37 @@ export function fromAuthForm(f: AuthForm, base: AuthJson | null | undefined, nam
       set(c, 'kid', f.clientAuth === 'private-key-jwt' ? f.kid.trim() : '');
       out.client = c;
     }
+  } else if (f.method === 'entra-obo') {
+    out.scopes = lines(f.scopes);
+    out.issuer = f.oboIssuer.trim();
+    set(out, 'audiences', lines(f.oboAudiences));
+    out.entra = entraFromForm(f, out.entra, set);
   } else {
     out.scope = f.scope.trim();
     set(out, 'clientId', f.identityClientId.trim());
     set(out, 'kind', f.miKind === 'managed' ? '' : f.miKind);
   }
   return out;
+}
+
+/** Entra-Block (`entra`) aus dem Formular; `base` = geladener Block (Felderhalt). */
+function entraFromForm(
+  f: AuthForm,
+  base: unknown,
+  set: (obj: Record<string, unknown>, k: string, v: unknown) => void,
+): Record<string, unknown> {
+  const ambient = f.entraCredential === 'workloadIdentity' || f.entraCredential === 'federatedManagedIdentity';
+  const e: Record<string, unknown> = { ...o(base), credential: f.entraCredential };
+  set(e, 'tenantId', f.tenantId.trim());
+  set(e, 'clientId', f.entraClientId.trim());
+  set(e, 'authority', ambient ? '' : f.authority.trim());
+  set(e, 'secret', ambient || !f.entraSecret ? null : ref(f.entraSecret, f.entraSecretField));
+  set(e, 'managedIdentityClientId', f.entraCredential === 'federatedManagedIdentity' ? f.miClientId.trim() : '');
+  if (f.entraCredential !== 'clientCertificate') {
+    delete e.password;
+    delete e.sendX5c;
+  }
+  return e;
 }
 
 /** Prüfungen im Formular (der Server prüft vollständig, 422). Schlüssel wie in `AuthForm`. */
@@ -229,6 +257,18 @@ export function checkAuthForm(f: AuthForm, named: boolean): Record<string, strin
     }
   }
   if (f.method === 'entra-managed-identity' && !f.scope.trim()) e.scope = 'Scope angeben (muss in mcp.auth.token_targets stehen).';
+  if (f.method === 'entra-obo') {
+    if (!f.oboIssuer.trim()) e.oboIssuer = 'Aussteller aus auth.jwt.issuers angeben (Profil entra).';
+    if (f.entraCredential !== 'workloadIdentity' && !f.tenantId.trim()) e.tenantId = 'Tenant-ID angeben.';
+    if (!f.entraClientId.trim()) e.entraClientId = 'Client-ID der Gateway-App angeben.';
+    const ambient = f.entraCredential === 'workloadIdentity' || f.entraCredential === 'federatedManagedIdentity';
+    if (!ambient && !f.entraSecret) e.entraSecret = 'Secret wählen.';
+    if (f.entraCredential === 'federatedManagedIdentity' && !f.miClientId.trim()) e.miClientId = 'Client-ID der Managed Identity angeben.';
+    const sc = lines(f.scopes);
+    if (!sc.length) e.scopes = 'Mindestens ein delegierter Scope, z. B. https://graph.microsoft.com/Mail.Read.';
+    else if (sc.some((x) => ['offline_access', 'openid', 'profile', 'email'].includes(x.toLowerCase())))
+      e.scopes = 'Nur Scopes der Ressource (kein offline_access/openid).';
+  }
   return e;
 }
 
@@ -237,6 +277,7 @@ export function authSummary(a: AuthJson | null | undefined): string {
   if (!a?.method) return 'ohne';
   if (a.method === 'static') return `static · Secret ${(a.secret as Ref)?.name ?? '?'}`;
   if (a.method === 'entra-managed-identity') return `Managed Identity · ${str(a.scope)}`;
+  if (a.method === 'entra-obo') return `Entra OBO je Nutzer · ${((a.scopes as string[]) ?? []).join(' ')}`;
   if (a.entra) return `Client Credentials · Entra ${str(o(a.entra).credential)}`;
   return `Client Credentials · ${str(o(a.client).clientId)}`;
 }

@@ -3371,6 +3371,9 @@ export interface components {
         }) | (components["schemas"]["McpManagedIdentityAuth"] & {
             /** @enum {string} */
             method: "entra-managed-identity";
+        }) | (components["schemas"]["McpOboAuth"] & {
+            /** @enum {string} */
+            method: "entra-obo";
         });
         /**
          * @description Herkunft der gewählten Anmeldung.
@@ -3499,8 +3502,13 @@ export interface components {
             binding?: string | null;
             /** @description Anwendbare Bindungen (api-key > team > organization). */
             bindings: components["schemas"]["McpEffectiveBinding"][];
-            /** @description Konfigurationsfehler (z. B. Profil fehlt) – Aufrufe werden abgelehnt. */
+            /**
+             * @description Konfigurationsfehler (z. B. Profil fehlt) bzw. nutzergebundener Fehler – Aufrufe werden
+             *     abgelehnt.
+             */
             error?: string | null;
+            /** @description Code des Fehlers (`auth_misconfigured`, `obo_token_required` …; AIGW-156). */
+            errorCode?: string | null;
             /** @description Upstream-Identität (Verbindung je Server und Profil). */
             identity: string;
             /** @description Verfahren (`none` ohne Anmeldung). */
@@ -3509,6 +3517,10 @@ export interface components {
             origin: components["schemas"]["McpAuthOrigin"];
             /** @description Profil (`default` = `spec.auth`; fehlt bei eigener Anmeldung, Altweg, ohne Anmeldung). */
             profile?: string | null;
+            /** @description Ausgewerteter Nutzer (`?user=`, nur bei nutzergebundenen Verfahren). */
+            user?: string | null;
+            /** @description Nutzergebundenes Verfahren: Upstream-Identität je Nutzer (AIGW-156, §10). */
+            userBound: boolean;
         };
         /** @description Anwendbare Bindung in der Reihenfolge der Auflösung (api-key > team > organization). */
         McpEffectiveBinding: {
@@ -3686,6 +3698,42 @@ export interface components {
             /** @description Registrierung (Stufe 2: nur `static`). */
             registration?: components["schemas"]["McpClientRegistration"];
             secret?: components["schemas"]["McpSecretRef"] | null;
+        };
+        /**
+         * @description `entra-obo` (AIGW-156, Konzept 20 §5.3, §7.2): Das Gateway tauscht das **eingehende**
+         *     Entra-Token des Nutzers (Aussteller `issuer` aus `auth.jwt.issuers`, `idtyp=user`,
+         *     `aud` = Gateway-App) per On-Behalf-Of gegen ein Token für `scopes`. Das Eingangstoken wird
+         *     nie weitergereicht; `scopes` müssen in `mcp.auth.token_targets` für den Host des Servers
+         *     stehen (E47).
+         */
+        McpOboAuth: {
+            /** @description Zuordenbar an (für Bindungen eingeschränkter Rollen). */
+            assignableTo?: components["schemas"]["Scope"][];
+            /**
+             * @description Erlaubte `aud`-Werte des Eingangstokens (Standard: `entra.clientId` und
+             *     `api://<entra.clientId>`). Entra tauscht nur Tokens mit `aud` = Gateway-App.
+             */
+            audiences?: string[];
+            /** @description App-Registrierung des Gateways (Middle-Tier) und ihre Anmeldung bei Entra. */
+            entra: components["schemas"]["McpEntraClient"];
+            /**
+             * @description Rückfall ohne Entra-Token: `none` (Standard, Fehler `obo_token_required`);
+             *     `oauth2-user:<profil>` folgt mit Stufe 4.
+             */
+            fallback?: string | null;
+            /** @description Header (Standard `authorization`). */
+            header?: string | null;
+            /**
+             * @description Name des Ausstellers aus `auth.jwt.issuers` (Profil `entra`), dessen Tokens getauscht
+             *     werden.
+             */
+            issuer: string;
+            scheme?: components["schemas"]["McpAuthScheme"] | null;
+            /**
+             * @description Delegierte Scopes beim Upstream (z. B. `https://graph.microsoft.com/Mail.Read` oder
+             *     `api://<app>/.default`), alle aus `mcp.auth.token_targets`.
+             */
+            scopes: string[];
         };
         /** @description Verweis auf ein Feld eines `Secret`. */
         McpSecretRef: {
@@ -10496,6 +10544,11 @@ export interface operations {
                 apiKey: string;
                 /** @description Zu prüfende Tool-Namen (beim Upstream), kommagetrennt (höchstens 100). */
                 tools?: string;
+                /**
+                 * @description Wirksamer Nutzer (AIGW-156): Aufruf im Auftrag dieses Nutzers mit delegiertem
+                 *     Entra-Token (nutzergebundene Verfahren wie `entra-obo`).
+                 */
+                user?: string;
             };
             header?: never;
             path: {

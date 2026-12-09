@@ -221,8 +221,10 @@ export const mcpBindings = resource<McpBinding, S['McpCredentialBindingInput'], 
   'mcp-credential-bindings',
 );
 /** „Wirksam für …“ (AIGW-153): anwendbare Freigaben eines Servers für einen API-Key, Entscheidung je Tool. */
-export const mcpEffective = (server: string, apiKey: string, tools?: string) =>
-  unwrap<McpEffective>(api.GET('/admin/api/v1/mcp-servers/{name}/effective', { params: { path: { name: server }, query: { apiKey, tools: tools || undefined } } }));
+export const mcpEffective = (server: string, apiKey: string, tools?: string, user?: string) =>
+  unwrap<McpEffective>(
+    api.GET('/admin/api/v1/mcp-servers/{name}/effective', { params: { path: { name: server }, query: { apiKey, tools: tools || undefined, user: user || undefined } } }),
+  );
 
 // ------------------------------------------------------------------ Tools (AIGW-87)
 

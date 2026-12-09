@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 mupf-dev -->
 <!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
 <script lang="ts">
-  // Anmeldeprofil eines MCP-Servers (AIGW-154, Konzept 20 §5): Formular je Verfahren. Geheimnisse nur als Verweis auf
+  // Anmeldeprofil eines MCP-Servers (AIGW-154, Konzept 20 §5; AIGW-156: entra-obo): Formular je Verfahren. Geheimnisse nur als Verweis auf
   // ein Secret (Name + Feld) – Werte sind nie lesbar. Hinweise zu den Schaltern der Startkonfiguration
   // (mcp.auth.token_targets, upstream.entra.ambient_identity), die die UI bewusst nicht ändern kann.
   import { AUTH_METHODS, type AuthForm } from '../mcpAuth';
@@ -116,6 +116,45 @@
       {/if}
     {/if}
     <Field label="Scopes" optional={form.ccKind === 'generic'} required={form.ccKind === 'entra'} error={errors.scopes} hint={form.ccKind === 'entra' ? 'genau einer, z. B. api://<app>/.default' : 'je Zeile'} class="sm:col-span-2">
+      {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-10 font-mono']} bind:value={form.scopes} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false"></textarea>{/snippet}
+    </Field>
+  {:else if form.method === 'entra-obo'}
+    <p class="rounded-md border border-line bg-surface-2 px-3 py-2 text-xs text-fg-muted sm:col-span-2" data-testid="mcp-auth-obo-hint">
+      Je Nutzer: Das Entra-Token des Nutzers (Aussteller aus <span class="font-mono">auth.jwt.issuers</span>, <span class="font-mono">aud</span> = Gateway-App) wird per On-Behalf-Of gegen ein Token für die Scopes getauscht – nie weitergereicht. Scopes nur aus <span class="font-mono">mcp.auth.token_targets</span>; Aufrufe nur mit API-Key erhalten <span class="font-mono">obo_token_required</span>.
+    </p>
+    <Field label="Aussteller" required error={errors.oboIssuer} hint="Name aus auth.jwt.issuers (Profil entra)">
+      {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.oboIssuer} aria-describedby={describedby} aria-invalid={invalid || undefined} placeholder="entra-prod" autocomplete="off" />{/snippet}
+    </Field>
+    <Field label="Erlaubte Zielgruppen (aud)" optional hint="Standard: Client-ID und api://<Client-ID>">
+      {#snippet children({ id })}<Input {id} bind:value={form.oboAudiences} placeholder="api://ai-gw" autocomplete="off" />{/snippet}
+    </Field>
+    <Field label="Anmeldung der Gateway-App bei Entra">
+      {#snippet children({ id })}<Select {id} bind:value={form.entraCredential} items={[{ value: 'clientSecret', label: 'Client-Secret' }, { value: 'clientCertificate', label: 'Zertifikat (PEM)' }, { value: 'workloadIdentity', label: 'Workload Identity (AKS)' }, { value: 'federatedManagedIdentity', label: 'Managed Identity als Federated Credential' }]} />{/snippet}
+    </Field>
+    <Field label="Tenant-ID" required={form.entraCredential !== 'workloadIdentity'} optional={form.entraCredential === 'workloadIdentity'} error={errors.tenantId}>
+      {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.tenantId} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
+    </Field>
+    <Field label="Client-ID der Gateway-App" required error={errors.entraClientId}>
+      {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.entraClientId} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
+    </Field>
+    {#if !ambient}
+      <Field label="Secret ({form.entraCredential === 'clientCertificate' ? 'Zertifikat + Schlüssel' : 'Client-Secret'})" required error={errors.entraSecret}>
+        {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={form.entraSecret} items={secretItems} {describedby} {invalid} />{/snippet}
+      </Field>
+      <Field label="Authority" optional hint="Sovereign Clouds, nur https://host">
+        {#snippet children({ id })}<Input {id} bind:value={form.authority} placeholder="https://login.microsoftonline.com" autocomplete="off" />{/snippet}
+      </Field>
+    {:else}
+      {#if form.entraCredential === 'federatedManagedIdentity'}
+        <Field label="Client-ID der Managed Identity" required error={errors.miClientId}>
+          {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.miClientId} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
+        </Field>
+      {/if}
+      <p class="rounded-md border border-warning-fg/30 bg-warning-bg px-3 py-2 text-xs text-warning-fg sm:col-span-2" data-testid="mcp-auth-ambient-hint">
+        Nutzt die Identität des Gateways als Client-Nachweis: nur mit <span class="font-mono">upstream.entra.ambient_identity: true</span>.
+      </p>
+    {/if}
+    <Field label="Delegierte Scopes" required error={errors.scopes} hint="je Zeile, z. B. https://graph.microsoft.com/Mail.Read – alle aus mcp.auth.token_targets" class="sm:col-span-2">
       {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-10 font-mono']} bind:value={form.scopes} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false"></textarea>{/snippet}
     </Field>
   {:else if form.method === 'entra-managed-identity'}

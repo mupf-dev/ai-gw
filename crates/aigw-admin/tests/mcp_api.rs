@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use aigw_admin::admin_keys::AdminKeyAuthenticator;
 use aigw_admin::{AdminState, AuthChain, BootstrapToken, UpstreamPolicy};
-use aigw_core::config::{AdminConfig, McpConfig};
+use aigw_core::config::{AdminConfig, McpConfig, McpTokenTarget};
 use aigw_core::resource::new_id;
 use aigw_core::snapshot::SnapshotHandle;
 use aigw_proxy::{McpGateway, ProxyState, SnapshotAuthenticator};
@@ -200,7 +200,12 @@ impl Env {
         let admin = aigw_admin::router_with(
             AdminState::new(store.clone(), Arc::clone(&chain))
                 .with_keyring(Arc::clone(&keyring))
-                .with_upstream_policy(policy),
+                .with_upstream_policy(policy)
+                // AIGW-156: Token-Ziel für entra-obo (Mock-Server auf 127.0.0.1).
+                .with_mcp_token_targets(vec![McpTokenTarget {
+                    scope_prefix: "api://m365-mcp/".into(),
+                    hosts: vec!["127.0.0.1".into()],
+                }]),
         )
         .merge(aigw_admin::mcp_status::router(
             aigw_admin::mcp_status::McpStatusState {
@@ -687,6 +692,7 @@ async fn scenario(store: Store) {
 
     levels_and_modes(&env, &key_solo, &key_team, &ta).await;
     credential_bindings(&env, &key_team, &ta).await;
+    obo_profiles(&env).await;
     env.admin(Method::DELETE, "/mcp-servers/fake", None)
         .await
         .expect(StatusCode::NO_CONTENT);
@@ -901,6 +907,114 @@ async fn credential_bindings(env: &Env, key_team: &str, ta: &str) {
         .expect(StatusCode::OK)
         .json();
     assert!(l["items"].as_array().unwrap().is_empty(), "{l}");
+}
+
+/// AIGW-156 (Konzept 20 §5.3/§12/§13, Stufe 3): Profil `entra-obo` – Token-Ziele (E47),
+/// Rückfall erst mit Stufe 4, Felderhalt; „Wirksam für …“ mit und ohne Nutzer.
+async fn obo_profiles(env: &Env) {
+    let url = format!("http://{}/mcp", env.fake);
+    env.admin(
+        Method::POST,
+        "/secrets",
+        Some(json!({"metadata": {"name": "gw-app"}, "spec": {"data": {"value": {"value": "gw-s3cret"}}}})),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    let obo = |scopes: Value, extra: Value| {
+        let mut a = json!({"method": "entra-obo", "issuer": "entra-prod",
+            "entra": {"credential": "clientSecret", "tenantId": "t-1", "clientId": "gw-app",
+                "secret": {"name": "gw-app"}},
+            "scopes": scopes});
+        for (k, v) in extra.as_object().unwrap() {
+            a[k] = v.clone();
+        }
+        json!({"metadata": {"name": "m365"}, "spec": {"url": url, "auth": a}})
+    };
+    for (body, needle) in [
+        // Graph-Scope ohne Eintrag in mcp.auth.token_targets (E47).
+        (
+            obo(json!(["https://graph.microsoft.com/Mail.Read"]), json!({})),
+            "token_targets",
+        ),
+        (
+            obo(
+                json!(["api://m365-mcp/Mail.Read"]),
+                json!({"fallback": "oauth2-user:graph"}),
+            ),
+            "Stufe 4",
+        ),
+        (
+            obo(
+                json!(["api://m365-mcp/Mail.Read", "offline_access"]),
+                json!({}),
+            ),
+            "offline_access",
+        ),
+    ] {
+        let d = env
+            .admin(Method::POST, "/mcp-servers", Some(body))
+            .await
+            .detail(StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(d.contains(needle), "{d}");
+    }
+    let created = env
+        .admin(
+            Method::POST,
+            "/mcp-servers",
+            Some(obo(
+                json!(["api://m365-mcp/Mail.Read"]),
+                json!({"fallback": "none", "audiences": ["api://ai-gw"]}),
+            )),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .json();
+    assert_eq!(created["spec"]["auth"]["method"], "entra-obo");
+    assert_eq!(created["spec"]["auth"]["audiences"], json!(["api://ai-gw"]));
+    assert!(!created.to_string().contains("gw-s3cret"));
+    env.admin(
+        Method::POST,
+        "/users",
+        Some(json!({"metadata": {"name": "anna-obo"}, "spec": {}})),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    // Ohne Nutzer: Anmeldung per API-Key reicht nicht (obo_token_required).
+    let e = env
+        .admin(
+            Method::GET,
+            "/mcp-servers/m365/effective?apiKey=member",
+            None,
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(e["auth"]["method"], "entra-obo", "{e}");
+    assert_eq!(e["auth"]["userBound"], true);
+    assert_eq!(e["auth"]["errorCode"], "obo_token_required");
+    // Mit Nutzer: Upstream-Identität je Nutzer.
+    let e = env
+        .admin(
+            Method::GET,
+            "/mcp-servers/m365/effective?apiKey=member&user=anna-obo",
+            None,
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(e["auth"]["user"], "anna-obo", "{e}");
+    assert_eq!(e["auth"]["identity"], "default#obo:anna-obo");
+    assert!(e["auth"].get("error").is_none(), "{e}");
+    env.admin(
+        Method::GET,
+        "/mcp-servers/m365/effective?apiKey=member&user=gibt-es-nicht",
+        None,
+    )
+    .await
+    .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    env.admin(Method::DELETE, "/mcp-servers/m365", None)
+        .await
+        .expect(StatusCode::NO_CONTENT);
 }
 
 /// AIGW-153 (E37, Konzept 20 §3/§4): Ebenen `global`/`organization`, `mode: limit`, Rechte je

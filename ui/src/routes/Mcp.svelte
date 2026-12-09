@@ -562,7 +562,7 @@
   };
 
   // ------------------------------------------------------------ Wirksam für … (AIGW-153)
-  const ef = $state({ server: '', apiKey: '', tools: '' });
+  const ef = $state({ server: '', apiKey: '', tools: '', user: '' });
   let eff = $state<McpEffective | null>(null);
   let effBusy = $state(false);
   let effError = $state<string | null>(null);
@@ -585,7 +585,7 @@
     }
     effBusy = true;
     try {
-      eff = await mcpEffective(ef.server, ef.apiKey.trim(), splitList(ef.tools.replaceAll(',', '\n')).join(','));
+      eff = await mcpEffective(ef.server, ef.apiKey.trim(), splitList(ef.tools.replaceAll(',', '\n')).join(','), ef.user.trim());
     } catch (e) {
       eff = null;
       effError = formErrorOf(e, 'Auswertung');
@@ -808,6 +808,9 @@
         <Field label="Tools prüfen" optional hint="Tool-Namen beim Upstream, durch Komma getrennt">
           {#snippet children({ id })}<Input {id} bind:value={ef.tools} autocomplete="off" placeholder="search_code, delete_repo" />{/snippet}
         </Field>
+        <Field label="Nutzer" optional hint="Aufruf im Auftrag dieses Nutzers (delegiertes Entra-Token, z. B. für entra-obo)">
+          {#snippet children({ id })}<Input {id} bind:value={ef.user} autocomplete="off" placeholder="anna" />{/snippet}
+        </Field>
         <datalist id="effective-keys">{#each refs.keys as k (k)}<option value={k}></option>{/each}</datalist>
         <div class="flex items-center gap-3 sm:col-span-3">
           <Button type="submit" variant="primary" icon="search" loading={effBusy} data-testid="mcp-effective-run">Auswerten</Button>
@@ -852,8 +855,12 @@
                 {#if a.binding}<span>Bindung <span class="font-mono">{a.binding}</span> →</span>{:else}<span class="text-fg-muted">{ORIGIN_LABEL[a.origin] ?? a.origin}</span>{/if}
                 {#if a.profile}<span>Profil <span class="font-mono">{a.profile}</span></span>{/if}
                 <Badge mono tone={a.method === 'none' ? 'neutral' : 'info'}>{a.method}</Badge>
-                {#if a.error}<Badge tone="danger">{a.error}</Badge>{/if}
+                {#if a.userBound}<Badge tone="outline" icon="user">je Nutzer{a.user ? ` · ${a.user}` : ''}</Badge>{/if}
+                {#if a.error}<Badge tone="danger">{a.errorCode ? `${a.errorCode}: ` : ''}{a.error}</Badge>{/if}
               </p>
+              {#if a.userBound}
+                <p class="text-xs text-fg-muted" data-testid="mcp-effective-identity">Upstream-Identität <span class="font-mono">{a.identity}</span>{a.user ? '' : ' – ohne Nutzer: Aufruf nur mit API-Key, kein Entra-Token'}</p>
+              {/if}
               {#if a.bindings.length}
                 <ul class="flex flex-col gap-1 text-xs text-fg-muted" data-testid="mcp-effective-bindings">
                   {#each a.bindings as b (b.name)}

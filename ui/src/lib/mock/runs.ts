@@ -281,6 +281,18 @@ const MCP: Obj[] = [
   { name: 'jira', url: 'https://mcp.jira.acme.example/mcp', secret: 'jira-mcp-token', classification: { source: 'untrusted', effect: 'write', rules: [{ tools: ['get_*', 'search_*'], effect: 'read' }] } },
   { name: 'erp', url: 'https://erp-mcp.acme.example/mcp', auth: { method: 'entra-managed-identity', scope: 'api://erp-mcp/.default' }, classification: { source: 'sensitive', effect: 'read', rules: [{ tools: ['post_*', 'update_*'], effect: 'write' }] } },
   { name: 'crm', url: 'https://crm-mcp.acme.example/mcp', secret: 'crm-mcp-token', classification: { source: 'sensitive', effect: 'write', rules: [{ tools: ['export_*'], effect: 'egress' }] } },
+  // AIGW-156: je Nutzer per Entra On-Behalf-Of.
+  {
+    name: 'm365',
+    url: 'https://m365-mcp.acme.example/mcp',
+    auth: {
+      method: 'entra-obo',
+      issuer: 'entra-acme',
+      entra: { credential: 'clientSecret', tenantId: '72f988bf-86f1-41af-91ab-2d7cd011db47', clientId: '0c2f7a51-6b3e-4d1a-9f2e-7d8c6b5a4e31', secret: { name: 'gateway-app-secret' } },
+      scopes: ['api://m365-mcp/Mail.Read', 'api://m365-mcp/Calendars.Read'],
+    },
+    classification: { source: 'sensitive', effect: 'read' },
+  },
   { name: 'aigw', url: 'builtin:aigw', transport: 'builtin' },
 ];
 const mcpObj = (m: Obj): Obj => {
@@ -302,6 +314,7 @@ const GRANTS: Obj[] = [
   { name: 'everyone-jira', spec: { server: 'jira', subject: { level: 'global' }, tools: ['search_*', 'get_*', '!get_secret*'] } },
   { name: 'platform-github', spec: { server: 'github', subject: { level: 'team', target: 'platform' }, tools: [], requireRun: true } },
   { name: 'support-crm', spec: { server: 'crm', subject: { level: 'team', target: 'support' }, tools: ['get_*', 'search_*'] } },
+  { name: 'support-m365', spec: { server: 'm365', subject: { level: 'team', target: 'support' }, tools: [] } },
 ];
 
 // AIGW-154: Anmelde-Bindungen (Organisation/Team/Key → Profil).
@@ -309,17 +322,23 @@ const CRED_BINDINGS: Obj[] = [
   { name: 'github-platform', spec: { server: 'github', subject: { level: 'team', target: 'platform' }, profile: 'ci' } },
   { name: 'github-ci-evals', spec: { server: 'github', subject: { level: 'api-key', target: 'ci-evals' }, profile: 'svc' } },
 ];
-function effectiveAuth(server: string, apiKey: string, team: string | null, organization: string): Obj {
+function effectiveAuth(server: string, apiKey: string, team: string | null, organization: string, user: string | null): Obj {
   const srv = MCP.find((m) => m.name === server) ?? {};
   const profile = (n: string): Obj | undefined => (n === 'default' ? srv.auth : srv.authProfiles?.[n]);
   const rank = (s: { level: string; target?: string }) => (s.level === 'api-key' && s.target === apiKey ? 0 : s.level === 'team' && s.target === team ? 1 : s.level === 'organization' && s.target === organization ? 2 : -1);
   const applicable = CRED_BINDINGS.filter((b) => b.spec.server === server && rank(b.spec.subject) >= 0).sort((a, b) => rank(a.spec.subject) - rank(b.spec.subject));
   const chosen = applicable[0];
   const bindings = applicable.map((b) => ({ name: b.name, subject: b.spec.subject, profile: b.spec.profile, method: profile(b.spec.profile)?.method ?? '?', chosen: b === chosen }));
-  if (chosen) return { origin: 'binding', binding: chosen.name, profile: chosen.spec.profile, method: profile(chosen.spec.profile)?.method ?? 'none', identity: chosen.spec.profile, bindings };
-  if (srv.auth) return { origin: 'server-default', profile: 'default', method: srv.auth.method, identity: 'default', bindings };
-  if (srv.secret || srv.credential) return { origin: 'legacy', method: 'static', identity: 'legacy', bindings };
-  return { origin: 'none', method: 'none', identity: 'none', bindings };
+  // AIGW-156: nutzergebunden (entra-obo) – ohne Nutzer reicht der API-Key nicht.
+  const withUser = (a: Obj): Obj => {
+    if (a.method !== 'entra-obo') return { ...a, userBound: false };
+    if (user) return { ...a, userBound: true, user, identity: `${a.identity}#obo:${user}` };
+    return { ...a, userBound: true, error: 'Anmeldung je Nutzer per Entra On-Behalf-Of: Die Anfrage braucht ein Entra-Token des Nutzers', errorCode: 'obo_token_required' };
+  };
+  if (chosen) return withUser({ origin: 'binding', binding: chosen.name, profile: chosen.spec.profile, method: profile(chosen.spec.profile)?.method ?? 'none', identity: chosen.spec.profile, bindings });
+  if (srv.auth) return withUser({ origin: 'server-default', profile: 'default', method: srv.auth.method, identity: 'default', bindings });
+  if (srv.secret || srv.credential) return { origin: 'legacy', method: 'static', identity: 'legacy', bindings, userBound: false };
+  return { origin: 'none', method: 'none', identity: 'none', bindings, userBound: false };
 }
 
 // Mini-Auswertung für „Wirksam für …“ (wie aigw-mcp grants.rs, nur für die Mock-Daten).
@@ -359,7 +378,7 @@ function effectiveMock(server: string, q: URLSearchParams): Obj {
     const excludedBy = applied.filter((g) => excludes(g, t)).map((g) => g.name);
     return { name: t, allowed: serverAllowed && by('grant').length > 0 && !outside.length && !excludedBy.length, grantedBy: by('grant'), limitedBy: by('limit'), restrictedBy: by('restrict'), excludedBy, outside };
   });
-  return { server, apiKey, organization, ...(team ? { team } : {}), serverAllowed, requireRun: applied.some((g) => g.requireRun), grants: applied, tools, auth: effectiveAuth(server, apiKey, team, organization) };
+  return { server, apiKey, organization, ...(team ? { team } : {}), serverAllowed, requireRun: applied.some((g) => g.requireRun), grants: applied, tools, auth: effectiveAuth(server, apiKey, team, organization, q.get('user')) };
 }
 const KIND_OF: Record<string, string> = { 'tool-policies': 'ToolPolicy', 'plugin-bindings': 'PluginBinding', 'mcp-grants': 'McpGrant', 'mcp-credential-bindings': 'McpCredentialBinding' };
 const LISTS: Record<string, Obj[]> = { 'tool-policies': POLICIES, 'plugin-bindings': BINDINGS, 'mcp-grants': GRANTS, 'mcp-credential-bindings': CRED_BINDINGS };

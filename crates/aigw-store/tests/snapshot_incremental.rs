@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use aigw_core::resource::{
     ApiKeySpec, ApiKeyState, DeploymentSpec, Id, McpGrantSpec, McpServerSpec, ModelGroupSpec,
     ObjectMeta, OrganizationSpec, PluginBindingSpec, PriceSpec, ProviderCredentialSpec,
-    ResourceKind, Scope, ScopeLevel, SecretRef, TeamSpec, new_id,
+    ResourceKind, Scope, ScopeLevel, SecretRef, TeamSpec, UserSpec, new_id,
 };
 use aigw_core::snapshot::{KeyHash, Snapshot, SnapshotHandle, SnapshotSource};
 use aigw_core::types::ProviderKind;
@@ -763,6 +763,75 @@ async fn fallbacks_gap_too_many_and_up_to_date() {
     assert_eq!(reloader.handle().load().organizations.len(), 4);
     store.close().await;
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// AIGW-156: Nutzer gehören zum Snapshot (OIDC-Index für den wirksamen Nutzer); Anlegen,
+/// Verknüpfen und Löschen kommen inkrementell an und ergeben denselben Stand wie der Neubau.
+#[tokio::test]
+async fn users_in_snapshot_incrementally() {
+    let store = Store::connect("sqlite::memory:").await.unwrap();
+    store.migrate().await.unwrap();
+    let keyring = ring();
+    let iss = "https://login.microsoftonline.com/t/v2.0";
+    let base = load_snapshot(&store, &keyring).await.unwrap();
+    let anna = store
+        .create(
+            ACTOR,
+            ObjectMeta::named("anna"),
+            UserSpec {
+                oidc_issuer: Some(iss.into()),
+                oidc_subject: Some("oid-anna".into()),
+                ..UserSpec::default()
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .create(ACTOR, ObjectMeta::named("bob"), UserSpec::default())
+        .await
+        .unwrap();
+    let step = |snap: &Snapshot| {
+        let snap = snap.clone();
+        let store = store.clone();
+        let keyring = Arc::clone(&keyring);
+        async move {
+            match load_incremental(&store, &keyring, &snap, 100)
+                .await
+                .unwrap()
+            {
+                Incremental::Built { snapshot, .. } => *snapshot,
+                Incremental::UpToDate => panic!("inkrementell erwartet: aktuell"),
+                Incremental::NeedFull(f) => panic!("inkrementell erwartet: {f:?}"),
+            }
+        }
+    };
+    let s1 = step(&base).await;
+    assert_eq!(s1.user_by_oidc(iss, "oid-anna"), Some("anna"));
+    assert_eq!(s1.users.len(), 2);
+    assert_eq!(s1, load_snapshot(&store, &keyring).await.unwrap());
+    // bob wird verknüpft, anna gelöscht.
+    let bob = store.get::<UserSpec>("bob").await.unwrap();
+    store
+        .update(
+            ACTOR,
+            bob.metadata.clone(),
+            UserSpec {
+                oidc_issuer: Some(iss.into()),
+                oidc_subject: Some("oid-bob".into()),
+                ..UserSpec::default()
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .delete(ACTOR, ResourceKind::User, &anna.metadata.name)
+        .await
+        .unwrap();
+    let s2 = step(&s1).await;
+    assert_eq!(s2.user_by_oidc(iss, "oid-bob"), Some("bob"));
+    assert_eq!(s2.user_by_oidc(iss, "oid-anna"), None);
+    assert_eq!(s2, load_snapshot(&store, &keyring).await.unwrap());
+    store.close().await;
 }
 
 #[tokio::test]

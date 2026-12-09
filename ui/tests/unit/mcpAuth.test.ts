@@ -55,3 +55,42 @@ test('Prüfungen und Zuordnung', () => {
   assert.equal(fromAuthForm(blankAuthForm(''), null, false), null);
   assert.deepEqual(fromAuthForm({ ...f, assignableTo: '' }, null, true), { method: 'entra-managed-identity', scope: 'api://x/.default' });
 });
+
+test('entra-obo (AIGW-156): Rundreise, Felderhalt und Prüfungen', () => {
+  const base = {
+    method: 'entra-obo',
+    issuer: 'entra-prod',
+    entra: { credential: 'clientSecret', tenantId: 't', clientId: 'gw', secret: { name: 'gw-app', field: 'clientSecret' }, zukunft: true },
+    scopes: ['https://graph.microsoft.com/Mail.Read', 'https://graph.microsoft.com/User.Read'],
+    fallback: 'none',
+    assignableTo: [{ level: 'team', target: 'support' }],
+  };
+  const f = toAuthForm(base);
+  assert.equal(f.method, 'entra-obo');
+  assert.equal(f.oboIssuer, 'entra-prod');
+  assert.equal(f.entraClientId, 'gw');
+  assert.equal(f.scopes, 'https://graph.microsoft.com/Mail.Read\nhttps://graph.microsoft.com/User.Read');
+  // Unbekannte Felder (fallback, entra.zukunft) bleiben erhalten.
+  assert.deepEqual(fromAuthForm(f, base, true), base);
+  assert.deepEqual(checkAuthForm(f, true), {});
+  f.oboAudiences = 'api://ai-gw';
+  assert.deepEqual(fromAuthForm(f, base, true)?.audiences, ['api://ai-gw']);
+  assert.match(authSummary(base), /Entra OBO je Nutzer/);
+  const blank = blankAuthForm('entra-obo');
+  const e = checkAuthForm(blank, false);
+  assert.ok(e.oboIssuer && e.entraClientId && e.entraSecret && e.scopes, JSON.stringify(e));
+  blank.scopes = 'offline_access';
+  assert.match(checkAuthForm(blank, false).scopes, /offline_access/);
+  // Wechsel von Client Credentials (Entra) auf OBO übernimmt die App-Registrierung, verwirft scope-fremde Felder.
+  const cc = { method: 'oauth2-client-credentials', entra: { credential: 'clientSecret', tenantId: 't', clientId: 'gw', secret: { name: 's' } }, scopes: ['api://x/.default'] };
+  const g = toAuthForm(cc);
+  g.method = 'entra-obo';
+  g.oboIssuer = 'entra-prod';
+  g.scopes = 'api://x/Read';
+  assert.deepEqual(fromAuthForm(g, cc, false), {
+    method: 'entra-obo',
+    entra: { credential: 'clientSecret', tenantId: 't', clientId: 'gw', secret: { name: 's' } },
+    scopes: ['api://x/Read'],
+    issuer: 'entra-prod',
+  });
+});
