@@ -78,7 +78,7 @@
           {/each}
           <span class="inline-flex items-center gap-1.5">
             <input
-              class="{input} h-7 w-20"
+              class="{input.replace('w-full', 'w-24')} h-7"
               type="text"
               inputmode="numeric"
               aria-label="Warnschwelle in Prozent"

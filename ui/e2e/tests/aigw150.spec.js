@@ -23,7 +23,7 @@ const DEP = `e150-dep-${RUN}`;
 
 async function pick(page, scope, name, option) {
   await scope.getByRole('combobox', { name, exact: true }).click();
-  await page.getByRole('option', { name: option, exact: true }).click();
+  await page.getByRole('option', { name: option, exact: typeof option === 'string' }).click();
 }
 
 async function addWarn(editor, p) {
@@ -50,7 +50,7 @@ test('Organisation: Budget mit allen Feldern anlegen', async ({ page, request })
   await expect(ed.getByTestId('budget-amount')).toHaveCount(0);
   await ed.getByTestId('budget-enabled').click();
   await ed.getByTestId('budget-amount').fill('1000,5');
-  await pick(page, ed, 'Zeitraum', 'Kalenderwoche');
+  await pick(page, ed, 'Zeitraum', /^Kalenderwoche/);
   // Standard 80 %; ungültige Schwelle wird abgewiesen, Doppelte/Reihenfolge normalisiert.
   await addWarn(ed, 150);
   await expect(ed).toContainText('Ganze Zahl von 1 bis 100.');
