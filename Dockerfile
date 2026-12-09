@@ -14,7 +14,7 @@
 # Mehrere Architekturen (buildx; arm64 wird auf amd64 quer kompiliert, kein QEMU nötig;
 # Skript mit Tarballs/Smoke: scripts/build-images.sh):
 #   docker buildx build --platform linux/amd64,linux/arm64 \
-#     --build-arg VERSION=0.4.0 --build-arg REVISION=$(git rev-parse HEAD) -t ai-gw:0.4.0 .
+#     --build-arg VERSION=0.5.0 --build-arg REVISION=$(git rev-parse HEAD) -t ai-gw:0.5.0 .
 
 ARG NODE_IMAGE=node:24-bookworm-slim
 ARG RUST_IMAGE=rust:1-slim-bookworm
@@ -89,7 +89,7 @@ COPY --from=build /out/usr/local/bin/aigw /aigw
 # distroless/cc: glibc + libgcc + CA-Zertifikate, keine Shell, kein Paketmanager;
 # Benutzer nonroot (65532:65532).
 FROM ${RUNTIME_IMAGE}
-ARG VERSION=0.4.0-dev
+ARG VERSION=0.5.0-dev
 ARG REVISION=unknown
 ARG CREATED=unknown
 LABEL org.opencontainers.image.title="SymphonAI" \

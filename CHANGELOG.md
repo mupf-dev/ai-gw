@@ -7,6 +7,8 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+## [0.5.0] – 2026-12-09
+
 ### Hinzugefügt
 
 - **Budgets in der Admin-UI vollständig konfigurierbar** (AIGW-150): gemeinsamer Budget-Editor für
@@ -637,7 +639,8 @@ Vorabständen):
 
 - GitOps-Manifeste: höchstens 1 024 YAML-Dokumente je Datei.
 
-[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.5.0
 [0.4.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.4.0
 [0.3.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.3.0
 [0.2.1]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.2.1
