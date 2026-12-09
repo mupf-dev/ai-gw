@@ -282,6 +282,25 @@ auth:
 `User.spec.oidcSubject` gesucht wird (wirksamer Nutzer, kein Auto-Provisioning). Ablauf,
 Fehlerbilder, Rezept M365/Graph und Abnahme-Checkliste: [mcp-anmeldung.md §7](mcp-anmeldung.md).
 
+**Je Nutzer per OAuth bzw. eigenem Token (`oauth2-user`, `user-token`, AIGW-155):**
+
+```yaml
+mcp:
+  auth:
+    public_base_url: https://gateway.example.org   # Callback, Verbinden-Links, CIMD (Standard: Ursprung von admin.auth.oidc.redirect_url)
+    state_ttl_secs: 600                            # Verbinden-Vorgang (state, PKCE-Verifier), 60–3600
+    allow_dynamic_registration: false              # client.registration: dcr (RFC 7591) – nur YAML
+admin:
+  auth:
+    oidc:
+      self_service: false                          # true: bekannte Nutzer ohne Rolle sehen nur „Meine Verbindungen“
+```
+
+Tokens liegen verschlüsselt in der Datenbank (Migration 0024, Master-Key Pflicht). Ablauf,
+Self-Service, Fehlerbilder und Rezept „GitHub je Nutzer per OAuth“:
+[mcp-anmeldung.md §8](mcp-anmeldung.md). Umgebung z. B.
+`AIGW_MCP__AUTH__PUBLIC_BASE_URL=https://gateway.example.org`.
+
 ### Eingebautes web_fetch (`mcp.builtin.web_fetch`, AIGW-133)
 
 Eingebauter MCP-Server `aigw` mit dem Werkzeug `web_fetch` (HTTP(S)-GET, Ausgabe als Text).

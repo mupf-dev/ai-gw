@@ -399,6 +399,19 @@ erhalten. *Wirksam für …* hat das Feld „Nutzer“: Ohne Nutzer zeigt ein nu
 |---|---|
 | ![](ux/echt-mcp-obo-profil-hell-desktop.png) | ![](ux/echt-mcp-wirksam-obo-hell-desktop.png) |
 
+AIGW-155 (Konzept 20 §14, Stufe 4): Formulare für `oauth2-user` (Discovery `mcp`/`issuer`/`none`, Client-Registrierung
+vorab/CIMD/DCR mit Hinweis auf das YAML-Opt-in, Client-Anmeldung, Scopes, Refresh) und `user-token` (Hinweis für Nutzer,
+Gültigkeit), Feld „Rückfall ohne Entra-Token“ bei `entra-obo`. Neue Seite **Meine Verbindungen** (`/connections`): Karte je
+Server und Profil mit Zustand (verbunden, abgelaufen, widerrufen, Zustimmung nötig, nicht verbunden), Anbieter, Scopes,
+Zeitpunkten und den Aktionen „Mit … verbinden“ (ganze Seite, Weiterleitung zum Anbieter), „Token hinterlegen“ (Dialog,
+Wert nur schreibbar) und „Trennen“ (Bestätigung). Rückmeldungen des Verbinden-Flows erscheinen als Hinweisband
+(`?connected=`, `?connect_error=`). Self-Service-Nutzer ohne Rolle sehen nur diese Seite. Reiter **Verbindungen** auf der
+MCP-Seite (globaler Admin, Auditor): Nutzer, Server/Profil, Verfahren, Zustand, letzte Nutzung, Fehlercode, „Widerrufen“.
+
+| Profil `oauth2-user` | Meine Verbindungen | Verbindungen (Admin) |
+|---|---|---|
+| ![](ux/echt-mcp-oauth2-user-profil-hell-desktop.png) | ![](ux/echt-meine-verbindungen-hell-desktop.png) | ![](ux/echt-mcp-verbindungen-hell-desktop.png) |
+
 **Feldgenaue Fehler.** Die Admin-API stellt bei Validierungsfehlern das Feld der Meldung voran (`scope.target: …`,
 `url: …`, `settings.headers.x: …`, `tools: …`); `problemField` in `lib/admin/errors.svelte.ts` zerlegt das, und
 `handleError(…, { field })` zeigt die Meldung am betroffenen Feld statt im Formularkopf. Meldungen der Plugin-Registry
@@ -479,7 +492,8 @@ der Leerzustand nennt die Orte, an denen Budgets angelegt werden.
 | Guardrails & Plugins | `/guardrails` | Plugin-Bindungen je Ebene mit Steuerfeldern, wirksamem Fehlermodus, Formularen je Plugin, Testlauf und Kettenvorschau; Standard-Profile mit Diff und Anwenden | **echt** (AIGW-52, AIGW-86) |
 | Tools | `/tools` | Tool-Inventar (Name, Art, Herkunft/MCP-Server, Gateway-MCP, Client, Team/Key, Anfragen/Aufrufe/blockiert, zuletzt gesehen) mit Filtern (Status inkl. geändert/verdächtig, Herkunft, Client, Team), Badges „geändert“/„verdächtig“, Aktionen Freigeben/Sperren je Ebene (global, Organisation, Team, Key; entfernen oder ablehnen), Änderung bestätigen; Detail-Sheet mit Beschreibung, Schema, Hash-Verlauf, passenden Richtlinien; Reiter „Richtlinien“ (CRUD `ToolPolicy`) | **echt** (AIGW-87) |
 | Cache | `/cache` | Exakt/semantisch, Trefferquote, Ersparnis, TTL-Regeln, Vektorindex, gezieltes Leeren | geplant |
-| MCP-Server | `/mcp` | MCP-Server registrieren/bearbeiten (Anmeldeprofile static/OAuth/Entra/Managed Identity, Altweg per Secret-Verweis), Verbindungszustand, Freigaben je Ebene (global/Organisation/Team/Key, erteilt/Obergrenze) mit Tool-Mustern, Bindungen (Organisation/Team/Key → Profil), „Wirksam für …“ mit Anmeldung und Nutzer, Profil `entra-obo` | **echt** (AIGW-52, AIGW-153, AIGW-154, AIGW-156) |
+| MCP-Server | `/mcp` | MCP-Server registrieren/bearbeiten (Anmeldeprofile static/OAuth/Entra/Managed Identity, Altweg per Secret-Verweis), Verbindungszustand, Freigaben je Ebene (global/Organisation/Team/Key, erteilt/Obergrenze) mit Tool-Mustern, Bindungen (Organisation/Team/Key → Profil), „Wirksam für …“ mit Anmeldung, Nutzer und Zustand der Verbindung, Profile `entra-obo`/`oauth2-user`/`user-token`, Reiter Verbindungen | **echt** (AIGW-52, AIGW-153, AIGW-154, AIGW-156, AIGW-155) |
+| Meine Verbindungen | `/connections` | Eigene Verbindungen je Server/Profil (OAuth verbinden, Token hinterlegen, trennen); einzige Seite für Self-Service-Nutzer | **echt** (AIGW-155) |
 | Logs | `/logs` | Request-Explorer mit Filtern, Detail-Sheet (Versuche, Guardrails, Trace-Link, Payload) | **echt** (AIGW-77) |
 | Läufe | `/runs`, `/runs/{id}` | Agentenläufe: Suche (Auslöser-Bezug, Agent, Subjekt, Key), Filter Zustand/Flags/Zeitraum, Flags als Badges, Sperren und Not-Aus mit Bestätigung; Detail mit Zeitleiste (farbig nach Art, Filter, Sprung zum Log-Detail, Taint-Quellen, Export NDJSON/JSON) – Mock-Daten in `lib/mock/runs.ts` | **echt** (AIGW-139) |
 | Audit | `/audit` | Änderungsprotokoll mit Diff, Filter, NDJSON-Export, Kettenprüfung | **echt** (AIGW-77) |

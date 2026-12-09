@@ -1,14 +1,14 @@
 # MCP-Upstream-Anmeldung (Betriebshandbuch)
 
-Stand: AIGW-156 (Stufen 2 und 3 aus [Konzept 20](../konzept/20-mcp-upstream-anmeldung.md)) ·
+Stand: AIGW-155 (Stufen 2–4 aus [Konzept 20](../konzept/20-mcp-upstream-anmeldung.md)) ·
 Zielgruppe: Betrieb, Plattform-Teams, Admins des MCP-Katalogs
 
 SymphonAI ruft Upstream-MCP-Server mit einer **eigenen** Identität auf. Eingehende Tokens der
 Clients (API-Key, Entra-Token eines Agenten) erreichen nie einen Upstream. Welche Identität
 verwendet wird, legen **Anmeldeprofile** am Server und **Bindungen** je Organisation, Team oder
 API-Key fest. Bei den **geteilten** Verfahren (Stufe 2) handeln alle Aufrufer eines Profils beim
-Upstream mit derselben Identität; beim **nutzergebundenen** Verfahren `entra-obo` (Stufe 3) mit der
-des jeweiligen Nutzers (§7).
+Upstream mit derselben Identität; bei den **nutzergebundenen** Verfahren `entra-obo` (Stufe 3, §7),
+`oauth2-user` und `user-token` (Stufe 4, §8) mit der des jeweiligen Nutzers.
 
 | Verfahren (`method`) | Identität beim Upstream | Typischer Einsatz |
 |---|---|---|
@@ -16,8 +16,10 @@ des jeweiligen Nutzers (§7).
 | `oauth2-client-credentials` | Dienstidentität des Gateways (OAuth 2.0 oder Entra ID) | interne MCP-Server hinter einem IdP, Entra-geschützte APIs |
 | `entra-managed-identity` | Managed bzw. Workload Identity des Gateway-Prozesses | MCP-Server in Azure, die Entra-Tokens der Gateway-Identität annehmen |
 | `entra-obo` | der Nutzer der Anfrage (Entra On-Behalf-Of, §7) | M365-/Graph-nahe MCP-Server, die Daten im Namen des Nutzers lesen |
+| `oauth2-user` | der wirksame Nutzer (OAuth, einmal im Browser verbunden, §8) | GitHub, Atlassian, Slack u. a. je Person |
+| `user-token` | der wirksame Nutzer (eigenes Token im Self-Service, §8) | Dienste ohne OAuth: persönlicher Zugriffsschlüssel |
 
-`oauth2-user`, `user-token` (Stufe 4) und die Ebene `agent` (Stufe 5) folgen.
+Die Ebene `agent` (Stufe 5) folgt.
 
 ## 1. Profile am Server
 
@@ -210,8 +212,8 @@ Fehlertexten an Clients; Tokens erscheinen nirgends (Header als sensibel markier
   `status="auth_required"` – nutzergebundene Anmeldung fehlt (kein Entra-Token,
   Claims-Challenge, Zustimmung)
 
-Audit: `mcp-credential-binding` (anlegen, ändern, löschen) und `mcp-server` (Profiländerungen,
-nur Verweise). Token-Abrufe und OBO-Tausche werden nicht auditiert (nur Metrik). Im Request-Log
+Audit: `mcp-credential-binding` (anlegen, ändern, löschen), `mcp-server` (Profiländerungen,
+nur Verweise) und `mcp-connection` (Verbindungen je Nutzer, §8.7). Token-Abrufe und OBO-Tausche werden nicht auditiert (nur Metrik). Im Request-Log
 trägt jeder `tools/call` die gewählte Anmeldung (Verfahren, Profil, Bindung, Art `shared`/`obo`,
 wirksamer Nutzer) und – bei Anmeldung per Access-Token – wie bisher die Workload-Identität mit
 `oid`; Tokens erscheinen nirgends. OTel: Attribut `aigw.mcp.auth.method` am Anfrage-Span.
@@ -283,13 +285,14 @@ spec:
       secret: {name: gateway-app, field: clientSecret}
     scopes: [api://m365-mcp/Mail.Read, api://m365-mcp/Calendars.Read]   # delegiert, alle aus token_targets
     # audiences: [api://ai-gw]             # erlaubte aud des Eingangstokens; Standard: clientId und api://<clientId>
-    # fallback: none                       # Stufe 4: oauth2-user:<profil>
+    # fallback: oauth2-user:graph-user      # ohne Entra-Token: Verbindung des Nutzers (§8.4)
 ```
 
 Regeln (Admin-API, GitOps und Laufzeit gleich): `scopes` 1–32, kein `offline_access`/`openid`
 (OBO-Tokens werden nicht erneuert), jeder Scope braucht einen Eintrag in
 `mcp.auth.token_targets` für den Host des Servers (sonst `422` bzw. `token_target_not_allowed`),
-`entra.clientId` ist Pflicht, `fallback` nur `none`. Ob der genannte `issuer` in
+`entra.clientId` ist Pflicht, `fallback` ist `none` oder `oauth2-user:<profil>` (das Profil muss
+am Server existieren und `oauth2-user` sein, §8.4). Ob der genannte `issuer` in
 `auth.jwt.issuers` existiert, prüft erst die Laufzeit (sonst `obo_token_required`). Gesendet wird
 nur `scope`, kein `resource` (K15).
 
@@ -406,3 +409,200 @@ Entra-Tenant geprüft sind:
 9. Falls genutzt: `credential: federatedManagedIdentity` bzw. `workloadIdentity` statt Secret
    (mit `upstream.entra.ambient_identity: true`) – Schritt 3 wiederholen.
 10. Ergebnisse (insbesondere zu §7.7) an das Projekt melden.
+
+## 8. Je Nutzer: OAuth (`oauth2-user`) und eigenes Token (`user-token`, Stufe 4)
+
+Bei beiden Verfahren hat **jede Person ihre eigene Verbindung** je (Nutzer, Server, Profil). Die
+Tokens liegen verschlüsselt (AES-256-GCM, Master-Key) im Token-Speicher `mcp_user_token` – nie im
+Snapshot, nie im Export, nie im Audit, nie in Antworten der Admin-API. Der Upstream bekommt nur
+das Token dieser Person, nie den API-Key oder ein Eingangstoken.
+
+| | `oauth2-user` | `user-token` |
+|---|---|---|
+| Verbinden | einmal im Browser („Meine Verbindungen“ bzw. Link aus der Fehlermeldung): Authorization Code + PKCE S256 | Token unter „Meine Verbindungen“ hinterlegen (nur schreibbar) |
+| Erneuern | automatisch per Refresh-Token (genau einmal über alle Instanzen) | nicht; nach `expiresDays` abgelaufen |
+| Trennen | Widerruf beim Authorization Server (RFC 7009), dann gelöscht | gelöscht |
+| Wer darf | nur die Person selbst; Admins sehen den Status und dürfen widerrufen | nur die Person selbst; Admins können es nie setzen |
+
+### 8.1 Startkonfiguration
+
+```yaml
+mcp:
+  auth:
+    public_base_url: https://gateway.example.org   # Steuerebene, wie Nutzer sie im Browser erreichen
+    state_ttl_secs: 600                            # Verbinden-Vorgang (60–3600)
+    allow_dynamic_registration: false              # nur YAML: client.registration: dcr
+admin:
+  auth:
+    oidc:
+      issuer: https://login.example.org/realms/acme
+      client_id: aigw-admin
+      redirect_url: https://gateway.example.org/admin/auth/callback
+      self_service: true                           # bekannte Nutzer ohne Rolle: nur „Meine Verbindungen“
+```
+
+- **`public_base_url`** ergibt den Callback `<url>/admin/auth/mcp/callback`, die Verbinden-Links
+  `<url>/admin/connect/<server>?profile=<p>` und (bei `registration: cimd`) die Client-ID
+  `<url>/.well-known/aigw/mcp-client.json`. Ohne Angabe gilt der Ursprung von
+  `admin.auth.oidc.redirect_url`. Die Steuerebene muss für Nutzer im **Browser** erreichbar sein,
+  nicht aus dem Internet (der Authorization Server leitet nur den Browser um).
+- **Self-Service** (`admin.auth.oidc.self_service`, Standard aus): Ein per OIDC angemeldeter,
+  **bekannter** `User` ohne Rolle erhält eine Session mit dem Recht `self` – nur
+  `/admin/api/v1/me/mcp-connections…` und die Seite „Meine Verbindungen“; jede andere Route
+  antwortet mit `403`. Es gibt kein Auto-Provisioning über diesen Weg. Ohne Self-Service können
+  sich nur Nutzer mit Rolle verbinden.
+- Verbinden geht **nur** mit Browser-Session eines Nutzers (OIDC). Admin-API-Keys und das
+  Bootstrap-Token haben keine eigenen Verbindungen (`403`).
+
+### 8.2 Profile
+
+```yaml
+apiVersion: aigw/v1alpha1
+kind: McpServer
+metadata: {name: github}
+spec:
+  url: https://api.githubcopilot.com/mcp/
+  auth:                                    # oauth2-user
+    method: oauth2-user
+    authorizationServer:
+      discovery: mcp                       # mcp (RFC 9728, Standard) | issuer | none
+      # issuer: https://auth.example.org   # bei issuer Pflicht; bei mcp/none: erwarteter Issuer (iss)
+      # authorizationEndpoint/tokenEndpoint: nur bei discovery: none (beide Pflicht)
+      # revocationEndpoint: optional (sonst aus der Discovery)
+    client:
+      clientId: Iv23liEXAMPLE0000000       # registration: static (Standard) | cimd | dcr
+      auth: client-secret                  # client-secret | private-key-jwt | none
+      secret: {name: github-oauth-app, field: clientSecret}
+    scopes: [repo, read:org]               # leer: scope der Challenge bzw. scopes_supported
+    # resource: Standard = URL des Servers (RFC 8707, in Authorize-, Token- und Refresh-Anfrage)
+    # refresh: true                        # offline_access ergänzen, falls angeboten
+  authProfiles:
+    pat:
+      method: user-token
+      help: "Fine-grained PAT mit Lesezugriff anlegen: https://github.com/settings/personal-access-tokens"
+      expiresDays: 90                      # optional (1–3650)
+      # header/scheme wie bei allen Verfahren (Standard Authorization: Bearer)
+```
+
+- **Discovery** (`mcp`): Das Gateway fragt den MCP-Server ohne Token an und liest
+  `WWW-Authenticate: Bearer resource_metadata="…", scope="…"` der `401`-Antwort; fehlt der Header,
+  folgen die well-known-URLs von RFC 9728 (pfadbezogen, dann Wurzel). Das Feld `resource` des
+  Dokuments muss zur Server-URL passen. Danach RFC 8414 bzw. OIDC Discovery am Issuer; ohne
+  `code_challenge_methods_supported` mit `S256` wird abgebrochen (`pkce_unsupported`).
+- **Discovery-Vorschau:** `POST /admin/api/v1/mcp-servers/{name}/auth:discover` (globaler `admin`)
+  liefert Issuer, Endpunkte, PKCE/CIMD/`iss`-Unterstützung, Scopes und einen Vorschlag
+  `suggestedAuthorizationServer` (`discovery: none` mit Endpunkten) zum Festschreiben – ohne zu
+  speichern.
+- **Registrierung:** `static` (vorab registriert, Callback beim Anbieter eintragen), `cimd` (nur,
+  wenn der Authorization Server `client_id_metadata_document_supported` meldet; öffentlicher
+  Client) und `dcr` (RFC 7591, nur mit `mcp.auth.allow_dynamic_registration: true`; das Ergebnis
+  liegt verschlüsselt in `mcp_oauth_client` je Server, Issuer und Callback und wird
+  wiederverwendet). Bei `cimd`/`dcr` keine `clientId`/`secret` angeben (`422`).
+- **Profiländerung:** Ändern sich Authorization Server, Client-ID, Registrierung, Scopes oder
+  `resource`, sind bestehende Verbindungen beim nächsten Aufruf `needs-consent` (neu verbinden).
+
+### 8.3 Verbinden (Browser) und Self-Service
+
+1. Ein Aufruf ohne Verbindung liefert den Verbinden-Link (§8.5), alternativ öffnet die Person
+   **Meine Verbindungen** (`/admin/connections`).
+2. `GET /admin/connect/<server>?profile=<p>`: ohne Session → OIDC-Login und zurück. Mit Session
+   erzeugt das Gateway `state` (256 Bit, einmalig, `state_ttl_secs`) und den PKCE-Verifier
+   (verschlüsselt in `mcp_oauth_state`), setzt das Cookie `__Host-aigw-mcp-connect` und leitet
+   zum Authorization Server (`response_type=code`, `code_challenge_method=S256`, `resource`,
+   `scope`).
+3. `GET /admin/auth/mcp/callback?code&state&iss`: Cookie = `state`, Vorgang einmalig und nicht
+   abgelaufen, **Sessionnutzer = Nutzer des Vorgangs** (sonst `user_mismatch` – Schutz vor
+   Phishing und Account-Mix-up), `iss` = Issuer des Vorgangs (RFC 9207; Pflicht, wenn der Server
+   `authorization_response_iss_parameter_supported` meldet), Profil unverändert; dann Code-Tausch
+   mit Verifier, Callback und `resource`.
+4. Ergebnis: `/admin/connections?connected=<profil>&server=<s>` bzw. `?connect_error=<code>`
+   (`state`, `user_mismatch`, `iss_mismatch`, `iss_missing`, `access_denied`, `token`,
+   `pkce_unsupported`, `discovery_failed`, `profile_changed` …).
+
+Self-Service-API (Browser-Session, CSRF wie üblich): `GET /admin/api/v1/me/mcp-connections`
+(eigene Verbindungen und Server mit `oauth2-user`/`user-token`, die für mindestens einen eigenen Key
+freigegeben sind), `PUT …/me/mcp-connections/{server}/token?profile=` (`user-token` hinterlegen,
+`{"token": "…"}`), `DELETE …/me/mcp-connections/{server}?profile=` (trennen).
+
+Admin-API: `GET /admin/api/v1/mcp-connections?server=&user=&status=` (globaler `admin`,
+`auditor`; nur Metadaten), `DELETE /admin/api/v1/mcp-connections/{id}` (globaler `admin`:
+Zustand `revoked`, Widerruf beim Authorization Server). In der Admin-UI: MCP-Server → Reiter
+**Verbindungen**; **Wirksam für …** mit Nutzer zeigt Identität `<profil>#user:<nutzer>` und den
+Zustand der Verbindung.
+
+### 8.4 Laufzeit
+
+- **Auflösung:** wie §3 (Bindungen, `spec.auth`); `oauth2-user`/`user-token` brauchen einen
+  wirksamen Nutzer (delegiertes Token bzw. `ApiKey.spec.user`), sonst `user_required` (`-32003`).
+  Verbindung und Session je (Server, Profil, Nutzer), Grenzen und Leerlauf wie §7.1
+  (`mcp.upstream.*`).
+- **Rückfall von `entra-obo`:** Mit `fallback: oauth2-user:<profil>` nutzt eine Anfrage **ohne**
+  Entra-Token (Anmeldung per API-Key) die gespeicherte Verbindung des wirksamen Nutzers (§6.3
+  Zeilen 2/3/8). Ein vorhandenes, aber nicht tauschbares Token (App-Token, anderer Aussteller,
+  falsche `aud`) bleibt beim OBO-Fehler (Zeile 6) – kein stiller Rückfall.
+- **Cache:** Access-Tokens im RAM je (Nutzer, Server, Profil) bis `Ablauf − refresh_skew_secs`
+  (LRU `token_cache_entries`); Trennen, Widerruf und Refresh anderer Instanzen leeren ihn (im
+  Prozess sofort, Postgres per `NOTIFY aigw_mcp_token`).
+- **Refresh:** fällig ab `Ablauf − refresh_skew_secs` bzw. nach `401` des Upstreams. Genau einmal
+  über alle Instanzen (bedingte Lease 30 s auf `version`); andere warten auf das Ergebnis.
+  Rotierende Refresh-Tokens werden übernommen. `invalid_grant` ⇒ `expired`; vorübergehende Fehler
+  ⇒ Backoff je Verbindung (1 s … 5 min), höchstens `max_refresh_per_minute` je Instanz.
+- **Upstream lehnt ab:** `401` trotz Erneuerung bzw. `403` mit `error="insufficient_scope"` ⇒
+  Verbindung `needs-consent`, Fehler `consent_required` mit Link (neu verbinden; zusätzliche
+  Scopes im Profil ergänzen).
+
+### 8.5 Fehlerbilder
+
+| Lage | `tools/call` | andere Methoden |
+|---|---|---|
+| keine Verbindung bzw. widerrufen → `authorization_required`; abgelaufen → `connection_expired`; neue Zustimmung nötig → `consent_required` | Tool-Ergebnis `isError: true`, Text „Für den MCP-Server … ist eine Anmeldung nötig: <connectUrl>“, `_meta.aigw = {code, server, connectUrl}` | `-32007` (401), `data = {reason, server, connectUrl}`; aggregiertes `tools/list`: Server fehlt, `_meta.aigw.unavailable = [{server, code, connectUrl}]` |
+| kein wirksamer Nutzer → `user_required` | Tool-Ergebnis `isError` | `-32003` (403) |
+| Authorization Server nicht erreichbar, Refresh pausiert → `token_endpoint_unavailable` | `-32005` | gleich |
+
+`connectUrl` = `<public_base_url>/admin/connect/<server>?profile=<p>` – ohne Nutzerkennung und
+ohne Token; wer verbunden wird, ergibt sich aus der Browser-Session.
+
+### 8.6 Rezept: GitHub je Nutzer per OAuth
+
+1. **GitHub-App** (empfohlen) bzw. OAuth-App anlegen (GitHub → Settings → Developer settings):
+   Callback-URL `https://gateway.example.org/admin/auth/mcp/callback`; bei einer GitHub-App
+   „Expire user authorization tokens“ aktiv lassen (dann gibt es Refresh-Tokens) und die
+   Berechtigungen (z. B. Repository-Inhalte lesen, Issues) setzen. Client-ID notieren,
+   Client-Secret erzeugen.
+2. Secret anlegen: `kind: Secret`, `metadata: {name: github-oauth-app}`,
+   `data: {clientSecret: {valueFrom: {env: AIGW_SECRET_GITHUB_APP}}}`.
+3. Profil am Server `github` (Beispiel `config/examples/mcp/resources.yaml`): `oauth2-user` mit
+   `clientId` und dem Secret. GitHub veröffentlicht für `github.com` keine RFC-8414-Metadaten –
+   daher `discovery: none` mit `issuer: https://github.com/login/oauth`,
+   `authorizationEndpoint: https://github.com/login/oauth/authorize` und
+   `tokenEndpoint: https://github.com/login/oauth/access_token`; meldet der MCP-Server selbst
+   RFC-9728-Metadaten, zuerst `auth:discover` ausführen und das Ergebnis übernehmen. Scopes nur bei
+   OAuth-Apps (z. B. `repo`, `read:org`); GitHub-Apps nutzen ihre Berechtigungen.
+4. Optional zusätzlich ein Profil `pat` (`user-token`) für Personen, die einen fein granularen
+   PAT verwenden wollen, und eine Bindung (z. B. `api-key:ci-bot` → Profil mit Dienst-Token).
+5. Freigabe (`McpGrant`) für Organisation/Team, `mcp.auth.public_base_url` und
+   `admin.auth.oidc.self_service: true` setzen.
+6. Nutzer: Admin-UI → **Meine Verbindungen** → „Mit github verbinden“; danach ruft der eigene
+   API-Key (`spec.user`) bzw. eine Client-App mit delegiertem Token `github__…` mit dem eigenen
+   GitHub-Token auf.
+
+### 8.7 Metriken und Audit
+
+- `aigw_mcp_auth_token_requests_total{server,method="oauth2-user"|"user-token",outcome}` –
+  `ok`, `cache_hit`, `auth_required` (keine bzw. ungültige Verbindung), `error`;
+  `aigw_mcp_auth_refresh_total{outcome="retry"}` nach `401`.
+- `aigw_mcp_calls_total{status="auth_required"}`, `aigw_mcp_upstream_connections{kind="identity"}`.
+- Request-Log: Spalte `request_log.mcp_auth` (Verfahren, Profil, Bindung, Art `shared`/`obo`/
+  `user`, wirksamer Nutzer – den Nutzer sehen nur `admin`/`auditor`).
+- Audit `mcp-connection`: `connect`, `token-set`, `disconnect`, `admin-revoke`, `expired`,
+  `needs-consent` (Akteur `user:<name>` bzw. `system`), Details nur Server, Profil, Verfahren,
+  Issuer, Scopes – nie Tokens. Refreshes werden nicht auditiert.
+- Löschen eines Nutzers bzw. Servers löscht dessen Verbindungen und Verbinden-Vorgänge
+  (Fremdschlüssel); Master-Key-Rotation (`aigw config rekey`) verschlüsselt sie mit neu.
+
+### 8.8 Nur gegen Mocks geprüft
+
+Getestet mit einem Mock-Authorization-Server (Discovery, Authorize mit PKCE und `iss`, Token mit
+Refresh-Rotation, Widerruf, DCR) und Mock-MCP-Servern. **Nicht** gegen echte Anbieter geprüft:
+GitHub (Verhalten von GitHub-Apps ohne `resource`-Unterstützung, Ablauf der Nutzer-Tokens),
+Atlassian, Slack; CIMD bei einem echten Authorization Server.

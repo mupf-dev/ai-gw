@@ -62,7 +62,8 @@ spec:
   tools: ["get_*", "search_*", "create_issue"]
 ---
 # AIGW-154: Anmeldeprofile am Server und Bindungen (docs/betrieb/mcp-anmeldung.md).
-# Benötigt AIGW_SECRET_DOCS_MCP_TOKEN, AIGW_SECRET_DOCS_CI_TOKEN und (AIGW-156) AIGW_SECRET_GATEWAY_APP.
+# Benötigt AIGW_SECRET_DOCS_MCP_TOKEN, AIGW_SECRET_DOCS_CI_TOKEN, (AIGW-156) AIGW_SECRET_GATEWAY_APP und
+# (AIGW-155) AIGW_SECRET_GITHUB_APP.
 apiVersion: aigw/v1alpha1
 kind: Secret
 metadata: {name: docs-mcp}
@@ -71,6 +72,7 @@ spec:
     value: {valueFrom: {env: AIGW_SECRET_DOCS_MCP_TOKEN}}
     ci: {valueFrom: {env: AIGW_SECRET_DOCS_CI_TOKEN}}
     gatewayApp: {valueFrom: {env: AIGW_SECRET_GATEWAY_APP}}   # Client-Secret der Gateway-App (entra-obo)
+    githubApp: {valueFrom: {env: AIGW_SECRET_GITHUB_APP}}     # Client-Secret der GitHub-OAuth-App (oauth2-user)
 ---
 apiVersion: aigw/v1alpha1
 kind: McpServer
@@ -105,3 +107,34 @@ spec:
   server: docs
   subject: {level: team, target: platform}
   profile: ci
+---
+# AIGW-155: GitHub je Nutzer per OAuth (Rezept in docs/betrieb/mcp-anmeldung.md §8.6). Jede Person
+# verbindet sich einmal unter „Meine Verbindungen“; alternativ hinterlegt sie einen eigenen PAT.
+apiVersion: aigw/v1alpha1
+kind: McpServer
+metadata: {name: github}
+spec:
+  url: https://api.githubcopilot.com/mcp/
+  auth:                                   # Profil "default": OAuth je Nutzer
+    method: oauth2-user
+    authorizationServer:
+      discovery: none                     # GitHub: Endpunkte fest (Ergebnis von auth:discover übernehmen)
+      issuer: https://github.com/login/oauth
+      authorizationEndpoint: https://github.com/login/oauth/authorize
+      tokenEndpoint: https://github.com/login/oauth/access_token
+    client:
+      clientId: Iv23liEXAMPLE0000000      # GitHub-App bzw. OAuth-App (Callback: <public_base_url>/admin/auth/mcp/callback)
+      secret: {name: docs-mcp, field: githubApp}
+    scopes: [repo, read:org]
+  authProfiles:
+    pat:                                  # eigener PAT der Person (Self-Service)
+      method: user-token
+      help: "Fine-grained PAT mit Lesezugriff anlegen: https://github.com/settings/personal-access-tokens"
+      expiresDays: 90
+---
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: acme-github}
+spec:
+  server: github
+  subject: {level: organization, target: acme}

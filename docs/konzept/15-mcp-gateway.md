@@ -184,8 +184,10 @@ Verbindungen gibt es je (Server, Profil). Betrieb: [mcp-anmeldung.md](../betrieb
 Stufe 3 (AIGW-156) ergänzt `entra-obo`: Das eingehende Entra-Token des Nutzers wird per
 On-Behalf-Of getauscht (nie weitergereicht), Upstream-Verbindungen gibt es dafür je (Server,
 Profil, Nutzer) mit Grenzen und Leerlauf-Abbau, Client-Sessions sind an Key, wirksamen Nutzer und
-Workload-Identität gebunden (fremdes Token mit derselben Session-ID → `404`). `oauth2-user`,
-`user-token` und `entra-agent-id` folgen mit den Stufen 4 und 5 aus
+Workload-Identität gebunden (fremdes Token mit derselben Session-ID → `404`). Stufe 4 (AIGW-155)
+ergänzt `oauth2-user` (Verbinden im Browser, Authorization Code + PKCE, Token-Speicher mit
+Refresh) und `user-token` (eigenes Token im Self-Service); fehlt die Verbindung, liefert der
+Aufruf einen Verbinden-Link (`connectUrl`). `entra-agent-id` folgt mit Stufe 5 aus
 [20-mcp-upstream-anmeldung.md](20-mcp-upstream-anmeldung.md). Grundsatz bleibt: Eingehende Tokens
 erreichen nie einen Upstream.
 

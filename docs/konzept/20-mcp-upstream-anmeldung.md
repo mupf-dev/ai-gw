@@ -8,7 +8,9 @@ Erst nach der Freigabe beginnt die Umsetzung in den Ausbaustufen aus §16.
 Migration 0022, „Wirksam für …“ nur Tools) ist mit AIGW-153 umgesetzt, Stufe 2 (Profile,
 geteilte Verfahren, `McpCredentialBinding`, Crate `aigw-oauth`, Migration 0023) mit AIGW-154,
 Stufe 3 (`entra-obo`, wirksamer Nutzer, Sessions und Verbindungen je Nutzer, ohne Migration) mit
-AIGW-156 – Details und Abweichungen in §16 („Umsetzung Stufe 1/2/3“). Stufe 3 ist **nur gegen
+AIGW-156 – Details und Abweichungen in §16 („Umsetzung Stufe 1/2/3“). Stufe 4 (`oauth2-user`,
+`user-token`, Token-Speicher, Self-Service, Migration 0024) mit AIGW-155 – Details und Abweichungen
+in §17; nur gegen Mock-Authorization-Server geprüft. Stufe 3 ist **nur gegen
 Mock-IdP geprüft**, nicht gegen einen echten Entra-Tenant (§16, „Umsetzung Stufe 3“). Betrieb:
 [docs/betrieb/mcp-anmeldung.md](../betrieb/mcp-anmeldung.md).
 
@@ -38,7 +40,7 @@ Grundsätze:
 Beim Abgleich der Aufgabe mit dem Ist-Stand (0.5.0), der MCP-Spezifikation und der
 Microsoft-Dokumentation sind folgende Punkte aufgefallen. Jeder Punkt nennt eine Empfehlung,
 und das Konzept folgt in den weiteren Abschnitten jeweils dieser Empfehlung. Punkte, die eine
-echte Entscheidung brauchen, stehen gesammelt in §17.
+echte Entscheidung brauchen, stehen gesammelt in §18.
 
 ### K1 – „Konsistent mit Modellfreigaben“ trägt nicht für Organisation und global
 
@@ -166,7 +168,7 @@ mit Tokens von Menschen, Agenten im Nutzerauftrag und Agent-Usern (`xms_sub_fct`
 Agent-Identität wird in Audit, Request-Log und Lauf mitgeführt.
 
 **Offen bleibt** (nicht dokumentiert): ob Entra ein Agent-OBO-Token als `assertion` im zweiten
-OBO-Hop annimmt. Das muss vor Stufe 5 gegen einen echten Tenant geprüft werden (§17, F3). Nur
+OBO-Hop annimmt. Das muss vor Stufe 5 gegen einen echten Tenant geprüft werden (§18, F3). Nur
 wenn das Gateway Agent-Host ist (a1), kann es zusätzlich den Agent-OBO-Weg von Microsoft gehen.
 Dann trägt das Upstream-Token den Agenten als Akteur statt des Gateways.
 
@@ -181,7 +183,7 @@ Upstream-Session je Identität, wirksamer Nutzer, Fehler mit Claims-Challenge.
 **Empfehlung (E48):** Stufe 3 wird **`entra-obo`**, Stufe 4 wird **`oauth2-user` +
 `user-token`**. Der Rückfall „Key ohne Entra-Token → gespeicherter `oauth2-user`-Zugang“ kommt
 damit in Stufe 4. Wer M365/Graph zuerst braucht, profitiert davon. Wer GitHub/Atlassian zuerst
-braucht, behält die Reihenfolge der Aufgabe (§17, F2).
+braucht, behält die Reihenfolge der Aufgabe (§18, F2).
 
 ### K8 – Managed Identity mit beliebigem Scope widerspricht AIGW-82/90
 
@@ -695,7 +697,7 @@ Möglich sind `clientSecret`, `clientCertificate` (wie AIGW-82/94), `workloadIde
 Laut Doku geht das nur mit benutzerzugewiesener MI, im selben Tenant (oder mit Multi-Tenant-App,
 die im Ziel-Tenant provisioniert ist) und mit höchstens 20 FICs ([FIC mit MI][fic-mi]). Für OBO
 ist die Kombination nur indirekt dokumentiert (allgemeine `client_assertion`-Regel, explizit nur
-in den Agent-ID-Flows). Sie ist darum als „zu verifizieren“ markiert (§17, F3).
+in den Agent-ID-Flows). Sie ist darum als „zu verifizieren“ markiert (§18, F3).
 
 ### 7.4 `entra-agent-id`
 
@@ -1151,7 +1153,7 @@ Reihenfolge nach Empfehlung K7. Die Nummern der Aufgabe stehen in Klammern.
     `api://<clientId>`): Das Gateway prüft die Zielgruppe vor dem Tausch (`obo_audience_mismatch`),
     statt sich nur auf Entra zu verlassen.
   - `fallback: oauth2-user:<profil>` wird bis Stufe 4 mit `422` abgelehnt; ohne Entra-Token gilt
-    `obo_token_required` (auch dort, wo §6.3 Zeilen 2/3/8 den Rückfall zeigen).
+    `obo_token_required` (auch dort, wo §6.3 Zeilen 2/3/8 den Rückfall zeigen). Seit Stufe 4 erlaubt (§17).
   - Ob `issuer` in `auth.jwt.issuers` existiert, prüft nur die Laufzeit (Admin-API und GitOps
     kennen die Startkonfiguration der Datenebene nicht); Ergebnis `obo_token_required`.
   - Mehrere gleichzeitige Eingangstokens desselben Nutzers teilen sich die Verbindung; das zuletzt
@@ -1159,7 +1161,7 @@ Reihenfolge nach Empfehlung K7. Die Nummern der Aufgabe stehen in Klammern.
   - `invalid_grant` beim OBO (ohne `suberror: consent_required`) erhält den eigenen Code
     `obo_invalid_grant` (`-32007`); §11 nennt den Fall nicht.
   - `list_changed` einer Nutzerverbindung geht weiter an alle Sessions des Servers (nur ein
-    erneutes Listen, kein Datenabfluss); die Filterung je Identität folgt mit Stufe 4.
+    erneutes Listen, kein Datenabfluss); die Filterung je Identität folgt mit Stufe 4 (erledigt, §17).
   - Das persistierte Request-Log (`request_log`) trägt wie bisher `workload` (mit `oid`); die
     Anmeldung des MCP-Aufrufs steht im Eintrag (`McpCall.auth`) für Beobachter, Metriken und Log,
     eine eigene Spalte folgt mit der Migration der Stufe 4.
@@ -1181,7 +1183,83 @@ Reihenfolge nach Empfehlung K7. Die Nummern der Aufgabe stehen in Klammern.
 Nutzer-Tokens ohne Browser, sobald IdPs es anbieten; Freigabe-Ebene `user`; MCP-Erweiterung
 OAuth Client Credentials am **eigenen** Client-Endpunkt.
 
-## 17. Offene Fragen an den User
+## 17. Umsetzung Stufe 4 (AIGW-155)
+
+Umgesetzt sind `oauth2-user` und `user-token` mit Token-Speicher, Verbinden-Flow, Self-Service und
+Admin-Sicht sowie die offenen Punkte aus Stufe 3 (Rückfall `oauth2-user` bei `entra-obo`,
+`list_changed` je Identität, Spalte `request_log.mcp_auth`). Betrieb:
+[mcp-anmeldung.md §8](../betrieb/mcp-anmeldung.md).
+
+- **Typen und Prüfung:** `McpAuth::OAuth2User` (`authorizationServer`, `client` mit
+  `registration` `static`/`cimd`/`dcr`, `scopes`, `resource`, `refresh`) und `McpAuth::UserToken`
+  (`help`, `expiresDays`); Prüfung in `aigw_core::mcp_auth` (Admin-API und GitOps gleich):
+  `discovery: none` verlangt Authorize- und Token-Endpunkt, `cimd`/`dcr` ohne Client-ID und
+  Secret, `dcr` nur mit `mcp.auth.allow_dynamic_registration` (`check_registration`), Rückfall
+  `fallback: oauth2-user:<profil>` nur auf ein vorhandenes `oauth2-user`-Profil
+  (`check_fallback`). `connection_fingerprint` bindet eine Verbindung an Authorization Server,
+  Client, Registrierung, Scopes und `resource`.
+- **`aigw-oauth::authorization_code`:** PKCE S256, `state`, Authorize-URL mit `resource`,
+  Code-Tausch, Refresh, Widerruf (RFC 7009), DCR (RFC 7591); `discovery` liest zusätzlich
+  Authorize-/Revocation-/Registrierungs-Endpunkt, `code_challenge_methods_supported`,
+  `authorization_response_iss_parameter_supported`, `client_id_metadata_document_supported`,
+  `scopes_supported`, RFC 9728 mit `resource_metadata` aus `WWW-Authenticate` und Prüfung von
+  `resource`.
+- **Speicher (Migration 0024):** `mcp_user_token`, `mcp_oauth_state`, `mcp_oauth_client` wie §8.3,
+  dazu `request_log.mcp_auth`. AAD = Tabellenkennung ‖ Zeile ‖ Nutzer ‖ Server ‖ Profil.
+  Weckrufe über `NOTIFY aigw_mcp_token`; Master-Key-Rotation (`config rekey`) schließt Tokens und
+  DCR-Secrets ein.
+- **Datenebene:** Trait `aigw_mcp::UserTokenProvider`; die Implementierung
+  `aigw_admin::mcp_connections::McpConnections` ist zugleich Token-Speicher der Datenebene und
+  Logik des Verbinden-Flows (Store, Keyring, OAuth-Client an einer Stelle). Upstream-Identität
+  `<profil>#user:<nutzer>`; Fehler als `ClientError::UserAuth` mit `connect_url`
+  (`authorization_required`, `connection_expired`, `consent_required`; `-32007` bzw. Tool-Ergebnis
+  mit `_meta.aigw.connectUrl`, aggregiertes `tools/list` mit `unavailable[].connectUrl`).
+- **Steuerebene:** `/admin/connect/{server}`, `/admin/auth/mcp/callback`,
+  `/.well-known/aigw/mcp-client.json`, `/admin/api/v1/me/mcp-connections…`,
+  `/admin/api/v1/mcp-connections…`, `POST …/mcp-servers/{name}/auth:discover`; Self-Service über
+  `admin.auth.oidc.self_service`. Admin-UI: Seite „Meine Verbindungen“, Formulare für beide
+  Verfahren und den Rückfall, Reiter „Verbindungen“, Zustand der Verbindung in „Wirksam für …“.
+- **Abweichungen bzw. Präzisierungen:**
+  - Kapitelnummer: Die Umsetzung steht hier als §17, die offenen Fragen sind jetzt §18.
+  - Rückfall von `entra-obo` (§6.2/§6.3): Er greift nur, wenn **kein** Eingangstoken vorliegt
+    (Anmeldung per API-Key). Ein vorhandenes, aber nicht tauschbares Token (App-Token, anderer
+    Aussteller, falsche `aud`) bleibt beim OBO-Fehler – so passen §6.3 Zeile 6 und Zeilen 2/3/8
+    zusammen (der Text in §6.2 nennt App-Tokens beim Rückfall).
+  - Upstream-Identität enthält den **Namen** des Nutzers (`#user:<name>`), nicht die ID.
+  - Admin-Widerruf setzt den Zustand `revoked` und behält die Zeile (die Person sieht
+    „widerrufen“); Trennen durch die Person löscht sie. `revoked` meldet die Datenebene als
+    `authorization_required`.
+  - `needs-consent` nach Profiländerung wird **beim nächsten Abruf** erkannt (Fingerabdruck der
+    Verbindung ≠ Profil), nicht schon beim Schreiben bzw. `config apply` – deckt Admin-API und
+    GitOps gleich ab. `403 insufficient_scope` setzt `needs-consent`; die geforderten Scopes der
+    Challenge werden **nicht** automatisch zur nächsten Anfrage ergänzt (Profil anpassen).
+  - Der Verbinden-Link führt ohne Session zum OIDC-Login und zurück; bei `user-token` leitet er auf
+    „Meine Verbindungen“ mit Eingabedialog weiter.
+  - „Meine Verbindungen“ listet bestehende Verbindungen und Server, die für einen **eigenen Key**
+    (`spec.user`) freigegeben sind; Server, die nur über eine Client-App mit delegiertem Token
+    erreicht werden, erscheinen erst mit Verbindung bzw. über den Link aus der Fehlermeldung.
+  - Die Authorize-URL wird nur gegen die SSRF-Regeln geprüft (Schema, Host-Regeln), nicht auf
+    denselben Host wie der Issuer.
+  - DCR-Ergebnisse gelten je (Server, Issuer, Callback-URL) statt je (Server, Issuer).
+  - `mcp_oauth_state` hat zusätzlich `scopes` (angefragte Scopes für die Verbindung);
+    `return_to` bleibt ungenutzt.
+  - Das Recht `self` ist keine eigene Rolle: Eine Session ohne Rolle darf nur die
+    `/me`-Routen; alle anderen antworten wie bisher mit `403`. Die Admin-Liste der Verbindungen
+    verlangt das Leserecht für Payloads auf globaler Ebene (globaler `admin`, `auditor`).
+  - `list_changed` einer nutzergebundenen Verbindung trägt die Upstream-Identität; der GET-Strom
+    einer Client-Session reicht es nur weiter, wenn der Aufrufer für diesen Server dieselbe
+    Identität auflöst (geteilte Verbindungen wie bisher an alle).
+  - **Nicht umgesetzt** (Folgetickets): URL-Elicitation (`elicitation/create`, `mode: url`; braucht
+    `2026-07-28` am Client-Endpunkt, K12), eingebautes Werkzeug `aigw__connections`, Lauf-Ereignis
+    `mcp.authorization_required`, Gauge `aigw_mcp_user_connections` (Zählung im Store vorhanden:
+    `count_mcp_user_tokens`).
+- **Nur gegen Mocks geprüft:** Mock-Authorization-Server (Discovery, PKCE, `iss`, Refresh mit
+  Rotation, Widerruf, DCR) und Mock-MCP-Server in `aigw-admin/tests/mcp_oauth_user.rs` (SQLite und
+  Postgres, inkl. Refresh genau einmal über zwei Instanzen) sowie Fake-IdP/-AS/-MCP im Browser-Test
+  `ui/e2e/tests/aigw155.spec.js`. Nicht gegen echte Anbieter (GitHub, Atlassian, Slack, Entra als
+  Authorization Server für `oauth2-user`) und nicht mit CIMD bei einem echten Authorization Server.
+
+## 18. Offene Fragen an den User
 
 Priorisiert, nur echte Entscheidungen:
 

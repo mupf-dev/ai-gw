@@ -7,6 +7,43 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **MCP-Upstream-Anmeldung je Nutzer per OAuth und eigenem Token** (AIGW-155, Stufe 4 aus
+  Konzept 20): Verfahren `oauth2-user` – das Gateway ist OAuth-Client (Discovery nach RFC 9728 am
+  MCP-Server inkl. `WWW-Authenticate: resource_metadata`, RFC 8414/OIDC, oder manuelle Endpunkte;
+  Client vorab registriert, per Client ID Metadata Document oder – nur mit
+  `mcp.auth.allow_dynamic_registration` – per DCR nach RFC 7591), Verbinden im Browser mit
+  Authorization Code + PKCE S256, `state`, `resource` (RFC 8707) und `iss`-Prüfung (RFC 9207);
+  Callback `/admin/auth/mcp/callback`, Einstieg `/admin/connect/{server}?profile=`. Verfahren
+  `user-token` – die Person hinterlegt ihr eigenes Token (optional mit `expiresDays`).
+  **Token-Speicher** je (Nutzer, Server, Profil) in `mcp_user_token` (Migration 0024,
+  AES-256-GCM mit dem Master-Key, AAD an Zeile/Nutzer/Server/Profil), RAM-Cache mit
+  Invalidierung (`NOTIFY aigw_mcp_token`), automatischer Refresh genau einmal über alle Instanzen
+  (DB-Lease), Backoff und `max_refresh_per_minute`, `invalid_grant` ⇒ abgelaufen, Widerruf nach
+  RFC 7009 beim Trennen; Löschen von Nutzer oder Server löscht die Tokens; nie im Export oder
+  Audit. Fehlt die Verbindung: Tool-Ergebnis `isError` mit `_meta.aigw = {code:
+  authorization_required | connection_expired | consent_required, server, connectUrl}` bzw.
+  JSON-RPC `-32007` mit `connectUrl`. **Self-Service:** `admin.auth.oidc.self_service` lässt
+  bekannte Nutzer ohne Rolle in die Admin-UI (nur „Meine Verbindungen“); Admin-API
+  `/admin/api/v1/me/mcp-connections` (Liste, Token hinterlegen, Trennen) und
+  `/admin/api/v1/mcp-connections` (Admins: Status, Widerruf), Discovery-Vorschau
+  `POST /admin/api/v1/mcp-servers/{name}/auth:discover`. Admin-UI: Seite „Meine Verbindungen“,
+  Profilformulare für beide Verfahren, Reiter „Verbindungen“, Zustand der Verbindung in „Wirksam
+  für …“. Audit `mcp-connection` ohne Tokenwerte. Neue Startwerte `mcp.auth.public_base_url`,
+  `state_ttl_secs`, `allow_dynamic_registration`. Nur gegen Mock-Authorization-Server geprüft.
+
+### Geändert
+
+- `entra-obo` erlaubt `fallback: oauth2-user:<profil>`: Ohne Entra-Token (Anmeldung per API-Key)
+  gilt die gespeicherte Verbindung des wirksamen Nutzers (Konzept 20 §6.3).
+- `…/list_changed` nutzergebundener Upstream-Verbindungen geht nur an Client-Sessions derselben
+  Upstream-Identität.
+- Request-Log: neue Spalte `request_log.mcp_auth` (Verfahren, Profil, Bindung, Art, wirksamer
+  Nutzer – den Nutzer sehen nur `admin`/`auditor`); Log-Explorer-API mit `mcpAuth`.
+- `oauth2-client-credentials` lehnt `client.registration: cimd|dcr` jetzt mit dem Hinweis „nur bei
+  oauth2-user“ ab.
+
 ## [0.8.0] – 2026-12-09
 
 ### Hinzugefügt

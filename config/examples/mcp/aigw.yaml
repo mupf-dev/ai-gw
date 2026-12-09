@@ -16,6 +16,11 @@ mcp:
       - scope_prefix: "api://11111111-2222-3333-4444-555555555555/"
         hosts: ["m365-mcp.example.org"]
     claims_challenge: http-401        # Claims-Challenge beim OBO: 401 insufficient_claims
+    # AIGW-155: oauth2-user/user-token – Callback, Verbinden-Links und CIMD unter dieser URL
+    # (Standard: Ursprung von admin.auth.oidc.redirect_url).
+    public_base_url: https://gateway.example.org
+    state_ttl_secs: 600               # Verbinden-Vorgang (state, PKCE) gültig
+    allow_dynamic_registration: false # client.registration: dcr nur mit true (nur YAML)
   # AIGW-156: Upstream-Verbindungen je Nutzer (entra-obo) und Sessions je Nutzer.
   upstream:
     max_identity_connections: 2000
