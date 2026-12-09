@@ -187,9 +187,11 @@ Profil, Nutzer) mit Grenzen und Leerlauf-Abbau, Client-Sessions sind an Key, wir
 Workload-Identität gebunden (fremdes Token mit derselben Session-ID → `404`). Stufe 4 (AIGW-155)
 ergänzt `oauth2-user` (Verbinden im Browser, Authorization Code + PKCE, Token-Speicher mit
 Refresh) und `user-token` (eigenes Token im Self-Service); fehlt die Verbindung, liefert der
-Aufruf einen Verbinden-Link (`connectUrl`). `entra-agent-id` folgt mit Stufe 5 aus
-[20-mcp-upstream-anmeldung.md](20-mcp-upstream-anmeldung.md). Grundsatz bleibt: Eingehende Tokens
-erreichen nie einen Upstream.
+Aufruf einen Verbinden-Link (`connectUrl`). Stufe 5 (AIGW-157) ergänzt `entra-agent-id` (Gateway
+als Agent-Host mit dem Credential eines Agent Identity Blueprints, nur per YAML-Opt-in; Token **als**
+Agent, autonom oder im Auftrag des Nutzers) und die Ebene `agent` für Freigaben und Bindungen
+(Konzept [20 §18](20-mcp-upstream-anmeldung.md)). Grundsatz bleibt: Eingehende Tokens erreichen nie
+einen Upstream.
 
 **Eingebauter Server (`transport: builtin`, AIGW-133):** Name `aigw`, URL `builtin:aigw`;
 das Gateway führt seine Werkzeuge (`web_fetch`) selbst aus – ohne Verbindung und Pool, aber mit

@@ -412,6 +412,19 @@ MCP-Seite (globaler Admin, Auditor): Nutzer, Server/Profil, Verfahren, Zustand, 
 |---|---|---|
 | ![](ux/echt-mcp-oauth2-user-profil-hell-desktop.png) | ![](ux/echt-meine-verbindungen-hell-desktop.png) | ![](ux/echt-mcp-verbindungen-hell-desktop.png) |
 
+AIGW-157 (Konzept 20 §14/§18, Stufe 5): Formular für `entra-agent-id` – Warnhinweis „Gateway als Agent-Host, nur mit
+Freigabe in `mcp.auth.agent_blueprints`“, Modus (`app`/`obo`), Aussteller, Agent-Identitäten (je Zeile, Positivliste),
+Anmeldung des Blueprints bei Entra (Managed Identity als FIC empfohlen, Zertifikat, Client-Secret nur zum Testen,
+Workload Identity), erlaubte Zielgruppen nur bei `obo`, Scope (bei `app` genau einer mit `/.default`). Freigabe- und
+Bindungsformular haben die Ebene **Agent** (Ziel `aussteller/kennung`, Vorschläge aus den Workload-Identitäten der Keys,
+Prüfung „GUID klein“, bei Freigaben kein Modus). *Wirksam für …* hat das Feld „Agent“; das Ergebnis zeigt den Agenten als
+Badge, „als Agent <id>“ und die Einschränkung durch die Agent-Freigabe je Tool („Einschränkung Agent“). Die Zeitleiste
+eines Laufs zeigt das Ereignis „Anmeldung nötig“ (`mcp.authorization_required`).
+
+| Profil `entra-agent-id` | Wirksam für … (mit Agent) |
+|---|---|
+| ![](ux/echt-mcp-agent-profil-hell-desktop.png) | ![](ux/echt-mcp-wirksam-agent-hell-desktop.png) |
+
 **Feldgenaue Fehler.** Die Admin-API stellt bei Validierungsfehlern das Feld der Meldung voran (`scope.target: …`,
 `url: …`, `settings.headers.x: …`, `tools: …`); `problemField` in `lib/admin/errors.svelte.ts` zerlegt das, und
 `handleError(…, { field })` zeigt die Meldung am betroffenen Feld statt im Formularkopf. Meldungen der Plugin-Registry
@@ -492,7 +505,7 @@ der Leerzustand nennt die Orte, an denen Budgets angelegt werden.
 | Guardrails & Plugins | `/guardrails` | Plugin-Bindungen je Ebene mit Steuerfeldern, wirksamem Fehlermodus, Formularen je Plugin, Testlauf und Kettenvorschau; Standard-Profile mit Diff und Anwenden | **echt** (AIGW-52, AIGW-86) |
 | Tools | `/tools` | Tool-Inventar (Name, Art, Herkunft/MCP-Server, Gateway-MCP, Client, Team/Key, Anfragen/Aufrufe/blockiert, zuletzt gesehen) mit Filtern (Status inkl. geändert/verdächtig, Herkunft, Client, Team), Badges „geändert“/„verdächtig“, Aktionen Freigeben/Sperren je Ebene (global, Organisation, Team, Key; entfernen oder ablehnen), Änderung bestätigen; Detail-Sheet mit Beschreibung, Schema, Hash-Verlauf, passenden Richtlinien; Reiter „Richtlinien“ (CRUD `ToolPolicy`) | **echt** (AIGW-87) |
 | Cache | `/cache` | Exakt/semantisch, Trefferquote, Ersparnis, TTL-Regeln, Vektorindex, gezieltes Leeren | geplant |
-| MCP-Server | `/mcp` | MCP-Server registrieren/bearbeiten (Anmeldeprofile static/OAuth/Entra/Managed Identity, Altweg per Secret-Verweis), Verbindungszustand, Freigaben je Ebene (global/Organisation/Team/Key, erteilt/Obergrenze) mit Tool-Mustern, Bindungen (Organisation/Team/Key → Profil), „Wirksam für …“ mit Anmeldung, Nutzer und Zustand der Verbindung, Profile `entra-obo`/`oauth2-user`/`user-token`, Reiter Verbindungen | **echt** (AIGW-52, AIGW-153, AIGW-154, AIGW-156, AIGW-155) |
+| MCP-Server | `/mcp` | MCP-Server registrieren/bearbeiten (Anmeldeprofile static/OAuth/Entra/Managed Identity, Altweg per Secret-Verweis), Verbindungszustand, Freigaben je Ebene (global/Organisation/Team/Key, erteilt/Obergrenze) mit Tool-Mustern, Bindungen (Organisation/Team/Key → Profil), „Wirksam für …“ mit Anmeldung, Nutzer und Zustand der Verbindung, Profile `entra-obo`/`oauth2-user`/`user-token`/`entra-agent-id`, Ebene Agent, Reiter Verbindungen | **echt** (AIGW-52, AIGW-153, AIGW-154, AIGW-156, AIGW-155, AIGW-157) |
 | Meine Verbindungen | `/connections` | Eigene Verbindungen je Server/Profil (OAuth verbinden, Token hinterlegen, trennen); einzige Seite für Self-Service-Nutzer | **echt** (AIGW-155) |
 | Logs | `/logs` | Request-Explorer mit Filtern, Detail-Sheet (Versuche, Guardrails, Trace-Link, Payload) | **echt** (AIGW-77) |
 | Läufe | `/runs`, `/runs/{id}` | Agentenläufe: Suche (Auslöser-Bezug, Agent, Subjekt, Key), Filter Zustand/Flags/Zeitraum, Flags als Badges, Sperren und Not-Aus mit Bestätigung; Detail mit Zeitleiste (farbig nach Art, Filter, Sprung zum Log-Detail, Taint-Quellen, Export NDJSON/JSON) – Mock-Daten in `lib/mock/runs.ts` | **echt** (AIGW-139) |
