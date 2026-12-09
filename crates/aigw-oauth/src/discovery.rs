@@ -254,7 +254,11 @@ pub fn parse_bearer_challenge(header: &str) -> Option<BearerChallenge> {
         let Some((name, after)) = s.split_once('=') else {
             break;
         };
-        let name = name.trim().trim_start_matches(',').trim().to_ascii_lowercase();
+        let name = name
+            .trim()
+            .trim_start_matches(',')
+            .trim()
+            .to_ascii_lowercase();
         let after = after.trim_start();
         let (value, tail) = if let Some(q) = after.strip_prefix('"') {
             let mut v = String::new();
@@ -340,13 +344,20 @@ pub async fn resource_metadata(
                 )));
             }
             None => servers.first().copied().ok_or_else(|| {
-                TokenError::auth("Discovery: authorization_servers fehlt im Protected-Resource-Dokument")
+                TokenError::auth(
+                    "Discovery: authorization_servers fehlt im Protected-Resource-Dokument",
+                )
             })?,
         };
         let scopes_supported = doc
             .get("scopes_supported")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
             .unwrap_or_default();
         return Ok(ResourceMetadata {
             authorization_server: chosen.to_owned(),
@@ -414,7 +425,13 @@ mod tests {
         assert_eq!(c.scope.as_deref(), Some("files:read files:write"));
         assert_eq!(c.error.as_deref(), Some("insufficient_scope"));
         assert!(parse_bearer_challenge("Basic realm=x").is_none());
-        assert!(same_resource("HTTPS://MCP.example.com/mcp/", "https://mcp.example.com/mcp"));
-        assert!(!same_resource("https://mcp.example.com/a", "https://mcp.example.com/b"));
+        assert!(same_resource(
+            "HTTPS://MCP.example.com/mcp/",
+            "https://mcp.example.com/mcp"
+        ));
+        assert!(!same_resource(
+            "https://mcp.example.com/a",
+            "https://mcp.example.com/b"
+        ));
     }
 }

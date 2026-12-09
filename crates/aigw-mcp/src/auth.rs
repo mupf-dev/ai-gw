@@ -1087,9 +1087,7 @@ impl UpstreamAuth {
         let challenge = www_authenticate.and_then(aigw_oauth::discovery::parse_bearer_challenge);
         let reason = match status {
             401 => "upstream_unauthorized",
-            403 if challenge
-                .as_ref()
-                .and_then(|c| c.error.as_deref())
+            403 if challenge.as_ref().and_then(|c| c.error.as_deref())
                 == Some("insufficient_scope") =>
             {
                 "insufficient_scope"
@@ -1923,8 +1921,10 @@ mod tests {
         assert_eq!(c.reason, Some("user_required"));
         assert_eq!(c.method, "oauth2-user");
         // user-token über eine Bindung: Identität je Nutzer.
-        let mut snap = Snapshot::default();
-        snap.mcp_credential_bindings = vec![binding("p", "m365", ScopeLevel::ApiKey, "k9", "pat")];
+        let snap = Snapshot {
+            mcp_credential_bindings: vec![binding("p", "m365", ScopeLevel::ApiKey, "k9", "pat")],
+            ..Snapshot::default()
+        };
         let c = resolve(
             &snap,
             &ctx,

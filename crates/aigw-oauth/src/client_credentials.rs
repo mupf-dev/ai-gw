@@ -119,7 +119,13 @@ impl ClientCredentials {
             body.push_str("&resource=");
             body.push_str(&uri_encode(r, false));
         }
-        let header = apply_client_auth(&mut body, &self.client_id, &self.auth, token_endpoint, post_only)?;
+        let header = apply_client_auth(
+            &mut body,
+            &self.client_id,
+            &self.auth,
+            token_endpoint,
+            post_only,
+        )?;
         post_token_form_with(client, token_endpoint, body, header).await
     }
 }

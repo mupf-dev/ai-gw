@@ -1169,9 +1169,11 @@ pub(crate) async fn effective_mcp_server(
     );
     let mut auth = auth;
     // AIGW-155: Zustand der gespeicherten Verbindung des Nutzers (nur Metadaten).
-    if let (Some(u), Some(profile), "oauth2-user" | "user-token") =
-        (q.user.as_deref(), auth.profile.clone(), auth.method.as_str())
-    {
+    if let (Some(u), Some(profile), "oauth2-user" | "user-token") = (
+        q.user.as_deref(),
+        auth.profile.clone(),
+        auth.method.as_str(),
+    ) {
         let rows = st
             .store
             .list_mcp_user_tokens(&aigw_store::mcp_tokens::McpUserTokenQuery {
@@ -1180,13 +1182,10 @@ pub(crate) async fn effective_mcp_server(
                 status: None,
             })
             .await?;
-        auth.connection = Some(
-            rows.iter()
-                .find(|r| r.profile == profile)
-                .map_or(crate::mcp_connections::McpUserConnectionState::NotConnected, |r| {
-                    r.status.into()
-                }),
-        );
+        auth.connection = Some(rows.iter().find(|r| r.profile == profile).map_or(
+            crate::mcp_connections::McpUserConnectionState::NotConnected,
+            |r| r.status.into(),
+        ));
     }
     let body = McpEffective {
         server_allowed: access.server_allowed(&name),

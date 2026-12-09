@@ -543,7 +543,12 @@ impl RequestLogRow {
                     .transpose()?,
             ),
             Val::uuid_text(self.run_id.as_deref(), "request_log.run_id")?,
-            Val::Json(self.mcp_auth.as_ref().map(serde_json::to_value).transpose()?),
+            Val::Json(
+                self.mcp_auth
+                    .as_ref()
+                    .map(serde_json::to_value)
+                    .transpose()?,
+            ),
         ])
     }
 }

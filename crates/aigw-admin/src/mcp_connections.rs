@@ -88,7 +88,8 @@ fn now_ms() -> i64 {
 
 fn rfc3339(ms: Option<i64>) -> Option<String> {
     let t = time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms?) * 1_000_000).ok()?;
-    t.format(&time::format_description::well_known::Rfc3339).ok()
+    t.format(&time::format_description::well_known::Rfc3339)
+        .ok()
 }
 
 fn sha256_hex(s: &str) -> String {
@@ -299,7 +300,13 @@ impl McpConnections {
         c.insert(key, e);
     }
 
-    async fn audit(&self, actor: &str, action: &str, row: &McpUserTokenRow, extra: serde_json::Value) {
+    async fn audit(
+        &self,
+        actor: &str,
+        action: &str,
+        row: &McpUserTokenRow,
+        extra: serde_json::Value,
+    ) {
         let mut details = serde_json::json!({
             "user": row.user,
             "server": row.server,
@@ -417,7 +424,11 @@ impl McpConnections {
                 .clone()
                 .ok_or_else(|| flow("auth_misconfigured", "issuer fehlt"))?,
             _ => {
-                let challenge = if probe { self.probe(server_url).await } else { None };
+                let challenge = if probe {
+                    self.probe(server_url).await
+                } else {
+                    None
+                };
                 let meta_url = challenge.as_ref().and_then(|c| c.resource_metadata.clone());
                 if let Some(u) = &meta_url {
                     self.check("resource_metadata", u)?;
@@ -512,7 +523,10 @@ impl McpConnections {
                 }
                 Ok(CodeClient {
                     client_id: self.cimd_url().ok_or_else(|| {
-                        flow("auth_misconfigured", "mcp.auth.public_base_url fehlt (CIMD)")
+                        flow(
+                            "auth_misconfigured",
+                            "mcp.auth.public_base_url fehlt (CIMD)",
+                        )
                     })?,
                     auth: ClientAuth::None,
                     post_only: false,
@@ -539,13 +553,17 @@ impl McpConnections {
                     .map_err(|e| flow("internal", e.to_string()))?;
                 let now = now_ms();
                 let usable = stored.filter(|s| {
-                    s.secret_expires_at.is_none_or(|t| t == 0 || t > now + 60_000)
+                    s.secret_expires_at
+                        .is_none_or(|t| t == 0 || t > now + 60_000)
                 });
                 let row = match usable {
                     Some(r) => r,
                     None if register => {
                         let endpoint = ep.registration.clone().ok_or_else(|| {
-                            flow("dcr_unsupported", "Authorization Server ohne registration_endpoint")
+                            flow(
+                                "dcr_unsupported",
+                                "Authorization Server ohne registration_endpoint",
+                            )
                         })?;
                         self.check("registration_endpoint", &endpoint)?;
                         let uri = endpoint
@@ -573,7 +591,9 @@ impl McpConnections {
                                 .map(|t| i64::try_from(t).unwrap_or(i64::MAX).saturating_mul(1000)),
                         };
                         self.store
-                            .put_mcp_oauth_client(keyring, server_id, &ep.issuer, &redirect, &row, now)
+                            .put_mcp_oauth_client(
+                                keyring, server_id, &ep.issuer, &redirect, &row, now,
+                            )
                             .await
                             .map_err(|e| flow("internal", e.to_string()))?;
                         row
@@ -609,9 +629,9 @@ impl McpConnections {
 
     fn fail_backoff(&self, id: Id) {
         let mut b = self.backoff.lock().unwrap_or_else(PoisonError::into_inner);
-        let next = b
-            .get(&id)
-            .map_or(Duration::from_secs(1), |(_, d)| (*d * 2).min(Duration::from_secs(300)));
+        let next = b.get(&id).map_or(Duration::from_secs(1), |(_, d)| {
+            (*d * 2).min(Duration::from_secs(300))
+        });
         b.insert(id, (Instant::now() + next, next));
     }
 
@@ -718,9 +738,7 @@ impl McpConnections {
                 return Err(UserTokenError::Expired);
             }
             (McpAuth::UserToken(_), exp) => (secret.access(), exp.unwrap_or(i64::MAX)),
-            (McpAuth::OAuth2User(_), exp)
-                if !forced && exp.is_none_or(|e| e - skew > now) =>
-            {
+            (McpAuth::OAuth2User(_), exp) if !forced && exp.is_none_or(|e| e - skew > now) => {
                 (secret.access(), exp.map_or(i64::MAX, |e| e - skew))
             }
             (McpAuth::OAuth2User(a), _) => self.refresh(req, a, &row, &secret).await?,
@@ -778,7 +796,9 @@ impl McpConnections {
         {
             // Eine andere Instanz (bzw. Anfrage) erneuert gerade: auf den neuen Stand warten.
             let started = Instant::now();
-            while started.elapsed() < Duration::from_millis(u64::try_from(LEASE_MS).unwrap_or(30_000)) {
+            while started.elapsed()
+                < Duration::from_millis(u64::try_from(LEASE_MS).unwrap_or(30_000))
+            {
                 tokio::time::sleep(Duration::from_millis(150)).await;
                 let Some((r, s)) = self
                     .store
@@ -842,9 +862,9 @@ impl McpConnections {
         match result {
             Ok(set) => {
                 self.clear_backoff(row.id);
-                let exp = set.expires_in.map(|d| {
-                    now + i64::try_from(d.as_millis()).unwrap_or(i64::MAX / 2)
-                });
+                let exp = set
+                    .expires_in
+                    .map(|d| now + i64::try_from(d.as_millis()).unwrap_or(i64::MAX / 2));
                 let new = McpTokenSecret {
                     access_token: set.access_token.expose().to_owned(),
                     // Rotierende Refresh-Tokens: neues übernehmen, sonst das alte behalten.
@@ -964,7 +984,10 @@ impl McpConnections {
         }
         let pkce = ac::Pkce::generate().map_err(|e| flow("internal", e.message().to_owned()))?;
         let state = ac::random_token().map_err(|e| flow("internal", e.message().to_owned()))?;
-        let resource = a.resource.clone().unwrap_or_else(|| ctx.server.spec.url.clone());
+        let resource = a
+            .resource
+            .clone()
+            .unwrap_or_else(|| ctx.server.spec.url.clone());
         let url = ac::authorize_url(&ac::AuthorizeRequest {
             endpoint: &authorize,
             client_id: &client.client_id,
@@ -1040,7 +1063,10 @@ impl McpConnections {
             return Err(flow("unknown_profile", "Profil nicht mehr vorhanden"));
         };
         if aigw_core::mcp_auth::connection_fingerprint(auth) != st.config_hash {
-            return Err(flow("profile_changed", "Profil wurde während des Verbindens geändert"));
+            return Err(flow(
+                "profile_changed",
+                "Profil wurde während des Verbindens geändert",
+            ));
         }
         let ep = self
             .endpoints(a, &ctx.server.spec.url, Some(&st.issuer), false)
@@ -1049,7 +1075,10 @@ impl McpConnections {
         // ankündigt.
         match iss {
             Some(i) if i != st.issuer => {
-                return Err(flow("iss_mismatch", "iss passt nicht zum Authorization Server"));
+                return Err(flow(
+                    "iss_mismatch",
+                    "iss passt nicht zum Authorization Server",
+                ));
             }
             None if ep.iss_supported => {
                 return Err(flow("iss_missing", "iss fehlt in der Antwort (RFC 9207)"));
@@ -1060,7 +1089,10 @@ impl McpConnections {
             .client(a, ctx.server.id, &ep, &|r| Self::secret_of(&snap, r), false)
             .await?;
         if client.client_id != st.client_id {
-            return Err(flow("profile_changed", "Client wurde während des Verbindens geändert"));
+            return Err(flow(
+                "profile_changed",
+                "Client wurde während des Verbindens geändert",
+            ));
         }
         let redirect = self
             .redirect_uri()
@@ -1069,7 +1101,10 @@ impl McpConnections {
             .token
             .parse()
             .map_err(|_| flow("auth_misconfigured", "token_endpoint ungültig"))?;
-        let resource = a.resource.clone().unwrap_or_else(|| ctx.server.spec.url.clone());
+        let resource = a
+            .resource
+            .clone()
+            .unwrap_or_else(|| ctx.server.spec.url.clone());
         let set = ac::exchange_code(
             &self.http,
             &uri,
@@ -1080,7 +1115,12 @@ impl McpConnections {
             Some(&resource),
         )
         .await
-        .map_err(|e| flow("token", format!("Code-Tausch abgelehnt ({})", e.outcome.as_str())))?;
+        .map_err(|e| {
+            flow(
+                "token",
+                format!("Code-Tausch abgelehnt ({})", e.outcome.as_str()),
+            )
+        })?;
         let now = now_ms();
         let row = self
             .store
@@ -1671,7 +1711,9 @@ pub(crate) async fn my_connections(
         let name = &ctx.server.metadata.name;
         let granted = accesses.iter().any(|a| a.server_allowed(name));
         for (profile, auth) in stored_profiles(&ctx.server.spec) {
-            let row = rows.iter().find(|r| r.server == *name && r.profile == profile);
+            let row = rows
+                .iter()
+                .find(|r| r.server == *name && r.profile == profile);
             if row.is_none() && !granted {
                 continue;
             }
@@ -1696,7 +1738,10 @@ pub(crate) async fn my_connections(
     }
     // Verbindungen zu Profilen, die es nicht mehr gibt, bleiben sichtbar (trennbar).
     for r in &rows {
-        if !items.iter().any(|i| i.server == r.server && i.profile == r.profile) {
+        if !items
+            .iter()
+            .any(|i| i.server == r.server && i.profile == r.profile)
+        {
             items.push(MyMcpConnection {
                 server: r.server.clone(),
                 profile: r.profile.clone(),
@@ -1742,15 +1787,11 @@ pub(crate) async fn put_my_token(
     let profile = q.profile.unwrap_or_else(|| DEFAULT_PROFILE.to_owned());
     let svc = service(&st)?;
     let user = session_user(&p)?;
-    let keyring = svc
-        .keyring
-        .as_deref()
-        .ok_or_else(|| Problem::conflict("Kein Master-Key – Tokens können nicht gespeichert werden"))?;
+    let keyring = svc.keyring.as_deref().ok_or_else(|| {
+        Problem::conflict("Kein Master-Key – Tokens können nicht gespeichert werden")
+    })?;
     let token = body.token.trim();
-    if token.is_empty()
-        || token.len() > MAX_USER_TOKEN
-        || token.chars().any(char::is_control)
-    {
+    if token.is_empty() || token.len() > MAX_USER_TOKEN || token.chars().any(char::is_control) {
         return Err(Problem::invalid(format!(
             "token: 1–{MAX_USER_TOKEN} Zeichen ohne Steuerzeichen"
         )));
@@ -1781,9 +1822,7 @@ pub(crate) async fn put_my_token(
                 client_id: None,
                 scopes: None,
                 config_hash: aigw_core::mcp_auth::connection_fingerprint(auth),
-                access_expires_at: u
-                    .expires_days
-                    .map(|d| now + i64::from(d) * 86_400_000),
+                access_expires_at: u.expires_days.map(|d| now + i64::from(d) * 86_400_000),
                 secret: McpTokenSecret {
                     access_token: token.to_owned(),
                     refresh_token: None,
@@ -1855,10 +1894,9 @@ pub(crate) async fn list_connections(
     p.require_on(Permission::ReadPayload, &Target::Global)?;
     let status = match q.status.as_deref() {
         None => None,
-        Some(s) => Some(
-            McpConnectionStatus::parse(s)
-                .ok_or_else(|| Problem::bad_request("status: connected, expired, revoked, needs-consent"))?,
-        ),
+        Some(s) => Some(McpConnectionStatus::parse(s).ok_or_else(|| {
+            Problem::bad_request("status: connected, expired, revoked, needs-consent")
+        })?),
     };
     let rows = st
         .store
@@ -1910,7 +1948,12 @@ pub(crate) async fn revoke_connection(
         .ok_or_else(|| Problem::not_found("Verbindung nicht gefunden"))?;
     svc.revoke_remote(&row, &secret).await;
     st.store
-        .set_mcp_user_token_status(row.id, McpConnectionStatus::Revoked, Some("admin_revoke"), now_ms())
+        .set_mcp_user_token_status(
+            row.id,
+            McpConnectionStatus::Revoked,
+            Some("admin_revoke"),
+            now_ms(),
+        )
         .await?;
     svc.forget(row.id);
     svc.audit(&p.subject, "admin-revoke", &row, serde_json::json!({}))
@@ -2015,8 +2058,10 @@ pub(crate) async fn cimd(State(st): St) -> Result<Response, Problem> {
         "token_endpoint_auth_method": "none",
     }))
     .into_response();
-    res.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=300"));
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=300"),
+    );
     Ok(res)
 }
 
@@ -2043,7 +2088,10 @@ pub(crate) fn router() -> Router<AdminState> {
             put(put_my_token),
         )
         .route("/admin/api/v1/mcp-connections", get(list_connections))
-        .route("/admin/api/v1/mcp-connections/{id}", delete(revoke_connection))
+        .route(
+            "/admin/api/v1/mcp-connections/{id}",
+            delete(revoke_connection),
+        )
         .route(
             "/admin/api/v1/mcp-servers/{name}/auth:discover",
             post(discover),

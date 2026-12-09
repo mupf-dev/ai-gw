@@ -143,7 +143,12 @@ impl Idp {
         );
         let mut sig = vec![0u8; self.key.public_modulus_len()];
         self.key
-            .sign(&RSA_PKCS1_SHA256, &SystemRandom::new(), input.as_bytes(), &mut sig)
+            .sign(
+                &RSA_PKCS1_SHA256,
+                &SystemRandom::new(),
+                input.as_bytes(),
+                &mut sig,
+            )
             .unwrap();
         format!("{input}.{}", b64(&sig))
     }
@@ -151,16 +156,20 @@ impl Idp {
 
 async fn idp_discovery(State(idp): State<Arc<Idp>>) -> Json<Value> {
     let i = &idp.issuer;
-    Json(json!({"issuer": i, "authorization_endpoint": format!("{i}/authorize"),
+    Json(
+        json!({"issuer": i, "authorization_endpoint": format!("{i}/authorize"),
         "token_endpoint": format!("{i}/token"), "jwks_uri": format!("{i}/jwks"),
         "response_types_supported": ["code"], "code_challenge_methods_supported": ["S256"],
-        "id_token_signing_alg_values_supported": ["RS256"]}))
+        "id_token_signing_alg_values_supported": ["RS256"]}),
+    )
 }
 
 async fn idp_jwks(State(idp): State<Arc<Idp>>) -> Json<Value> {
     let (n, e) = rsa_components(idp.key.public_key().as_ref());
-    Json(json!({"keys": [{"kty": "RSA", "kid": "k1", "use": "sig", "alg": "RS256",
-        "n": b64(n), "e": b64(e)}]}))
+    Json(
+        json!({"keys": [{"kty": "RSA", "kid": "k1", "use": "sig", "alg": "RS256",
+        "n": b64(n), "e": b64(e)}]}),
+    )
 }
 
 async fn idp_authorize(
@@ -182,15 +191,20 @@ async fn idp_authorize(
 
 async fn idp_token(State(idp): State<Arc<Idp>>, body: Bytes) -> Response {
     let f = form(&body);
-    let Some((nonce, challenge, (sub, groups))) =
-        idp.codes.lock().unwrap().remove(&f["code"])
+    let Some((nonce, challenge, (sub, groups))) = idp.codes.lock().unwrap().remove(&f["code"])
     else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "invalid_grant"}))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "invalid_grant"})),
+        )
+            .into_response();
     };
     let v = b64(digest::digest(&digest::SHA256, f["code_verifier"].as_bytes()).as_ref());
     assert_eq!(v, challenge);
-    Json(json!({"access_token": "x", "token_type": "Bearer", "expires_in": 300,
-        "id_token": idp.id_token(&nonce, &sub, &groups)}))
+    Json(
+        json!({"access_token": "x", "token_type": "Bearer", "expires_in": 300,
+        "id_token": idp.id_token(&nonce, &sub, &groups)}),
+    )
     .into_response()
 }
 
@@ -246,16 +260,21 @@ fn client_ok(headers: &HeaderMap) -> bool {
 
 async fn as_metadata(State(a): State<Arc<As>>) -> Json<Value> {
     let i = a.issuer();
-    Json(json!({"issuer": i, "authorization_endpoint": format!("{i}/authorize"),
+    Json(
+        json!({"issuer": i, "authorization_endpoint": format!("{i}/authorize"),
         "token_endpoint": format!("{i}/token"), "revocation_endpoint": format!("{i}/revoke"),
         "registration_endpoint": format!("{i}/register"),
         "code_challenge_methods_supported": ["S256"],
         "authorization_response_iss_parameter_supported": true,
         "scopes_supported": ["repo", "offline_access"],
-        "token_endpoint_auth_methods_supported": ["client_secret_basic"]}))
+        "token_endpoint_auth_methods_supported": ["client_secret_basic"]}),
+    )
 }
 
-async fn as_authorize(State(a): State<Arc<As>>, Query(q): Query<HashMap<String, String>>) -> Response {
+async fn as_authorize(
+    State(a): State<Arc<As>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     a.authorize_queries.lock().unwrap().push(q.clone());
     assert_eq!(q["response_type"], "code");
     assert_eq!(q["code_challenge_method"], "S256");
@@ -284,7 +303,11 @@ async fn as_token(State(a): State<Arc<As>>, headers: HeaderMap, body: Bytes) -> 
     a.token_forms.lock().unwrap().push(f.clone());
     let bad = |e: &str| (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response();
     if !client_ok(&headers) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({"error": "invalid_client"}))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "invalid_client"})),
+        )
+            .into_response();
     }
     match f.get("grant_type").map(String::as_str) {
         Some("authorization_code") => {
@@ -292,7 +315,8 @@ async fn as_token(State(a): State<Arc<As>>, headers: HeaderMap, body: Bytes) -> 
                 return bad("invalid_grant");
             };
             let v = b64(digest::digest(&digest::SHA256, f["code_verifier"].as_bytes()).as_ref());
-            if v != g["challenge"] || f.get("redirect_uri").map(String::as_str) != g["redirect"].as_str()
+            if v != g["challenge"]
+                || f.get("redirect_uri").map(String::as_str) != g["redirect"].as_str()
                 || f.get("resource").map(String::as_str) != g["resource"].as_str()
             {
                 return bad("invalid_grant");
@@ -325,8 +349,16 @@ async fn as_revoke(State(a): State<Arc<As>>, headers: HeaderMap, body: Bytes) ->
 
 async fn as_register(State(a): State<Arc<As>>, Json(v): Json<Value>) -> Response {
     a.registrations.fetch_add(1, Ordering::SeqCst);
-    assert_eq!(v["grant_types"], json!(["authorization_code", "refresh_token"]));
-    assert!(v["redirect_uris"][0].as_str().unwrap().ends_with("/admin/auth/mcp/callback"));
+    assert_eq!(
+        v["grant_types"],
+        json!(["authorization_code", "refresh_token"])
+    );
+    assert!(
+        v["redirect_uris"][0]
+            .as_str()
+            .unwrap()
+            .ends_with("/admin/auth/mcp/callback")
+    );
     (
         StatusCode::CREATED,
         Json(json!({"client_id": "dyn-1", "client_secret": "dyn-secret",
@@ -346,8 +378,10 @@ struct Mcp {
 }
 
 async fn mcp_prm(State(m): State<Arc<Mcp>>) -> Json<Value> {
-    Json(json!({"resource": format!("{}/mcp", m.base.lock().unwrap()),
-        "authorization_servers": [*m.issuer.lock().unwrap()], "scopes_supported": ["repo"]}))
+    Json(
+        json!({"resource": format!("{}/mcp", m.base.lock().unwrap()),
+        "authorization_servers": [*m.issuer.lock().unwrap()], "scopes_supported": ["repo"]}),
+    )
 }
 
 async fn mcp_post(State(m): State<Arc<Mcp>>, headers: HeaderMap, body: Bytes) -> Response {
@@ -393,8 +427,10 @@ async fn mcp_post(State(m): State<Arc<Mcp>>, headers: HeaderMap, body: Bytes) ->
     };
     let mut res = Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response();
     if msg["method"] == "initialize" {
-        res.headers_mut()
-            .insert("mcp-session-id", format!("s-{}", new_id().simple()).parse().unwrap());
+        res.headers_mut().insert(
+            "mcp-session-id",
+            format!("s-{}", new_id().simple()).parse().unwrap(),
+        );
     }
     res
 }
@@ -493,7 +529,9 @@ async fn send(method: Method, url: &str, headers: &[(&str, &str)], body: Option<
     for (k, v) in headers {
         req = req.header(*k, *v);
     }
-    if matches!(method, Method::PUT | Method::DELETE) && !headers.iter().any(|(k, _)| *k == "if-match") {
+    if matches!(method, Method::PUT | Method::DELETE)
+        && !headers.iter().any(|(k, _)| *k == "if-match")
+    {
         req = req.header("if-match", "*");
     }
     let body = match body {
@@ -503,7 +541,10 @@ async fn send(method: Method, url: &str, headers: &[(&str, &str)], body: Option<
         }
         None => Bytes::new(),
     };
-    let res = client.request(req.body(Full::new(body)).unwrap()).await.unwrap();
+    let res = client
+        .request(req.body(Full::new(body)).unwrap())
+        .await
+        .unwrap();
     let status = res.status();
     let headers = res.headers().clone();
     let body = res.into_body().collect().await.unwrap().to_bytes();
@@ -582,9 +623,8 @@ impl Gw {
         };
         let (master, _) = MasterKey::generate().unwrap();
         let keyring = Arc::new(Keyring::new(master));
-        let snapshot = SnapshotHandle::new(
-            aigw_store::load_snapshot(&store, &keyring).await.unwrap(),
-        );
+        let snapshot =
+            SnapshotHandle::new(aigw_store::load_snapshot(&store, &keyring).await.unwrap());
         let mcfg = mcp_config(&base);
         let svc = Arc::new(
             McpConnections::new(
@@ -659,9 +699,14 @@ impl Gw {
 
     async fn login(&self, idp: &Idp, sub: &str, groups: &[&str]) -> Session {
         *idp.next.lock().unwrap() = (sub.into(), groups.iter().map(|g| (*g).to_owned()).collect());
-        let r = send(Method::GET, &self.url("/admin/auth/login?returnTo=/admin/connections"), &[], None)
-            .await
-            .expect(StatusCode::SEE_OTHER);
+        let r = send(
+            Method::GET,
+            &self.url("/admin/auth/login?returnTo=/admin/connections"),
+            &[],
+            None,
+        )
+        .await
+        .expect(StatusCode::SEE_OTHER);
         let (login, _) = r.cookie("__Host-aigw-login").unwrap();
         let back = send(Method::GET, &r.location(), &[], None).await.location();
         let cb = send(
@@ -678,7 +723,11 @@ impl Gw {
             cookie: sid,
             csrf: String::new(),
         };
-        let info = self.sess(&s, Method::GET, "/session", None).await.expect(StatusCode::OK).json();
+        let info = self
+            .sess(&s, Method::GET, "/session", None)
+            .await
+            .expect(StatusCode::OK)
+            .json();
         s.csrf = info["csrfToken"].as_str().unwrap().to_owned();
         s
     }
@@ -700,9 +749,9 @@ impl Gw {
         )
         .await
         .expect(StatusCode::SEE_OTHER);
-        let (state, full) = r.cookie("__Host-aigw-mcp-connect").unwrap_or_else(|| {
-            panic!("kein Verbinden-Cookie, Location {}", r.location())
-        });
+        let (state, full) = r
+            .cookie("__Host-aigw-mcp-connect")
+            .unwrap_or_else(|| panic!("kein Verbinden-Cookie, Location {}", r.location()));
         for part in ["HttpOnly", "Secure", "SameSite=Lax", "Path=/;"] {
             assert!(full.contains(part), "{full}");
         }
@@ -710,7 +759,10 @@ impl Gw {
     }
 
     async fn callback(&self, s: &Session, back: &str, state_cookie: &str) -> String {
-        assert!(back.starts_with(&self.url("/admin/auth/mcp/callback?")), "{back}");
+        assert!(
+            back.starts_with(&self.url("/admin/auth/mcp/callback?")),
+            "{back}"
+        );
         let cookie = format!(
             "__Host-aigw-session={}; __Host-aigw-mcp-connect={state_cookie}",
             s.cookie
@@ -718,17 +770,28 @@ impl Gw {
         let cb = send(Method::GET, back, &[("cookie", &cookie)], None)
             .await
             .expect(StatusCode::SEE_OTHER);
-        assert!(cb.cookie("__Host-aigw-mcp-connect").unwrap().1.contains("Max-Age=0"));
+        assert!(
+            cb.cookie("__Host-aigw-mcp-connect")
+                .unwrap()
+                .1
+                .contains("Max-Age=0")
+        );
         cb.location()
     }
 
     async fn count(&self, sql: &str) -> i64 {
         if self.db_url.starts_with("sqlite:") {
             let p = sqlx::SqlitePool::connect(&self.db_url).await.unwrap();
-            sqlx::query_scalar(AssertSqlSafe(sql.to_owned())).fetch_one(&p).await.unwrap()
+            sqlx::query_scalar(AssertSqlSafe(sql.to_owned()))
+                .fetch_one(&p)
+                .await
+                .unwrap()
         } else {
             let p = sqlx::PgPool::connect(&self.db_url).await.unwrap();
-            sqlx::query_scalar(AssertSqlSafe(sql.to_owned())).fetch_one(&p).await.unwrap()
+            sqlx::query_scalar(AssertSqlSafe(sql.to_owned()))
+                .fetch_one(&p)
+                .await
+                .unwrap()
         }
     }
 
@@ -773,7 +836,11 @@ async fn call(gw: &Gw, v: &View, server: &str) -> Result<String, CallError> {
 }
 
 fn query_of(url: &str) -> HashMap<String, String> {
-    url::Url::parse(url).unwrap().query_pairs().into_owned().collect()
+    url::Url::parse(url)
+        .unwrap()
+        .query_pairs()
+        .into_owned()
+        .collect()
 }
 
 // =============================================================================================
@@ -788,15 +855,21 @@ async fn scenario(store: Store, db_url: &str) {
 
     // Bestand: Organisation, Nutzer (bekannt, ohne Rolle), Key von anna, Server mit
     // oauth2-user (Discovery mcp) und user-token, Freigabe.
-    gw.boot(Method::POST, "/organizations", Some(json!({"metadata": {"name": "acme"}, "spec": {}})))
-        .await
-        .expect(StatusCode::CREATED);
+    gw.boot(
+        Method::POST,
+        "/organizations",
+        Some(json!({"metadata": {"name": "acme"}, "spec": {}})),
+    )
+    .await
+    .expect(StatusCode::CREATED);
     for u in ["anna", "bob"] {
         gw.boot(
             Method::POST,
             "/users",
-            Some(json!({"metadata": {"name": u}, "spec": {"oidcIssuer": idp.issuer,
-                "oidcSubject": format!("sub-{u}")}})),
+            Some(
+                json!({"metadata": {"name": u}, "spec": {"oidcIssuer": idp.issuer,
+                "oidcSubject": format!("sub-{u}")}}),
+            ),
         )
         .await
         .expect(StatusCode::CREATED);
@@ -820,12 +893,16 @@ async fn scenario(store: Store, db_url: &str) {
         "client": {"clientId": GH_CLIENT, "secret": {"name": "gh-app", "field": "clientSecret"}},
         "scopes": ["repo"]},
         "authProfiles": {"pat": {"method": "user-token", "help": "PAT anlegen", "expiresDays": 30}}}});
-    gw.boot(Method::POST, "/mcp-servers", Some(server)).await.expect(StatusCode::CREATED);
+    gw.boot(Method::POST, "/mcp-servers", Some(server))
+        .await
+        .expect(StatusCode::CREATED);
     gw.boot(
         Method::POST,
         "/mcp-grants",
-        Some(json!({"metadata": {"name": "acme-github"}, "spec": {"server": "github",
-            "subject": {"level": "organization", "target": "acme"}}})),
+        Some(
+            json!({"metadata": {"name": "acme-github"}, "spec": {"server": "github",
+            "subject": {"level": "organization", "target": "acme"}}}),
+        ),
     )
     .await
     .expect(StatusCode::CREATED);
@@ -833,8 +910,10 @@ async fn scenario(store: Store, db_url: &str) {
     gw.boot(
         Method::POST,
         "/mcp-servers",
-        Some(json!({"metadata": {"name": "dyn"}, "spec": {"url": mcp_url, "auth": {
-            "method": "oauth2-user", "client": {"registration": "dcr"}}}})),
+        Some(
+            json!({"metadata": {"name": "dyn"}, "spec": {"url": mcp_url, "auth": {
+            "method": "oauth2-user", "client": {"registration": "dcr"}}}}),
+        ),
     )
     .await
     .expect(StatusCode::CREATED);
@@ -843,7 +922,11 @@ async fn scenario(store: Store, db_url: &str) {
 
     // Discovery-Vorschau (RFC 9728 über die Challenge, RFC 8414).
     let d = gw
-        .boot(Method::POST, "/mcp-servers/github/auth:discover", Some(json!({})))
+        .boot(
+            Method::POST,
+            "/mcp-servers/github/auth:discover",
+            Some(json!({})),
+        )
         .await
         .expect(StatusCode::OK)
         .json();
@@ -853,7 +936,9 @@ async fn scenario(store: Store, db_url: &str) {
     assert_eq!(d["suggestedAuthorizationServer"]["discovery"], "none");
 
     // Ohne Nutzer: user_required (403); ohne Verbindung: authorization_required mit Link.
-    let e = call(&gw, &gw.view("k-anon", None), "github").await.unwrap_err();
+    let e = call(&gw, &gw.view("k-anon", None), "github")
+        .await
+        .unwrap_err();
     assert_eq!(e.0, "user_required");
     let e = call(&gw, &anna_view, "github").await.unwrap_err();
     assert_eq!(e.0, "authorization_required", "{e:?}");
@@ -866,7 +951,9 @@ async fn scenario(store: Store, db_url: &str) {
         && u["connectUrl"] == connect_url));
 
     // Verbinden-Link ohne Session → Login und zurück.
-    let r = send(Method::GET, &connect_url, &[], None).await.expect(StatusCode::SEE_OTHER);
+    let r = send(Method::GET, &connect_url, &[], None)
+        .await
+        .expect(StatusCode::SEE_OTHER);
     assert_eq!(
         r.location(),
         "/admin/auth/login?returnTo=%2Fadmin%2Fconnect%2Fgithub%3Fprofile%3Ddefault"
@@ -874,10 +961,19 @@ async fn scenario(store: Store, db_url: &str) {
 
     // Self-Service-Login (bekannter Nutzer ohne Rolle): nur eigene Verbindungen.
     let anna = gw.login(&idp, "sub-anna", &[]).await;
-    gw.sess(&anna, Method::POST, "/organizations", Some(json!({"metadata": {"name": "x"}, "spec": {}})))
+    gw.sess(
+        &anna,
+        Method::POST,
+        "/organizations",
+        Some(json!({"metadata": {"name": "x"}, "spec": {}})),
+    )
+    .await
+    .expect(StatusCode::FORBIDDEN);
+    let me = gw
+        .sess(&anna, Method::GET, "/me/mcp-connections", None)
         .await
-        .expect(StatusCode::FORBIDDEN);
-    let me = gw.sess(&anna, Method::GET, "/me/mcp-connections", None).await.expect(StatusCode::OK).json();
+        .expect(StatusCode::OK)
+        .json();
     assert_eq!(me["user"], "anna");
     let item = |me: &Value, profile: &str| {
         me["items"]
@@ -892,7 +988,9 @@ async fn scenario(store: Store, db_url: &str) {
     assert_eq!(item(&me, "default")["connectUrl"], connect_url);
     assert_eq!(item(&me, "pat")["help"], "PAT anlegen");
     // Bootstrap-Token ist kein Nutzer: keine eigenen Verbindungen.
-    gw.boot(Method::GET, "/me/mcp-connections", None).await.expect(StatusCode::FORBIDDEN);
+    gw.boot(Method::GET, "/me/mcp-connections", None)
+        .await
+        .expect(StatusCode::FORBIDDEN);
 
     // Phishing/Account-Mix-up: bob schließt den Vorgang von anna ab → abgelehnt.
     let bob = gw.login(&idp, "sub-bob", &[]).await;
@@ -914,7 +1012,13 @@ async fn scenario(store: Store, db_url: &str) {
     // Verbinden: PKCE S256, resource, Scopes (+ offline_access, weil angeboten), Callback.
     let to = gw.connect(&anna, "github", "default").await;
     assert_eq!(to, "/admin/connections?connected=default&server=github");
-    let q = asrv.authorize_queries.lock().unwrap().last().cloned().unwrap();
+    let q = asrv
+        .authorize_queries
+        .lock()
+        .unwrap()
+        .last()
+        .cloned()
+        .unwrap();
     assert_eq!(q["client_id"], GH_CLIENT);
     assert_eq!(q["resource"], mcp_url);
     assert_eq!(q["scope"], "repo offline_access");
@@ -924,7 +1028,10 @@ async fn scenario(store: Store, db_url: &str) {
     let f = asrv.token_forms.lock().unwrap().last().cloned().unwrap();
     assert_eq!(f["grant_type"], "authorization_code");
     assert_eq!(f["resource"], mcp_url);
-    let me = gw.sess(&anna, Method::GET, "/me/mcp-connections", None).await.json();
+    let me = gw
+        .sess(&anna, Method::GET, "/me/mcp-connections", None)
+        .await
+        .json();
     assert_eq!(item(&me, "default")["status"], "connected");
     assert_eq!(item(&me, "default")["issuer"], asrv.issuer());
     assert!(!me.to_string().contains("at-anna") && !me.to_string().contains("rt-anna"));
@@ -932,7 +1039,11 @@ async fn scenario(store: Store, db_url: &str) {
     // Aufruf mit dem Token von anna (eingehende Tokens erreichen den Upstream nie).
     let first = call(&gw, &anna_view, "github").await.unwrap();
     assert!(first.starts_with("Bearer at-anna-"), "{first}");
-    assert_eq!(call(&gw, &anna_view, "github").await.unwrap(), first, "Cache");
+    assert_eq!(
+        call(&gw, &anna_view, "github").await.unwrap(),
+        first,
+        "Cache"
+    );
 
     // 401 des Upstreams (Token widerrufen) → Refresh (Rotation) und Wiederholung.
     let old = first.trim_start_matches("Bearer ").to_owned();
@@ -944,7 +1055,10 @@ async fn scenario(store: Store, db_url: &str) {
     // Ablauf: Token gilt 3 s (Vorlauf 2 s) – nach gut einer Sekunde wird es vor dem Abruf
     // erneuert, ohne 401 und ohne neue Verbindung.
     asrv.expires_in.store(3, Ordering::SeqCst);
-    asrv.valid.lock().unwrap().remove(second.trim_start_matches("Bearer "));
+    asrv.valid
+        .lock()
+        .unwrap()
+        .remove(second.trim_start_matches("Bearer "));
     let third = call(&gw, &anna_view, "github").await.unwrap();
     assert_eq!(asrv.refreshes.load(Ordering::SeqCst), 2);
     tokio::time::sleep(Duration::from_millis(1500)).await;
@@ -985,9 +1099,16 @@ async fn scenario(store: Store, db_url: &str) {
     // Token aus der vorigen Runde (Laufzeit 3 s) ist fällig – beide Instanzen gleichzeitig.
     asrv.refresh_delay_ms.store(400, Ordering::SeqCst);
     let before = asrv.refreshes.load(Ordering::SeqCst);
-    let (a, b) = tokio::join!(gw.svc.access_token(&req), second_instance.access_token(&req));
+    let (a, b) = tokio::join!(
+        gw.svc.access_token(&req),
+        second_instance.access_token(&req)
+    );
     let (a, b) = (a.unwrap(), b.unwrap());
-    assert_eq!(asrv.refreshes.load(Ordering::SeqCst), before + 1, "genau ein Refresh");
+    assert_eq!(
+        asrv.refreshes.load(Ordering::SeqCst),
+        before + 1,
+        "genau ein Refresh"
+    );
     assert_eq!(a.token.expose(), b.token.expose());
     asrv.refresh_delay_ms.store(0, Ordering::SeqCst);
 
@@ -997,7 +1118,10 @@ async fn scenario(store: Store, db_url: &str) {
     assert_eq!(e.0, "consent_required", "{e:?}");
     assert_eq!(e.1.as_ref().unwrap()["connectUrl"], connect_url);
     mcp.scope_denied.store(false, Ordering::SeqCst);
-    let me = gw.sess(&anna, Method::GET, "/me/mcp-connections", None).await.json();
+    let me = gw
+        .sess(&anna, Method::GET, "/me/mcp-connections", None)
+        .await
+        .json();
     assert_eq!(item(&me, "default")["status"], "needs-consent");
 
     // Neu verbinden, dann Refresh-Token widerrufen → invalid_grant → expired.
@@ -1005,10 +1129,16 @@ async fn scenario(store: Store, db_url: &str) {
     assert!(to.contains("connected="), "{to}");
     let ok = call(&gw, &anna_view, "github").await.unwrap();
     asrv.refresh.lock().unwrap().clear();
-    asrv.valid.lock().unwrap().remove(ok.trim_start_matches("Bearer "));
+    asrv.valid
+        .lock()
+        .unwrap()
+        .remove(ok.trim_start_matches("Bearer "));
     let e = call(&gw, &anna_view, "github").await.unwrap_err();
     assert_eq!(e.0, "connection_expired", "{e:?}");
-    let me = gw.sess(&anna, Method::GET, "/me/mcp-connections", None).await.json();
+    let me = gw
+        .sess(&anna, Method::GET, "/me/mcp-connections", None)
+        .await
+        .json();
     assert_eq!(item(&me, "default")["status"], "expired");
     let audit = gw
         .boot(Method::GET, "/audit-log?kind=mcp-connection", None)
@@ -1018,14 +1148,22 @@ async fn scenario(store: Store, db_url: &str) {
     for action in ["\"connect\"", "\"expired\"", "\"needs-consent\""] {
         assert!(text.contains(action), "{action} fehlt: {text}");
     }
-    assert!(!text.contains("at-anna") && !text.contains("rt-anna"), "Audit ohne Tokens");
+    assert!(
+        !text.contains("at-anna") && !text.contains("rt-anna"),
+        "Audit ohne Tokens"
+    );
 
     // Wieder verbinden, dann trennen: Widerruf (RFC 7009) mit dem Refresh-Token, Zeile weg.
     gw.connect(&anna, "github", "default").await;
     call(&gw, &anna_view, "github").await.unwrap();
-    gw.sess(&anna, Method::DELETE, "/me/mcp-connections/github?profile=default", None)
-        .await
-        .expect(StatusCode::NO_CONTENT);
+    gw.sess(
+        &anna,
+        Method::DELETE,
+        "/me/mcp-connections/github?profile=default",
+        None,
+    )
+    .await
+    .expect(StatusCode::NO_CONTENT);
     let rv = asrv.revoked.lock().unwrap().last().cloned().unwrap();
     assert_eq!(rv["token_type_hint"], "refresh_token");
     assert!(rv["token"].starts_with("rt-anna-"));
@@ -1033,32 +1171,61 @@ async fn scenario(store: Store, db_url: &str) {
     assert_eq!(e.0, "authorization_required");
 
     // user-token: nur der Nutzer selbst (Admins nie), dann per Bindung genutzt.
-    gw.boot(Method::PUT, "/me/mcp-connections/github/token?profile=pat", Some(json!({"token": "pat-x"})))
-        .await
-        .expect(StatusCode::FORBIDDEN);
-    gw.sess(&anna, Method::PUT, "/me/mcp-connections/github/token?profile=pat", Some(json!({"token": ""})))
-        .await
-        .expect(StatusCode::UNPROCESSABLE_ENTITY);
-    gw.sess(&anna, Method::PUT, "/me/mcp-connections/github/token?profile=pat", Some(json!({"token": "pat-anna"})))
-        .await
-        .expect(StatusCode::NO_CONTENT);
+    gw.boot(
+        Method::PUT,
+        "/me/mcp-connections/github/token?profile=pat",
+        Some(json!({"token": "pat-x"})),
+    )
+    .await
+    .expect(StatusCode::FORBIDDEN);
+    gw.sess(
+        &anna,
+        Method::PUT,
+        "/me/mcp-connections/github/token?profile=pat",
+        Some(json!({"token": ""})),
+    )
+    .await
+    .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    gw.sess(
+        &anna,
+        Method::PUT,
+        "/me/mcp-connections/github/token?profile=pat",
+        Some(json!({"token": "pat-anna"})),
+    )
+    .await
+    .expect(StatusCode::NO_CONTENT);
     gw.boot(
         Method::POST,
         "/mcp-credential-bindings",
-        Some(json!({"metadata": {"name": "anna-pat"}, "spec": {"server": "github",
-            "subject": {"level": "api-key", "target": "k-anna"}, "profile": "pat"}})),
+        Some(
+            json!({"metadata": {"name": "anna-pat"}, "spec": {"server": "github",
+            "subject": {"level": "api-key", "target": "k-anna"}, "profile": "pat"}}),
+        ),
     )
     .await
     .expect(StatusCode::CREATED);
     gw.reload().await;
     let anna_view = gw.view("k-anna", Some("anna"));
-    assert_eq!(call(&gw, &anna_view, "github").await.unwrap(), "Bearer pat-anna");
-    let me = gw.sess(&anna, Method::GET, "/me/mcp-connections", None).await.json();
+    assert_eq!(
+        call(&gw, &anna_view, "github").await.unwrap(),
+        "Bearer pat-anna"
+    );
+    let me = gw
+        .sess(&anna, Method::GET, "/me/mcp-connections", None)
+        .await
+        .json();
     assert_eq!(item(&me, "pat")["status"], "connected");
-    assert!(item(&me, "pat")["accessExpiresAt"].is_string(), "expiresDays");
+    assert!(
+        item(&me, "pat")["accessExpiresAt"].is_string(),
+        "expiresDays"
+    );
     // „Wirksam für …“ zeigt den Zustand der Verbindung (ohne Token).
     let eff = gw
-        .boot(Method::GET, "/mcp-servers/github/effective?apiKey=k-anna&user=anna", None)
+        .boot(
+            Method::GET,
+            "/mcp-servers/github/effective?apiKey=k-anna&user=anna",
+            None,
+        )
         .await
         .expect(StatusCode::OK)
         .json();
@@ -1067,15 +1234,23 @@ async fn scenario(store: Store, db_url: &str) {
     assert_eq!(eff["auth"]["identity"], "pat#user:anna");
 
     // Admin: Liste (Metadaten) und Widerruf; nie Tokens.
-    let list = gw.boot(Method::GET, "/mcp-connections?server=github", None).await.expect(StatusCode::OK);
+    let list = gw
+        .boot(Method::GET, "/mcp-connections?server=github", None)
+        .await
+        .expect(StatusCode::OK);
     assert!(!String::from_utf8_lossy(&list.body).contains("pat-anna"));
     let items = list.json()["items"].as_array().unwrap().clone();
     let pat = items.iter().find(|i| i["profile"] == "pat").unwrap();
     assert_eq!(pat["user"], "anna");
     let id = pat["id"].as_str().unwrap().to_owned();
-    gw.sess(&bob, Method::DELETE, &format!("/mcp-connections/{id}"), None)
-        .await
-        .expect(StatusCode::FORBIDDEN);
+    gw.sess(
+        &bob,
+        Method::DELETE,
+        &format!("/mcp-connections/{id}"),
+        None,
+    )
+    .await
+    .expect(StatusCode::FORBIDDEN);
     gw.sess(&bob, Method::GET, "/mcp-connections", None)
         .await
         .expect(StatusCode::FORBIDDEN);
@@ -1084,31 +1259,54 @@ async fn scenario(store: Store, db_url: &str) {
         .expect(StatusCode::NO_CONTENT);
     let e = call(&gw, &anna_view, "github").await.unwrap_err();
     assert_eq!(e.0, "authorization_required");
-    let me = gw.sess(&anna, Method::GET, "/me/mcp-connections", None).await.json();
+    let me = gw
+        .sess(&anna, Method::GET, "/me/mcp-connections", None)
+        .await
+        .json();
     assert_eq!(item(&me, "pat")["status"], "revoked");
 
     // DCR: einmal registrieren, Authorize mit der vergebenen Client-ID.
     let to = gw.connect(&anna, "dyn", "default").await;
     assert!(to.contains("connected=default&server=dyn"), "{to}");
     assert_eq!(asrv.registrations.load(Ordering::SeqCst), 1);
-    let q = asrv.authorize_queries.lock().unwrap().last().cloned().unwrap();
+    let q = asrv
+        .authorize_queries
+        .lock()
+        .unwrap()
+        .last()
+        .cloned()
+        .unwrap();
     assert_eq!(q["client_id"], "dyn-1");
     gw.connect(&anna, "dyn", "default").await;
-    assert_eq!(asrv.registrations.load(Ordering::SeqCst), 1, "Registrierung wiederverwendet");
+    assert_eq!(
+        asrv.registrations.load(Ordering::SeqCst),
+        1,
+        "Registrierung wiederverwendet"
+    );
 
     // Export ohne Tokens, Verbindungen und Registrierungen.
     let text = aigw_store::gitops::export_yaml(&gw.store, aigw_store::gitops::ApiKeyMode::Ignore)
         .await
         .unwrap();
     assert!(text.contains("method: oauth2-user"), "{text}");
-    for s in ["at-anna", "rt-anna", "pat-anna", "dyn-secret", "mcp_user_token"] {
+    for s in [
+        "at-anna",
+        "rt-anna",
+        "pat-anna",
+        "dyn-secret",
+        "mcp_user_token",
+    ] {
         assert!(!text.contains(s), "{s} im Export");
     }
 
     // Löschen des Nutzers löscht seine Tokens (Fremdschlüssel).
     assert!(gw.count("SELECT COUNT(*) FROM mcp_user_token").await >= 1);
-    gw.boot(Method::DELETE, "/api-keys/k-anna", None).await.expect(StatusCode::NO_CONTENT);
-    gw.boot(Method::DELETE, "/users/anna", None).await.expect(StatusCode::NO_CONTENT);
+    gw.boot(Method::DELETE, "/api-keys/k-anna", None)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    gw.boot(Method::DELETE, "/users/anna", None)
+        .await
+        .expect(StatusCode::NO_CONTENT);
     assert_eq!(gw.count("SELECT COUNT(*) FROM mcp_user_token").await, 0);
     assert_eq!(gw.count("SELECT COUNT(*) FROM mcp_oauth_state").await, 0);
     let _ = query_of;

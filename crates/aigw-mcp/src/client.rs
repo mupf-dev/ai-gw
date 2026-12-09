@@ -545,8 +545,10 @@ impl HttpConn {
         };
         // AIGW-155: Token des Nutzers trotz Erneuerung abgelehnt bzw. Scope fehlt → Verbindung
         // `needs-consent`, Fehler mit Verbinden-Link (nur nutzergebundene Verfahren).
-        if matches!(res.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
-            && let Some(a) = &self.auth
+        if matches!(
+            res.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ) && let Some(a) = &self.auth
             && let Some(e) = a
                 .on_rejected(
                     res.status().as_u16(),

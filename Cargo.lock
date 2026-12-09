@@ -85,6 +85,7 @@ dependencies = [
  "aigw-core",
  "aigw-jwt",
  "aigw-mcp",
+ "aigw-oauth",
  "aigw-outbound",
  "aigw-plugins",
  "aigw-proxy",

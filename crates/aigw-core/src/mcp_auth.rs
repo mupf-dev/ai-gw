@@ -145,14 +145,7 @@ pub fn validate_auth(
                     validate_entra(upstreams, &format!("{path}.entra"), e)?;
                 }
                 (None, Some(asv), Some(client)) => {
-                    validate_generic(
-                        upstreams,
-                        path,
-                        asv,
-                        client,
-                        a.resource.as_deref(),
-                        false,
-                    )?;
+                    validate_generic(upstreams, path, asv, client, a.resource.as_deref(), false)?;
                 }
                 (Some(_), _, _) => {
                     return Err(format!(
@@ -239,8 +232,7 @@ pub fn validate_auth(
         McpAuth::UserToken(a) => {
             check_header(path, a.header.as_deref())?;
             check_assignable(path, &a.assignable_to)?;
-            if a
-                .help
+            if a.help
                 .as_ref()
                 .is_some_and(|h| h.len() > 1000 || h.chars().any(|c| c.is_control() && c != '\n'))
             {
@@ -984,7 +976,12 @@ mod tests {
     #[test]
     fn oauth2_user_and_user_token_rules() {
         let ok = |v: serde_json::Value| {
-            validate_auth(&policy(), "spec.auth", McpTransport::StreamableHttp, &auth(v))
+            validate_auth(
+                &policy(),
+                "spec.auth",
+                McpTransport::StreamableHttp,
+                &auth(v),
+            )
         };
         ok(json!({"method": "oauth2-user",
             "client": {"clientId": "Iv1.abc", "secret": {"name": "gh", "field": "clientSecret"}},
@@ -1011,12 +1008,20 @@ mod tests {
         ok(json!({"method": "oauth2-user", "client": {"registration": "dcr"}})).unwrap();
         ok(json!({"method": "oauth2-user", "client": {"registration": "cimd", "auth": "none"}}))
             .unwrap();
-        assert!(ok(json!({"method": "oauth2-user", "client": {"registration": "dcr",
-            "clientId": "x"}}))
-        .is_err());
+        assert!(
+            ok(
+                json!({"method": "oauth2-user", "client": {"registration": "dcr",
+            "clientId": "x"}})
+            )
+            .is_err()
+        );
         assert!(ok(json!({"method": "oauth2-user", "client": {}})).is_err());
         let dcr = auth(json!({"method": "oauth2-user", "client": {"registration": "dcr"}}));
-        assert!(check_registration(false, "spec.auth", &dcr).unwrap_err().contains("allow_dynamic_registration"));
+        assert!(
+            check_registration(false, "spec.auth", &dcr)
+                .unwrap_err()
+                .contains("allow_dynamic_registration")
+        );
         check_registration(true, "spec.auth", &dcr).unwrap();
         // user-token
         ok(json!({"method": "user-token", "help": "PAT anlegen", "expiresDays": 90})).unwrap();
@@ -1028,14 +1033,22 @@ mod tests {
                 "secret": {"name": "gw"}},
             "scopes": ["api://m365/.default"], "fallback": "oauth2-user:graph-user"});
         let srv = |profiles: serde_json::Value| {
-            server(json!({"url": "https://m365.example.org/mcp", "auth": obo.clone(),
-                "authProfiles": profiles}))
+            server(
+                json!({"url": "https://m365.example.org/mcp", "auth": obo.clone(),
+                "authProfiles": profiles}),
+            )
         };
-        validate_server_auth(&policy(), &srv(json!({"graph-user": {"method": "oauth2-user",
-            "client": {"clientId": "c", "auth": "none"}}})))
+        validate_server_auth(
+            &policy(),
+            &srv(json!({"graph-user": {"method": "oauth2-user",
+            "client": {"clientId": "c", "auth": "none"}}})),
+        )
         .unwrap();
-        let e = validate_server_auth(&policy(), &srv(json!({"graph-user": {"method": "user-token"}})))
-            .unwrap_err();
+        let e = validate_server_auth(
+            &policy(),
+            &srv(json!({"graph-user": {"method": "user-token"}})),
+        )
+        .unwrap_err();
         assert!(e.contains("erwartet oauth2-user"), "{e}");
         let e = validate_server_auth(&policy(), &srv(json!({}))).unwrap_err();
         assert!(e.contains("kein Profil"), "{e}");

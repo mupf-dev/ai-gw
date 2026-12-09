@@ -613,7 +613,10 @@ impl Store {
     /// [`Store::subscribe_approval_signals`] weiter. Eigene Verbindung, Neuaufbau mit Backoff;
     /// während eines Ausfalls wecken die Fallback-Abfragen der Wartenden. `None` bei SQLite.
     pub fn spawn_approval_listener(&self) -> Option<tokio::task::JoinHandle<()>> {
-        self.spawn_signal_listener(SIGNAL_CHANNEL, std::sync::Arc::clone(&self.approval_signals))
+        self.spawn_signal_listener(
+            SIGNAL_CHANNEL,
+            std::sync::Arc::clone(&self.approval_signals),
+        )
     }
 
     /// Lauscht (nur Postgres) auf `NOTIFY <channel>` (Nutzlast: UUID) und gibt die IDs an

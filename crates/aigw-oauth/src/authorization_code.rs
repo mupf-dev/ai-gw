@@ -61,7 +61,9 @@ impl Pkce {
 
     /// `code_challenge` zu einem Verifier.
     pub fn challenge_of(verifier: &str) -> String {
-        base64url(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, verifier.as_bytes()).as_ref())
+        base64url(
+            aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, verifier.as_bytes()).as_ref(),
+        )
     }
 }
 
@@ -92,7 +94,9 @@ pub fn authorize_url(r: &AuthorizeRequest<'_>) -> Result<String, TokenError> {
         .parse()
         .map_err(|_| TokenError::auth("Authorization-Endpunkt ungültig"))?;
     if u.scheme().is_none() || u.host().is_none() || r.endpoint.contains('#') {
-        return Err(TokenError::auth("Authorization-Endpunkt: absolute URL erwartet"));
+        return Err(TokenError::auth(
+            "Authorization-Endpunkt: absolute URL erwartet",
+        ));
     }
     let mut url = r.endpoint.to_owned();
     url.push(if u.query().is_some() { '&' } else { '?' });
@@ -304,7 +308,10 @@ impl fmt::Debug for RegisteredClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RegisteredClient")
             .field("client_id", &self.client_id)
-            .field("token_endpoint_auth_method", &self.token_endpoint_auth_method)
+            .field(
+                "token_endpoint_auth_method",
+                &self.token_endpoint_auth_method,
+            )
             .finish_non_exhaustive()
     }
 }

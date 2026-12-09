@@ -306,7 +306,11 @@ fn open_secret(
     row: &McpUserTokenRow,
     r: &DbRow,
 ) -> Result<McpTokenSecret, StoreError> {
-    let sealed = Sealed::from_bytes(r.text("key_id")?, &r.bytes("nonce")?, &r.bytes("ciphertext")?);
+    let sealed = Sealed::from_bytes(
+        r.text("key_id")?,
+        &r.bytes("nonce")?,
+        &r.bytes("ciphertext")?,
+    );
     let plain = keyring.open(
         &aad(row.id, row.user_id, row.server_id, &row.profile),
         &sealed,
@@ -324,7 +328,10 @@ impl Store {
 
     /// Lauscht (nur Postgres) auf `NOTIFY aigw_mcp_token` anderer Instanzen.
     pub fn spawn_mcp_token_listener(&self) -> Option<tokio::task::JoinHandle<()>> {
-        self.spawn_signal_listener(TOKEN_CHANNEL, std::sync::Arc::clone(&self.mcp_token_signals))
+        self.spawn_signal_listener(
+            TOKEN_CHANNEL,
+            std::sync::Arc::clone(&self.mcp_token_signals),
+        )
     }
 
     async fn notify_token(&self, tx: &mut Tx, id: Id) -> Result<(), StoreError> {
@@ -400,9 +407,9 @@ impl Store {
         if let Some(old) = old {
             self.signal_token(old);
         }
-        self.get_mcp_user_token(id).await?.ok_or_else(|| {
-            StoreError::Corrupt("mcp_user_token: angelegte Zeile fehlt".into())
-        })
+        self.get_mcp_user_token(id)
+            .await?
+            .ok_or_else(|| StoreError::Corrupt("mcp_user_token: angelegte Zeile fehlt".into()))
     }
 
     /// Verbindung (Metadaten) nach ID.
@@ -468,22 +475,26 @@ impl Store {
         let mut query = Q::new("");
         let mut sql = format!("SELECT {COLS} {FROM} WHERE 1 = 1");
         if let Some(u) = &q.user {
-            sql.push_str(&format!(" AND u.name = {}", query.arg(Val::text(u.clone()))));
+            sql.push_str(&format!(
+                " AND u.name = {}",
+                query.arg(Val::text(u.clone()))
+            ));
         }
         if let Some(s) = &q.server {
-            sql.push_str(&format!(" AND s.name = {}", query.arg(Val::text(s.clone()))));
+            sql.push_str(&format!(
+                " AND s.name = {}",
+                query.arg(Val::text(s.clone()))
+            ));
         }
         if let Some(st) = q.status {
-            sql.push_str(&format!(" AND t.status = {}", query.arg(Val::text(st.as_str()))));
+            sql.push_str(&format!(
+                " AND t.status = {}",
+                query.arg(Val::text(st.as_str()))
+            ));
         }
         sql.push_str(" ORDER BY u.name, s.name, t.profile LIMIT 10000");
         query.sql = sql;
-        query
-            .fetch_all(&self.pool)
-            .await?
-            .iter()
-            .map(row)
-            .collect()
+        query.fetch_all(&self.pool).await?.iter().map(row).collect()
     }
 
     /// Lease für einen Refresh (genau einmal über alle Instanzen): gelingt nur, wenn `version`
@@ -668,8 +679,13 @@ impl Store {
         .map(|r| r.uuid("id"))
         .collect::<Result<_, _>>()?;
         for id in &ids {
-            self.set_mcp_user_token_status(*id, McpConnectionStatus::NeedsConsent, Some("profile_changed"), now_ms)
-                .await?;
+            self.set_mcp_user_token_status(
+                *id,
+                McpConnectionStatus::NeedsConsent,
+                Some("profile_changed"),
+                now_ms,
+            )
+            .await?;
         }
         Ok(ids)
     }
@@ -764,7 +780,11 @@ impl Store {
         if expires_at <= now_ms {
             return Ok(None);
         }
-        let sealed = Sealed::from_bytes(r.text("key_id")?, &r.bytes("nonce")?, &r.bytes("ciphertext")?);
+        let sealed = Sealed::from_bytes(
+            r.text("key_id")?,
+            &r.bytes("nonce")?,
+            &r.bytes("ciphertext")?,
+        );
         let verifier = String::from_utf8(keyring.open(&state_aad(state_hash), &sealed)?)
             .map_err(|_| StoreError::Corrupt("mcp_oauth_state: Verifier unlesbar".into()))?;
         Ok(Some(McpOAuthState {
@@ -891,8 +911,17 @@ impl Store {
         .await?;
         for r in rows {
             let id = r.uuid("id")?;
-            let a = aad(id, r.uuid("user_id")?, r.uuid("mcp_server_id")?, &r.text("profile")?);
-            let sealed = Sealed::from_bytes(r.text("key_id")?, &r.bytes("nonce")?, &r.bytes("ciphertext")?);
+            let a = aad(
+                id,
+                r.uuid("user_id")?,
+                r.uuid("mcp_server_id")?,
+                &r.text("profile")?,
+            );
+            let sealed = Sealed::from_bytes(
+                r.text("key_id")?,
+                &r.bytes("nonce")?,
+                &r.bytes("ciphertext")?,
+            );
             let plain = keyring.open(&a, &sealed)?;
             let new = keyring.seal(&a, &plain)?;
             let (nonce, ct) = new.to_bytes()?;
@@ -915,7 +944,11 @@ impl Store {
         .await?;
         for r in rows {
             let id = r.uuid("id")?;
-            let sealed = Sealed::from_bytes(r.text("key_id")?, &r.bytes("nonce")?, &r.bytes("ciphertext")?);
+            let sealed = Sealed::from_bytes(
+                r.text("key_id")?,
+                &r.bytes("nonce")?,
+                &r.bytes("ciphertext")?,
+            );
             let plain = keyring.open(&client_aad(id), &sealed)?;
             let new = keyring.seal(&client_aad(id), &plain)?;
             let (nonce, ct) = new.to_bytes()?;

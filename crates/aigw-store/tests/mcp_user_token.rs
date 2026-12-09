@@ -19,7 +19,9 @@
     clippy::too_many_lines
 )]
 
-use aigw_core::resource::{McpServerSpec, ObjectMeta, ResourceKind, SecretString, UserSpec, new_id};
+use aigw_core::resource::{
+    McpServerSpec, ObjectMeta, ResourceKind, SecretString, UserSpec, new_id,
+};
 use aigw_store::mcp_tokens::{
     McpConnectionStatus, McpOAuthClientRow, McpOAuthState, McpTokenSecret, McpUserTokenQuery,
     NewMcpUserToken,
@@ -47,10 +49,16 @@ fn secret(access: &str, refresh: Option<&str>) -> McpTokenSecret {
 async fn exec(url: &str, sql: &str) {
     if url.starts_with("sqlite:") {
         let p = sqlx::SqlitePool::connect(url).await.unwrap();
-        sqlx::query(AssertSqlSafe(sql.to_owned())).execute(&p).await.unwrap();
+        sqlx::query(AssertSqlSafe(sql.to_owned()))
+            .execute(&p)
+            .await
+            .unwrap();
     } else {
         let p = sqlx::PgPool::connect(url).await.unwrap();
-        sqlx::query(AssertSqlSafe(sql.to_owned())).execute(&p).await.unwrap();
+        sqlx::query(AssertSqlSafe(sql.to_owned()))
+            .execute(&p)
+            .await
+            .unwrap();
     }
 }
 
@@ -97,7 +105,11 @@ async fn scenario(store: &Store, url: &str) {
         secret: s,
     };
     let a = store
-        .put_mcp_user_token(&ring, &new(anna, "default", secret("at-a", Some("rt-a"))), t0)
+        .put_mcp_user_token(
+            &ring,
+            &new(anna, "default", secret("at-a", Some("rt-a"))),
+            t0,
+        )
         .await
         .unwrap();
     assert_eq!(a.status, McpConnectionStatus::Connected);
@@ -117,10 +129,12 @@ async fn scenario(store: &Store, url: &str) {
     // Chiffrat im Klartext nicht lesbar.
     let raw_hit = if url.starts_with("sqlite:") {
         let p = sqlx::SqlitePool::connect(url).await.unwrap();
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM mcp_user_token WHERE instr(ciphertext, 'at-a') > 0")
-            .fetch_one(&p)
-            .await
-            .unwrap()
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM mcp_user_token WHERE instr(ciphertext, 'at-a') > 0",
+        )
+        .fetch_one(&p)
+        .await
+        .unwrap()
     } else {
         0
     };
@@ -212,13 +226,21 @@ async fn scenario(store: &Store, url: &str) {
         .unwrap();
     let row = store.get_mcp_user_token(a.id).await.unwrap().unwrap();
     assert_eq!(row.failures, 1);
-    assert_eq!(row.last_error.as_deref(), Some("token_endpoint_unavailable"));
+    assert_eq!(
+        row.last_error.as_deref(),
+        Some("token_endpoint_unavailable")
+    );
 
     // Zustände, Weckruf.
     let mut rx = store.subscribe_mcp_token_signals();
     assert!(
         store
-            .set_mcp_user_token_status(a.id, McpConnectionStatus::Expired, Some("invalid_grant"), t0)
+            .set_mcp_user_token_status(
+                a.id,
+                McpConnectionStatus::Expired,
+                Some("invalid_grant"),
+                t0
+            )
             .await
             .unwrap()
     );
@@ -236,7 +258,11 @@ async fn scenario(store: &Store, url: &str) {
         .mark_mcp_user_tokens_changed("github", "default", "h2", t0)
         .await
         .unwrap();
-    assert_eq!(changed, vec![b2.id], "nur verbundene mit anderem Fingerabdruck");
+    assert_eq!(
+        changed,
+        vec![b2.id],
+        "nur verbundene mit anderem Fingerabdruck"
+    );
     assert_eq!(store.count_mcp_user_tokens().await.unwrap().len(), 2);
 
     // Verbinden-Vorgang: einmalig, Ablauf.
@@ -329,7 +355,10 @@ async fn scenario(store: &Store, url: &str) {
         .put_mcp_oauth_state(&ring, "hash-3", &st(t0 + 600_000))
         .await
         .unwrap();
-    store.delete(ACTOR, ResourceKind::User, "anna").await.unwrap();
+    store
+        .delete(ACTOR, ResourceKind::User, "anna")
+        .await
+        .unwrap();
     assert!(store.get_mcp_user_token(a.id).await.unwrap().is_none());
     assert!(store.get_mcp_user_token(b2.id).await.unwrap().is_some());
     store
