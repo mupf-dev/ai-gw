@@ -321,7 +321,7 @@ geteilt; Lastdurchschnitt 2–22 während des Laufs). Rohdaten:
 | Rolle | Prozess | Kerne |
 |---|---|---|
 | Fake-Upstream (OpenAI-kompatibel, antwortet sofort; Stream = 6 Chunks + Usage) | `latency upstream` | 0–1 |
-| Gateway (Container, `--network host`, `--cpuset-cpus 2,3`) | ai-gw bzw. LiteLLM | 2–3 |
+| Gateway (Container, `--network host`, `--cpuset-cpus 2,3`) | SymphonAI bzw. LiteLLM | 2–3 |
 | Lastgenerator (hyper, Keep-Alive) | `latency load` | 4–6 |
 | Postgres 17 (nur `*-pg`) | `postgres:17-alpine` | 7 |
 
@@ -329,7 +329,7 @@ Upstream, Last und alle Prozesse der Gateway-Container laufen mit `SCHED_FIFO` (
 
 | Variante | Image | Store / Key-Prüfung |
 |---|---|---|
-| `aigw-sqlite` | ai-gw, lokal aus dem Dockerfile gebaut (Basis main 928d45c) | SQLite; API-Key mit Org/Team/Key-Limits, Budgets, Preis, Request-Log an (wie `bench-e2e.sh`) |
+| `aigw-sqlite` | SymphonAI, lokal aus dem Dockerfile gebaut (Basis main 928d45c) | SQLite; API-Key mit Org/Team/Key-Limits, Budgets, Preis, Request-Log an (wie `bench-e2e.sh`) |
 | `aigw-pg` | dito | Postgres 17, sonst wie oben |
 | `litellm` | `ghcr.io/berriai/litellm:v1.108.8` (LTS, Digest im Rohprotokoll) | ohne DB; Prüfung gegen den Master-Key (ohne DB die einzige Key-Art) |
 | `litellm-pg` | `ghcr.io/berriai/litellm-database:v1.108.8` | Postgres 17; virtueller Key (`/key/generate`) mit `models`, `max_budget`, `rpm_limit`, `tpm_limit`; Spend-Logs an |
@@ -339,16 +339,16 @@ mit `--num_workers 2` (= vCPU des Containers), `LITELLM_MODE=PRODUCTION`,
 `LITELLM_LOG=ERROR`, `set_verbose: false`, `json_logs: true`, `request_timeout: 600`,
 `proxy_batch_write_at: 60`, `database_connection_pool_limit: 10`, `disable_error_logs: true`;
 zusätzlich `LITELLM_LOCAL_MODEL_COST_MAP=True` (kein Nachladen der Preisliste beim Start).
-Redis (empfohlen ab mehreren Instanzen) entfällt bei einer Instanz; ai-gw nutzt ebenfalls
+Redis (empfohlen ab mehreren Instanzen) entfällt bei einer Instanz; SymphonAI nutzt ebenfalls
 Zähler `local`. Tokio nutzt im Container 2 Worker (cpuset).
 
 Gemessen: **Aufschlag** = Gateway − direkt (Perzentile voneinander abgezogen) bei 1
 Verbindung seriell (2 000 Anfragen) und bei 10 Verbindungen mit 200 req/s; **Durchsatz** bei
-Sättigung mit 10/100/500 Verbindungen (ai-gw 40 000, LiteLLM 10 000 Anfragen je Lauf,
+Sättigung mit 10/100/500 Verbindungen (SymphonAI 40 000, LiteLLM 10 000 Anfragen je Lauf,
 5 Aufwärm-Anfragen je Verbindung); **Fehler** (HTTP-Status ≠ 2xx bzw. Verbindungsfehler);
 **CPU je Anfrage** (cgroup `cpu.stat` des Containers / erfolgreiche Anfragen);
 **Speicher** wie `docker stats` (cgroup `memory.current` ohne `inactive_file`; Höchststand
-alle 0,1 s abgetastet); **Kaltstart** = `docker run` bis Readiness (ai-gw `/readyz`,
+alle 0,1 s abgetastet); **Kaltstart** = `docker run` bis Readiness (SymphonAI `/readyz`,
 LiteLLM `/health/readiness`), erster Start mit leerer DB und Neustart mit vorhandener DB.
 
 ### 8.2 Ergebnisse
@@ -377,7 +377,7 @@ p50 / p90 / p99):
 | stream, 100 | 15 264 | 16 364 | 155 | 95 |
 | stream, 500 | 9 562 | 9 824 | 136 | 109 |
 
-p99 der Gesamtzeit bei 500 Verbindungen: ai-gw 65–75 ms, LiteLLM 5,7–8,4 s.
+p99 der Gesamtzeit bei 500 Verbindungen: SymphonAI 65–75 ms, LiteLLM 5,7–8,4 s.
 
 **Ressourcen:**
 
@@ -394,20 +394,20 @@ p99 der Gesamtzeit bei 500 Verbindungen: ai-gw 65–75 ms, LiteLLM 5,7–8,4 s.
 
 ### 8.3 Bewertung und Auffälligkeiten
 
-- **Größenordnungen:** Auf denselben zwei Kernen hat ai-gw einen um Faktor ≈ 25–35 kleineren
+- **Größenordnungen:** Auf denselben zwei Kernen hat SymphonAI einen um Faktor ≈ 25–35 kleineren
   Aufschlag (seriell), ≈ 60–230-fachen Durchsatz und ≈ 100–150-fach weniger CPU je Anfrage;
   Leerlaufspeicher ≈ 50-fach kleiner, Kaltstart ≈ 40–80-fach schneller, Image ≈ 13-fach
   kleiner (komprimiert). Der Abstand ist so groß, dass Schwankungen der geteilten Box (±30 %) die
   Aussage nicht ändern.
 - **LiteLLM unter Überlast:** ab 100 Verbindungen Verbindungsabbrüche (Status 0 im
   Lastgenerator), mit Postgres bei 500 Verbindungen zusätzlich 282 × `503`; Latenzen im
-  Sekundenbereich. ai-gw blieb in allen Läufen fehlerfrei.
+  Sekundenbereich. SymphonAI blieb in allen Läufen fehlerfrei.
 - **LiteLLM-Streams:** TTFT steigt bei Last weniger stark als die Gesamtzeit (z. B. 500
   Verbindungen: TTFT p50 79 ms, Gesamt p50 3,1 s) – die Worker verteilen die Chunks vieler
   Streams nacheinander.
-- **ai-gw-Speicher unter Last:** SQLite-Variante bis 317 MiB (Request-Log-Puffer und
+- **SymphonAI-Speicher unter Last:** SQLite-Variante bis 317 MiB (Request-Log-Puffer und
   mimalloc-Seiten bleiben nach der Last reserviert); Postgres-Variante 180 MiB.
-- **ai-gw-Aufschlag höher als in §2** (seriell ≈ 0,3 ms statt ≈ 0,09 ms mit dem nativen
+- **SymphonAI-Aufschlag höher als in §2** (seriell ≈ 0,3 ms statt ≈ 0,09 ms mit dem nativen
   Binary): Container-cgroup, die stark geteilte Box (Lastdurchschnitt bis 22) und Aufwachkosten
   bei geringer Rate (CPU je Anfrage seriell ≈ 300 µs gegenüber 80–130 µs unter Last). Für
   Q1/Q4 gelten weiter die Messungen aus §2.
@@ -422,18 +422,18 @@ p99 der Gesamtzeit bei 500 Verbindungen: ai-gw 65–75 ms, LiteLLM 5,7–8,4 s.
   (Gunicorn/Granian aus „Server Tuning“) und `litellm` ohne Spend-Tracking wurden nicht
   gemessen. Mehr Worker und Redis: Nachmessung in §8.5 (AIGW-107).
 - `litellm` (ohne DB) prüft nur den Master-Key und ist damit **leichter** als die
-  ai-gw-Kette (Limits, Budgets, Preis, Request-Log); `litellm-pg` ist die funktional
+  SymphonAI-Kette (Limits, Budgets, Preis, Request-Log); `litellm-pg` ist die funktional
   vergleichbare Variante.
 - Nur OpenAI-Eingang; kein Anthropic-Eingang, keine Plugins/Guardrails, kein Caching.
 - Geteilte Buildbox (parallel Builds anderer Projekte); absolute Zahlen schwanken zwischen
   Läufen, die Verhältnisse sind belastbar.
-- Der ai-gw-Container nutzt ein Image vom Arbeitsstand (Dockerfile, Release-Profil); die
+- Der SymphonAI-Container nutzt ein Image vom Arbeitsstand (Dockerfile, Release-Profil); die
   LiteLLM-Version ist auf v1.108.8 (LTS, 2026-11-13) gepinnt (`LITELLM_TAG`).
 
 ### 8.5 Ergänzung: mehrere Worker und Redis (AIGW-107)
 
 Offene Punkte aus §8.4 nachgemessen: LiteLLM mit **4 Workern auf 4 Kernen** und mit **Redis**
-(Mehrinstanz-Aufbau nach „Best Practices for Production“), ai-gw mit Redis-Zählern.
+(Mehrinstanz-Aufbau nach „Best Practices for Production“), SymphonAI mit Redis-Zählern.
 `VARIANTS="aigw-pg aigw-pg-redis litellm-pg litellm-pg-w4 litellm-pg-redis-w4"
 RT=1 BUILD_IMAGE=0 OUT=target/bench/107-litellm.txt scripts/bench-litellm.sh`, Lauf vom
 2026-11-23 auf der Buildbox (cpx42, 8 vCPU EPYC Genoa; Lastdurchschnitt vorher 8, danach 14 –
@@ -449,7 +449,7 @@ Alles lokal per Docker gegen den Fake-Upstream, keine externen APIs, keine Keys.
 | `litellm-pg-w4` | 4 Worker | **2–5** / 6 |
 | `litellm-pg-redis-w4` | 4 Worker + Redis: `router_settings.redis_host/redis_port` (RPM/TPM über Instanzen), `general_settings.use_redis_transaction_buffer` mit `REDIS_HOST/REDIS_PORT` (Spend-Updates gepuffert) | **2–5** / 6 |
 
-LiteLLM bekommt in den `*-w4`-Varianten doppelt so viele Kerne wie ai-gw.
+LiteLLM bekommt in den `*-w4`-Varianten doppelt so viele Kerne wie SymphonAI.
 
 | Kennzahl | aigw-pg | aigw-pg-redis | litellm-pg | litellm-pg-w4 | litellm-pg-redis-w4 |
 |---|---|---|---|---|---|
@@ -466,7 +466,7 @@ LiteLLM bekommt in den `*-w4`-Varianten doppelt so viele Kerne wie ai-gw.
 ¹ Verbindungsabbrüche (Status 0 im Lastgenerator): litellm-pg json 500: 450, stream 100/500:
 256/261; litellm-pg-w4 json 100: 32; litellm-pg-redis-w4 json 500: 114.
 ² 263 × `503`. ³ Ausreißer (fremde Last auf der Box während dieses Laufs; die anderen
-ai-gw-Läufe und §8 liegen bei 10–16 k req/s).
+SymphonAI-Läufe und §8 liegen bei 10–16 k req/s).
 
 **Bewertung:**
 
@@ -476,14 +476,14 @@ ai-gw-Läufe und §8 liegen bei 10–16 k req/s).
   wächst mit den Workern (≈ 0,5 GiB je zusätzlichem Worker; 4 Worker ≈ 2,8 GiB im Leerlauf).
 - **Redis kostet LiteLLM wenig** (≈ +4 ms seriell, Durchsatz im Rauschen) – er ist dort
   ohnehin durch die Python-Verarbeitung je Anfrage begrenzt.
-- **Redis kostet ai-gw deutlich:** Mit `counters.backend: redis` sinkt der Durchsatz auf
+- **Redis kostet SymphonAI deutlich:** Mit `counters.backend: redis` sinkt der Durchsatz auf
   ≈ 4–8 k req/s (statt 18–30 k) und der serielle Aufschlag steigt auf ≈ 0,37 ms – ≈ 44
   Redis-Befehle je Anfrage (Limits Org/Team/Key, Kapazität, Concurrency, Reservierung und
   Abrechnung, einzeln). Das bestätigt Punkt 4 in §7 (Reservierung/Abrechnung je Anfrage in
-  einem Lua-Aufruf bzw. Pipeline bündeln). Auch so liegt ai-gw mit Redis noch ≈ 30–100-fach
+  einem Lua-Aufruf bzw. Pipeline bündeln). Auch so liegt SymphonAI mit Redis noch ≈ 30–100-fach
   über LiteLLM mit Redis und doppelt so vielen Kernen.
 - **Unter Überlast** bricht LiteLLM in allen Varianten Verbindungen ab bzw. antwortet `503`;
-  ai-gw blieb in allen Läufen fehlerfrei.
+  SymphonAI blieb in allen Läufen fehlerfrei.
 - Ein erster Lauf am 2026-11-22 bei Lastdurchschnitt 45–65 auf der Box (fremde Builds) ergab
   dieselben Verhältnisse bei ≈ 40–50 % niedrigeren Absolutwerten; er wurde verworfen.
 

@@ -1,4 +1,4 @@
-# ai-gw – Offene Fragen und Entscheidungen (Fragerunde 2026-11-13)
+# SymphonAI – Offene Fragen und Entscheidungen (Fragerunde 2026-11-13)
 
 Status: [ ] offen, [x] entschieden (Ergebnis dahinter)
 
@@ -329,7 +329,7 @@ Status: [ ] offen, [x] entschieden (Ergebnis dahinter)
 185. [x] exposeReasoning je Key vorerst über Key-Metadatum, als Spec-Feld mit F30 nachziehen → Empfehlung übernommen (Umsetzung nötig)
 186. [x] Responses API gibt reasoning-Items unabhängig von exposeReasoning aus → Empfehlung übernommen
 187. [x] connectMs je Deployment wirksam machen (eigene Pool-Variante in aigw-outbound) → Folgeticket (Umsetzung nötig)
-188. [x] n in Responses API als ai-gw-Erweiterung → bestätigt (entspricht F12)
+188. [x] n in Responses API als SymphonAI-Erweiterung → bestätigt (entspricht F12)
 - F185/F187: ApiKeySpec.exposeReasoning (mit F30), aigw-outbound Pool-Variante je connectMs; UI-Kennzeichnung mock (F85)
 
 ## AIGW-71 – Empfehlungen übernommen (2026-11-13)

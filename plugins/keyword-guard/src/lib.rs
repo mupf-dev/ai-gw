@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: Apache-2.0
 
-//! Beispiel-Plugin `keyword-guard` für ai-gw (AIGW-63): Stichwort-Blocker und Header-Setzer.
+//! Beispiel-Plugin `keyword-guard` für SymphonAI (AIGW-63): Stichwort-Blocker und Header-Setzer.
 //!
 //! Konfiguration (`config` der Bindung):
 //!

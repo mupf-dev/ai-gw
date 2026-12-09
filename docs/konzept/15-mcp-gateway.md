@@ -1,8 +1,8 @@
 # 15 – MCP-Gateway (AIGW-41)
 
-ai-gw ist **MCP-Server** für Clients (Agenten, IDEs) und **MCP-Client** zu registrierten
+SymphonAI ist **MCP-Server** für Clients (Agenten, IDEs) und **MCP-Client** zu registrierten
 Upstream-MCP-Servern. Clients sehen über einen Endpunkt alle für ihren API-Key freigegebenen
-Tools, Prompts und Ressourcen; ai-gw prüft die Rechte, setzt die Zugangsdaten zum Upstream,
+Tools, Prompts und Ressourcen; SymphonAI prüft die Rechte, setzt die Zugangsdaten zum Upstream,
 wendet die Limits des Keys an und protokolliert jeden Tool-Aufruf.
 
 Eigenentwicklung (Crate `aigw-mcp`): JSON-RPC 2.0, Streamable HTTP (Server und Client), älteres

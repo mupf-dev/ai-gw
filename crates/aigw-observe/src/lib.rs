@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! Request-Log von ai-gw (AIGW-43): Puffer, Batch-Writer, Minuten-Rollups,
+//! Request-Log von SymphonAI (AIGW-43): Puffer, Batch-Writer, Minuten-Rollups,
 //! Payload-Maskierung, Aufbewahrung und Exporter.
 //!
 //! ```text

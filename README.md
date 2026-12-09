@@ -1,7 +1,8 @@
-# ai-gw
+# SymphonAI
 
-Eigenes AI-Gateway nach Vorbild von LiteLLM, Kong AI Gateway und Azure AI Gateway: ein
-Binary für Gateway, Admin-API und Admin-UI.
+**AI-Gateway für LLMs, Werkzeuge und Agenten.** Eigenes AI-Gateway nach Vorbild von LiteLLM, Kong AI Gateway und Azure AI Gateway: ein
+Binary für Gateway, Admin-API und Admin-UI. Technische Bezeichner (Binary `aigw`, Image
+`ghcr.io/mupf-dev/ai-gw`, Helm-Chart `ai-gw`, Variablen `AIGW_*`) tragen weiter den früheren Namen ai-gw.
 
 - **Ein Endpunkt für viele Anbieter:** OpenAI- und Anthropic-kompatible API vor OpenAI, Azure
   OpenAI, Anthropic, AWS Bedrock, Gemini/Vertex AI, Mistral, Ollama, vLLM u. a.
@@ -94,7 +95,7 @@ Kubernetes: [Helm-Chart](deploy/helm/ai-gw/) bzw. [deploy/kubernetes/](deploy/ku
 
 ## Coding-Agenten (Claude Code)
 
-ai-gw kann der einzige Weg eines Coding-Agenten nach außen sein: LLM-Gateway für die Modelle,
+SymphonAI kann der einzige Weg eines Coding-Agenten nach außen sein: LLM-Gateway für die Modelle,
 Tool-Gateway (`/mcp`) mit Laufkennung, Einstufung der Werkzeuge, Freigaben im Vier-Augen-Prinzip
 und Not-Aus, dazu ein Egress-Proxy für Paketquellen und git. Für Claude Code gibt es ein
 vollständiges Rezept mit Beispieldateien (`managed-mcp.json` mit `headersHelper` →
@@ -204,7 +205,7 @@ SHA256SUMS, Attestierungen, GitHub-Release; Ablauf: [docs/betrieb/release.md](do
 ## Lizenz
 
 Code: [Functional Source License 1.1, ALv2 Future License](https://fsl.software/) (FSL-1.1-ALv2),
-siehe [LICENSE](LICENSE). Kurz: ai-gw darf für jeden Zweck kostenlos genutzt, verändert und
+siehe [LICENSE](LICENSE). Kurz: SymphonAI darf für jeden Zweck kostenlos genutzt, verändert und
 weitergegeben werden – auch kommerziell und im eigenen Unternehmen –, **außer** für ein
 konkurrierendes kommerzielles Produkt oder einen konkurrierenden Dienst. Jede Version wird zwei
 Jahre nach ihrer Veröffentlichung automatisch zusätzlich unter Apache-2.0 lizenziert. Für andere

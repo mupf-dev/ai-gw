@@ -1,6 +1,6 @@
 # 19 – Lauf-Kontrolle (Phase 16, AIGW-128)
 
-ai-gw wird zum kontrollierten einzigen Weg von KI-Agenten zu Zielsystemen: Jeder Agentenlauf
+SymphonAI wird zum kontrollierten einzigen Weg von KI-Agenten zu Zielsystemen: Jeder Agentenlauf
 bekommt eine **Laufkennung**, jedes Werkzeug eine **Einstufung**, jeder Lauf einen
 **Zustand** (`tainted`, `sensitive` – nur setzbar). Regeln auf diesen Metadaten entscheiden
 über jeden Tool-Aufruf über `/mcp`; Ablehnungen sind Sicherheitsereignisse. Ein Lauf lässt sich
@@ -12,7 +12,7 @@ Herkunft: Kundenanforderung „Laufkennung und Pförtner“.
 Laufzustand), **nie nach Inhalten** – ein Prompt-Injection-Text kann eine Entscheidung nicht
 umstimmen. Standards sind konservativ (ohne Einstufung: `untrusted` + `write`).
 
-**Nicht Teil von ai-gw:** Paket-Proxy, Egress-Firewall, Kontext-Depot, die Werkzeuge selbst
+**Nicht Teil von SymphonAI:** Paket-Proxy, Egress-Firewall, Kontext-Depot, die Werkzeuge selbst
 (z. B. SAP-/DB-Zugriffe sind Upstream-MCP-Server), SIEM-Abgleich (nur Export).
 
 | Paket | Inhalt | Stand |

@@ -1,4 +1,4 @@
-# ai-gw – Plugin-Kette (AIGW-36)
+# SymphonAI – Plugin-Kette (AIGW-36)
 
 Stand: 2026-11-13 · Status: umgesetzt (Kette, Vererbung, `header`, `request-transform`,
 `webhook` – AIGW-61; Zwiebelprinzip, Fehlermodus je Plugin-Art, Ausgabe-Ablehnung mit

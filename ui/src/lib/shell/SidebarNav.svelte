@@ -31,7 +31,7 @@
 
 <div class="flex h-full flex-col">
   <div class="flex h-14 shrink-0 items-center px-4">
-    <a href={href('/')} onclick={onnavigate} class="rounded-md" aria-label="ai-gw – Übersicht"><Logo /></a>
+    <a href={href('/')} onclick={onnavigate} class="rounded-md" aria-label="SymphonAI – Übersicht"><Logo /></a>
   </div>
   <nav class="scrollbar-thin flex flex-1 flex-col gap-4 overflow-y-auto px-3 py-2" aria-label="Hauptnavigation">
     {#each NAV as group, gi (gi)}

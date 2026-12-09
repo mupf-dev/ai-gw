@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! Gemeinsamer Baustein für alle ausgehenden HTTP-Verbindungen von ai-gw (AIGW-72, F63/F48).
+//! Gemeinsamer Baustein für alle ausgehenden HTTP-Verbindungen von SymphonAI (AIGW-72, F63/F48).
 //!
 //! Anbieter-Adapter, Webhooks, MCP-Client, OIDC-Login, externe Guardrail-Dienste und der
 //! OTLP-Export nutzen denselben [`OutboundClient`]:

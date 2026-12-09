@@ -161,7 +161,7 @@ impl aigw_admin::runtime_settings::WebhookTester for Tester {
             };
             let ev = aigw_webhook::Event::new(
                 "webhook.test",
-                serde_json::json!({ "webhook": name, "message": "Testereignis von ai-gw" }),
+                serde_json::json!({ "webhook": name, "message": "Testereignis von SymphonAI" }),
             );
             let d = aigw_webhook::deliver_once(&self.client, &target, &ev).await;
             aigw_admin::runtime_settings::WebhookTestResult {

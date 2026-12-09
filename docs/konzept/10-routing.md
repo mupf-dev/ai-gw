@@ -1,4 +1,4 @@
-# ai-gw – Routing, Retries, Fallbacks und Circuit Breaker (AIGW-24, AIGW-25, AIGW-26)
+# SymphonAI – Routing, Retries, Fallbacks und Circuit Breaker (AIGW-24, AIGW-25, AIGW-26)
 
 Stand: 2026-11-13 · Status: umgesetzt, Grundlage: [01-architektur.md](01-architektur.md) §6,
 [06-streaming-und-anbieter.md](06-streaming-und-anbieter.md)

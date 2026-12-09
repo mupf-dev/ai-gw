@@ -960,7 +960,7 @@ impl Default for LimitsConfig {
 /// Rangtabellen der OpenAI-Kodierungen `o200k_base`/`cl100k_base` (AIGW-95,
 /// `docs/konzept/11-limits-und-budgets.md` §9).
 ///
-/// ai-gw liefert die Tabellen nicht mit (Lizenz ungeklärt, AIGW-92): Der Betreiber legt sie in
+/// SymphonAI liefert die Tabellen nicht mit (Lizenz ungeklärt, AIGW-92): Der Betreiber legt sie in
 /// `ranks_dir` ab (`aigw tokenizer fetch`) oder erlaubt den Download beim Start
 /// (`download_ranks`). Fehlen die Tabellen, schätzt das Gateway Tokens mit der Heuristik
 /// (Warnung beim Start).
@@ -2077,7 +2077,7 @@ impl Default for SessionConfig {
 /// OIDC-Relying-Party (Authorization Code + PKCE, beliebiger IdP).
 ///
 /// Das Client-Secret steht nie in dieser Datei: es kommt aus `client_secret_file` oder der
-/// Umgebungsvariable `client_secret_env`; fehlt beides, meldet sich ai-gw als öffentlicher
+/// Umgebungsvariable `client_secret_env`; fehlt beides, meldet sich SymphonAI als öffentlicher
 /// Client (nur PKCE) an.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

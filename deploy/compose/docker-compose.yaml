@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 mupf-dev
 # SPDX-License-Identifier: FSL-1.1-ALv2
 #
-# ai-gw mit Postgres 17 + Redis 7 (+ optional OpenTelemetry-Collector), Doku:
+# SymphonAI mit Postgres 17 + Redis 7 (+ optional OpenTelemetry-Collector), Doku:
 # docs/betrieb/installation.md. Startkonfiguration: config/examples/ha-postgres-redis/aigw.yaml.
 #
 # Vorbereitung (einmalig, im Verzeichnis deploy/compose):

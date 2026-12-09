@@ -164,7 +164,7 @@ CID=$(cd "$COMPOSE_DIR" && docker compose -p "$PROJECT" ps -q aigw)
 wait_healthy "$CID" 120
 curl -fsS "$CBASE/readyz" | tee "$TMP/readyz2.json"; echo
 grep -q '"status":"ready"' "$TMP/readyz2.json"
-docker logs "$CID" 2>&1 | grep -m1 'ai-gw gestartet'
+docker logs "$CID" 2>&1 | grep -m1 'SymphonAI gestartet'
 docker exec "$CID" aigw config check | tee "$TMP/check.txt"
 grep -q 'Datenbank: postgres' "$TMP/check.txt"
 grep -qi 'Zähler: Redis' "$TMP/check.txt"

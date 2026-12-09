@@ -17,7 +17,7 @@ run_id=$(aigw-mcp-headers --format json | sed -E 's/.*"runId":"([^"]+)".*/\1/')
 # Claude-Code-Telemetrie mit dem Lauf verknüpfen (OTel-Ressourcenattribut, ohne Leerzeichen).
 OTEL_RESOURCE_ATTRIBUTES="${OTEL_RESOURCE_ATTRIBUTES:+$OTEL_RESOURCE_ATTRIBUTES,}aigw.run_id=$run_id,aigw.trigger_ref=$ref"
 export OTEL_RESOURCE_ATTRIBUTES
-echo "ai-gw: Lauf $run_id ($ref)" >&2
+echo "SymphonAI: Lauf $run_id ($ref)" >&2
 # Egress-Proxy: Paketquellen/git nur über die Allowlist, jede Verbindung dem Lauf zugeordnet.
 # Die Sandbox von Claude Code prüft ihre eigene Allowlist und tunnelt dann über diesen Proxy.
 HTTPS_PROXY="http://claude-code:${token}@${AIGW_EGRESS_HOST:?AIGW_EGRESS_HOST fehlt}:4003"

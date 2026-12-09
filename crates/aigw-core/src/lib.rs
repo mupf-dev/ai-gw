@@ -35,4 +35,4 @@ pub use error::{Error, Result};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Produktname, wie er in API-Antworten und Logs erscheint.
-pub const NAME: &str = "ai-gw";
+pub const NAME: &str = "SymphonAI";

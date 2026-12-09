@@ -164,7 +164,7 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           {
-            echo "### ai-gw $VERSION"
+            echo "### SymphonAI $VERSION"
             echo '```'
             cat dist/SHA256SUMS
             echo '```'
@@ -198,5 +198,5 @@ jobs:
           scripts/release-notes.sh "$VERSION" >notes.md
           flags=()
           if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease); else flags+=(--latest); fi
-          gh release create "$TAG" --verify-tag --title "ai-gw $VERSION" --notes-file notes.md \
+          gh release create "$TAG" --verify-tag --title "SymphonAI $VERSION" --notes-file notes.md \
             "${flags[@]}" dist/*

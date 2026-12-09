@@ -81,7 +81,7 @@
   let paletteOpen = $state(false);
 
   $effect(() => {
-    document.title = `${detail ? `${detail.name} · ` : ''}${page?.label ?? 'Nicht gefunden'} · ai-gw`;
+    document.title = `${detail ? `${detail.name} · ` : ''}${page?.label ?? 'Nicht gefunden'} · SymphonAI`;
   });
 
   // Fokus nach Seitenwechsel auf die Überschrift (Screenreader, Tastatur)

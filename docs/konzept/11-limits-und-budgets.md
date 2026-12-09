@@ -1,4 +1,4 @@
-# ai-gw – Limits, Budgets und Kostenabrechnung (AIGW-30, AIGW-31, AIGW-67)
+# SymphonAI – Limits, Budgets und Kostenabrechnung (AIGW-30, AIGW-31, AIGW-67)
 
 Stand: 2026-11-13 · Status: umgesetzt (Entwurf zur Durchsicht)
 Grundlage: [01-architektur.md](01-architektur.md) §3 Schritt 4 und §8, [05-zaehler.md](05-zaehler.md),
@@ -570,7 +570,7 @@ Crate `aigw-tokenizer` (Eigenentwicklung, keine fremde Tokenizer-Bibliothek):
   cl100k 39 µs (Ziel < 50 µs); 64 KB 0,6 ms; 4 KB CJK (lange Stücke, Heap-Pfad) 170 µs;
   Heuristik 4 KB 9 µs. Tabellen laden ≈ 20 ms (beim Start im Hintergrund).
 - **Rangtabellen zur Laufzeit (AIGW-95, AIGW-92):** Die Lizenzlage der OpenAI-Dateien ist
-  offen ([99-offene-fragen.md](99-offene-fragen.md), „AIGW-92“). ai-gw enthält sie deshalb
+  offen ([99-offene-fragen.md](99-offene-fragen.md), „AIGW-92“). SymphonAI enthält sie deshalb
   **weder im Repository noch im Binary oder Image** (früheres Cargo-Feature
   `embedded-tokenizers` entfernt). Das Gateway erwartet in `tokenizer.ranks_dir` die
   Originaldateien `cl100k_base.tiktoken` und `o200k_base.tiktoken` (dieselben Dateien und Namen

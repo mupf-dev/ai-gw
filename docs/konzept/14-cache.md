@@ -1,4 +1,4 @@
-# ai-gw – Antwort-Cache (AIGW-39, AIGW-40)
+# SymphonAI – Antwort-Cache (AIGW-39, AIGW-40)
 
 Stand: 2026-11-13 · Status: umgesetzt (exakt, semantisch mit eigenem HNSW, pgvector, Redis Stack),
 Grundlage: [01-architektur.md](01-architektur.md) §3, §10 · Code: `crates/aigw-cache`,

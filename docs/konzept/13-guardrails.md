@@ -1,4 +1,4 @@
-# ai-gw – Guardrails: PII, Prompt-Filter, externe Inhaltsprüfung (AIGW-37/38, 109/111/112)
+# SymphonAI – Guardrails: PII, Prompt-Filter, externe Inhaltsprüfung (AIGW-37/38, 109/111/112)
 
 Stand: 2026-11-19 · Status: umgesetzt (Entwurf zur Durchsicht),
 Grundlage: [01-architektur.md](01-architektur.md) §9, [12-plugins.md](12-plugins.md),

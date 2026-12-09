@@ -1,6 +1,6 @@
 # Konfiguration
 
-ai-gw trennt zwei Arten von Konfiguration:
+SymphonAI trennt zwei Arten von Konfiguration:
 
 | | Startkonfiguration | Ressourcen |
 |---|---|---|
@@ -143,7 +143,7 @@ anschließendem Snapshot-Aufbau. Wer ein Feld umbenennt, merkt es dort.
   `cargo build --release -p aigw --no-default-features` bzw. im Image
   `--build-arg CARGO_FEATURES=--no-default-features`.
 - **Tokenizer-Tabellen (AIGW-95, AIGW-92):** Die Rangtabellen `o200k_base`/`cl100k_base`
-  von OpenAI sind **nicht** enthalten (Lizenz ungeklärt). ai-gw liest sie aus
+  von OpenAI sind **nicht** enthalten (Lizenz ungeklärt). SymphonAI liest sie aus
   `tokenizer.ranks_dir` (`cl100k_base.tiktoken`, `o200k_base.tiktoken`, SHA-256 geprüft; im
   Image `/data/tiktoken`). Bereitstellen mit `aigw tokenizer fetch` (Init-Container,
   `docker run --rm -v aigw-data:/data <image> tokenizer fetch`) oder per Opt-in
@@ -367,8 +367,8 @@ Inline-Deployments ohne Zugangsdaten.
   umwandeln. `sendX5c: true` schickt die Zertifikatskette (`x5c`) mit; nötig, wenn die
   App-Registrierung Zertifikate über Subject Name + Issuer statt Fingerabdruck akzeptiert.
 - **Azure Arc (Server außerhalb Azure, AIGW-94):** Der Arc-Agent setzt `IDENTITY_ENDPOINT`
-  und `IMDS_ENDPOINT`; ai-gw beantwortet die Challenge mit der Schlüsseldatei aus
-  `/var/opt/azcmagent/tokens` (nur dort, nur `.key`, ≤ 4 KiB). Der Dienstbenutzer von ai-gw
+  und `IMDS_ENDPOINT`; SymphonAI beantwortet die Challenge mit der Schlüsseldatei aus
+  `/var/opt/azcmagent/tokens` (nur dort, nur `.key`, ≤ 4 KiB). Der Dienstbenutzer von SymphonAI
   braucht Leserechte (Gruppe `himds`), dazu `upstream.entra.ambient_identity: true`. Nur
   systemzugewiesene Identität (`entraClientId` weglassen).
 - Sovereign Clouds: `entraAuthority` (z. B. `https://login.microsoftonline.us`) und
@@ -385,7 +385,7 @@ Inline-Deployments ohne Zugangsdaten.
   User“), Beispiel mit GPT und Claude über eine benutzerzugewiesene Managed Identity:
   [`config/examples/providers/resources-azure-foundry.yaml`](../../config/examples/providers/resources-azure-foundry.yaml).
 - **Azure Container Apps:** Die App setzt `IDENTITY_ENDPOINT` (`http://localhost:<port>/msi/token`)
-  und `IDENTITY_HEADER`; ai-gw nutzt dann das App-Service-Protokoll (api-version 2019-08-01,
+  und `IDENTITY_HEADER`; SymphonAI nutzt dann das App-Service-Protokoll (api-version 2019-08-01,
   Header `X-IDENTITY-HEADER`, bei benutzerzugewiesener Identität `client_id` =
   `entraClientId`). `localhost` wird dafür gezielt von den SSRF-Regeln ausgenommen – nichts in
   `admin.allow_private_upstreams` eintragen.

@@ -24,7 +24,7 @@ use crate::{admin_keys as ak, session as s};
 /// OpenAPI-Dokument der Admin-API.
 #[derive(Debug, OpenApi)]
 #[openapi(
-    info(title = "ai-gw Admin-API", description = "Verwaltungs-API von ai-gw"),
+    info(title = "SymphonAI Admin-API", description = "Verwaltungs-API von SymphonAI"),
     paths(
         version,
         r::list_organizations, r::create_organization, r::get_organization,

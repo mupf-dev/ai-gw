@@ -42,7 +42,7 @@ use tracing_subscriber::layer::{Layer as _, SubscriberExt as _};
 use tracing_subscriber::util::SubscriberInitExt as _;
 use tracing_subscriber::{EnvFilter, Registry};
 
-/// AI-Gateway (Gateway und Admin-API in einem Binary).
+/// SymphonAI – AI-Gateway (Gateway und Admin-API in einem Binary).
 #[derive(Debug, Parser)]
 #[command(name = "aigw", version, about)]
 struct Cli {
@@ -247,7 +247,7 @@ fn serve(
             roles = ?config.server.roles.names(),
             version = aigw_core::VERSION,
             ui = aigw_admin::ui::KIND,
-            "ai-gw gestartet"
+            "SymphonAI gestartet"
         );
         entra_ambient_notice(&config, &runtime_state.snapshot.load());
         // Routing aus dem Snapshot (AIGW-24): Neuaufbau bei jeder neuen config_version,
@@ -673,7 +673,7 @@ fn serve(
             r.flush().await;
         }
         runtime_state.shutdown().await;
-        tracing::info!("ai-gw beendet");
+        tracing::info!("SymphonAI beendet");
         Ok(())
     })
 }

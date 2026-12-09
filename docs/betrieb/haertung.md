@@ -8,7 +8,7 @@ AIGW-58). Verweise `S-xx` beziehen sich auf die dortigen Befunde.
 - **Datenebene (`:4000`) und Steuerebene (`:4001`) trennen.** Die Steuerebene (Admin-API, UI,
   `/metrics`) nur im Verwaltungsnetz bzw. hinter dem Ingress mit Zugriffsbeschränkung
   veröffentlichen. Zusammenlegen nur, wenn beide ohnehin gleich exponiert sind.
-- **Reverse Proxy / Ingress vor die Datenebene**: TLS-Terminierung (ai-gw spricht selbst nur
+- **Reverse Proxy / Ingress vor die Datenebene**: TLS-Terminierung (SymphonAI spricht selbst nur
   Klartext-HTTP/1.1 und h2c, daher auch kein TLS-Handshake-Timeout im Gateway), Verbindungs-
   und Ratenlimits **je Client-IP**, maximale Header-Größe. Der Gateway begrenzt selbst
   Body-Größe (`server.data.max_body_bytes`), liest den Body erst nach gültigem Schlüssel (S-02)
@@ -100,7 +100,7 @@ AIGW-58). Verweise `S-xx` beziehen sich auf die dortigen Befunde.
   kann ihre Tokens an jeden erlaubten Endpunkt schicken lassen.
 - **Entra-Client-Zertifikat** (AIGW-94): Schlüssel möglichst verschlüsselt ablegen
   (`ENCRYPTED PRIVATE KEY`, Passwort in `clientCertificatePassword` bzw. per `valueFrom.file`
-  aus `gitops.secret_dir`, getrennt vom PEM). Unter **Azure Arc** liest ai-gw Challenge-Dateien
+  aus `gitops.secret_dir`, getrennt vom PEM). Unter **Azure Arc** liest SymphonAI Challenge-Dateien
   nur aus `/var/opt/azcmagent/tokens`; dem Dienstbenutzer nur die Gruppe `himds` geben, keine
   weiteren Leserechte.
 - Einladungslinks über einen vertraulichen Kanal verschicken; sie sind Inhaber-Token (S-25).

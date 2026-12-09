@@ -221,7 +221,7 @@ pub fn decode_responses_request(body: &[u8]) -> Result<(ChatRequest, ResponsesEc
             extra.insert("reasoning".into(), Value::Object(r));
         }
     }
-    // `n` kennt die Responses API nicht; ai-gw nimmt es als Erweiterung an (F12): mehrere
+    // `n` kennt die Responses API nicht; SymphonAI nimmt es als Erweiterung an (F12): mehrere
     // Varianten erscheinen nacheinander als eigene Ausgabe-Items.
     let n = match extra.remove("n") {
         None | Some(Value::Null) => None,

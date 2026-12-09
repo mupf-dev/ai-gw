@@ -1,6 +1,6 @@
 # Installation
 
-ai-gw ist **ein** statisch gelinktes Rust-Binary (`aigw`, glibc) mit eingebetteter Admin-UI.
+SymphonAI ist **ein** statisch gelinktes Rust-Binary (`aigw`, glibc) mit eingebetteter Admin-UI.
 Es braucht zur Laufzeit nur eine Startkonfiguration (YAML), einen Master-Key und eine
 Datenbank (SQLite-Datei oder Postgres).
 
@@ -158,7 +158,7 @@ docker run --rm -v "$PWD":/w:ro ai-gw:dev config validate /w/resources.yaml
 ### Tokenizer-Tabellen (tiktoken) bereitstellen
 
 Das Image enthält die BPE-Rangtabellen `o200k_base`/`cl100k_base` von OpenAI **nicht**
-(Lizenz ungeklärt, AIGW-92). Ohne sie schätzt ai-gw Tokens für GPT-Modelle (Heuristik,
+(Lizenz ungeklärt, AIGW-92). Ohne sie schätzt SymphonAI Tokens für GPT-Modelle (Heuristik,
 Warnung beim Start) – Limits und Budgets funktionieren, die Reservierung ist nur ungenauer.
 Für exakte Zählung die Dateien einmalig ins Volume laden (Ziel `/data/tiktoken`, im Image
 voreingestellt per `AIGW_TOKENIZER__RANKS_DIR`):
@@ -182,7 +182,7 @@ Unter [`deploy/compose/`](../../deploy/compose/):
 | Datei | Inhalt |
 |---|---|
 | `docker-compose.sqlite.yaml` | Einzelinstanz mit SQLite im Volume |
-| `docker-compose.yaml` | ai-gw + Postgres 17 + Redis 7, optional OpenTelemetry-Collector (Profil `otel`); Startkonfiguration [config/examples/ha-postgres-redis/aigw.yaml](../../config/examples/ha-postgres-redis/aigw.yaml) |
+| `docker-compose.yaml` | SymphonAI + Postgres 17 + Redis 7, optional OpenTelemetry-Collector (Profil `otel`); Startkonfiguration [config/examples/ha-postgres-redis/aigw.yaml](../../config/examples/ha-postgres-redis/aigw.yaml) |
 | `env.example` | Vorlage für `.env` (nur Platzhalter) |
 | `otel-collector.yaml` | Collector-Konfiguration (OTLP/HTTP → `debug`) |
 
@@ -236,7 +236,7 @@ amd64/arm64 brauchen ein Multi-Arch-Manifest (`PUSH=… scripts/build-images.sh`
 Tokenizer-Tabellen (siehe §1): Im Helm-Chart `tokenizer.fetch.enabled: true` ([helm.md](helm.md)). Im kustomize-Grundgerüst fügt die optionale Komponente
 [`components/tiktoken-fetch`](../../deploy/kubernetes/components/tiktoken-fetch/) (Beispiel-Overlay [`deploy/kubernetes-tiktoken-fetch`](../../deploy/kubernetes-tiktoken-fetch/)) einen
 Init-Container (`aigw tokenizer fetch --dir /data/tiktoken`, gleiches Image) hinzu; er braucht
-ausgehendes HTTPS (bzw. `--base-url` eines internen Spiegels). Ohne die Komponente zählt ai-gw
+ausgehendes HTTPS (bzw. `--base-url` eines internen Spiegels). Ohne die Komponente zählt SymphonAI
 mit der Heuristik. Alternativ ein Volume mit den Dateien unter `/data/tiktoken` einhängen.
 
 ```yaml
@@ -266,7 +266,7 @@ Beispiel für eine systemd-Unit:
 
 ```ini
 [Unit]
-Description=ai-gw AI-Gateway
+Description=SymphonAI AI-Gateway
 After=network-online.target
 Wants=network-online.target
 

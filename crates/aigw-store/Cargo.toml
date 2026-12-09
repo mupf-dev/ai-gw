@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-store"
-description = "Persistenz von ai-gw (SQLite Standard, Postgres optional)"
+description = "Persistenz von SymphonAI (SQLite Standard, Postgres optional)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

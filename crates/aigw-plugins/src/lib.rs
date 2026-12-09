@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! Plugin-Kette von ai-gw (AIGW-36, Architektur §9, Doku `docs/konzept/12-plugins.md`).
+//! Plugin-Kette von SymphonAI (AIGW-36, Architektur §9, Doku `docs/konzept/12-plugins.md`).
 //!
 //! - [`Plugin`]: drei Haken – [`Plugin::on_request`] (Continue | Respond | Reject),
 //!   [`Plugin::on_response`] und synchron [`Plugin::on_chunk`] auf IR-Stream-Ereignissen;

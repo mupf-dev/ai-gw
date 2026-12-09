@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-mcp"
-description = "MCP-Gateway von ai-gw: JSON-RPC 2.0, Streamable HTTP, Upstream-Client, Freigaben"
+description = "MCP-Gateway von SymphonAI: JSON-RPC 2.0, Streamable HTTP, Upstream-Client, Freigaben"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,10 +1,10 @@
 /* SPDX-FileCopyrightText: 2026 mupf-dev */
 /* SPDX-License-Identifier: FSL-1.1-ALv2 */
 /*
- * Design-Tokens der ai-gw-Admin-UI (AIGW-48) als Tailwind-4-Theme.
+ * Design-Tokens der SymphonAI-Admin-UI (AIGW-48) als Tailwind-4-Theme.
  *
  * Herkunft: cloud-project-Portal, Variante C „Technisch“ (CLOU-106) – neutrale Flächen, kleine Radien,
- * Monospace für Zahlen, dunkle Seitenleiste auch im Hellmodus. Für ai-gw eigenständig benannt und mit
+ * Monospace für Zahlen, dunkle Seitenleiste auch im Hellmodus. Für SymphonAI eigenständig benannt und mit
  * eigener Akzentfarbe „Violett“ #5b45d6 (User-Entscheidung D1) versehen.
  *
  * Hell/Dunkel: helle Werte im @theme, dunkle Werte als eigener Block für <html data-theme="dark"> und für

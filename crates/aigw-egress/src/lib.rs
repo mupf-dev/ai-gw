@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! Egress-Proxy von ai-gw (AIGW-138, `docs/konzept/19-lauf-kontrolle.md`).
+//! Egress-Proxy von SymphonAI (AIGW-138, `docs/konzept/19-lauf-kontrolle.md`).
 //!
 //! Forward-Proxy als eigener Listener (`egress.listen`, Standard `:4003`, nur mit
 //! `egress.enabled`) für den übrigen ausgehenden Verkehr von Agenten und Sandboxes

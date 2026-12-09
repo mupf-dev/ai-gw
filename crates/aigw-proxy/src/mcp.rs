@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! MCP-Endpunkte der Datenebene (AIGW-41): ai-gw als MCP-Server über Streamable HTTP.
+//! MCP-Endpunkte der Datenebene (AIGW-41): SymphonAI als MCP-Server über Streamable HTTP.
 //!
 //! - `/mcp` – alle für den API-Key freigegebenen Upstream-Server, Tools und Prompts im
 //!   Namensraum `<server>__<name>`.
@@ -523,10 +523,10 @@ fn initialize(st: &McpState, caller: &Caller, id: RequestId, params: Option<&Val
         Err(e) => return http_error(status_of(&e), Some(id), e),
     };
     let instructions = match &caller.view.scope {
-        Scope::Aggregate => "ai-gw MCP-Gateway: Tools und Prompts aller freigegebenen Server, \
+        Scope::Aggregate => "SymphonAI MCP-Gateway: Tools und Prompts aller freigegebenen Server, \
                              benannt als <server>__<name>."
             .to_owned(),
-        Scope::Server(s) => format!("ai-gw MCP-Gateway für den Server {s:?}."),
+        Scope::Server(s) => format!("SymphonAI MCP-Gateway für den Server {s:?}."),
     };
     let result = json!({
         "protocolVersion": version,

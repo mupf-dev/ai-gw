@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! Anbieter-Adapter von ai-gw (Architektur §5, AIGW-15) und Upstream-Ausführung (§7, AIGW-14).
+//! Anbieter-Adapter von SymphonAI (Architektur §5, AIGW-15) und Upstream-Ausführung (§7, AIGW-14).
 //!
 //! - [`Provider`] – ein Adapter übersetzt IR ↔ Anbieterformat: Request bauen, Antwort parsen,
 //!   Stream inkrementell dekodieren, Fehler klassifizieren. Eine Adapter-Instanz ist an **ein**

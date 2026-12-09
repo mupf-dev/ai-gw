@@ -1,4 +1,4 @@
-# ai-gw – Beobachtung: Request-Log, Rollups, Payload-Logging, Metriken, Traces (AIGW-43/44/45)
+# SymphonAI – Beobachtung: Request-Log, Rollups, Payload-Logging, Metriken, Traces (AIGW-43/44/45)
 
 Stand: 2026-11-13 · Status: umgesetzt (Entwurf zur Durchsicht)
 Grundlage: [01-architektur.md](01-architektur.md) §1 (Q7, Q8), §3 Schritt 12, §12;

@@ -412,7 +412,7 @@ impl ConnLog {
     fn reject(mut self, outcome: Outcome, status: StatusCode, msg: &str) -> Response<Body> {
         self.outcome = outcome;
         drop(self);
-        let mut r = Response::new(full(format!("ai-gw egress: {msg}\n")));
+        let mut r = Response::new(full(format!("SymphonAI egress: {msg}\n")));
         *r.status_mut() = status;
         let h = r.headers_mut();
         h.insert(

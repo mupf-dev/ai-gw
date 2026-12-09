@@ -1,4 +1,4 @@
-# Sicherheitsreview ai-gw (AIGW-58)
+# Sicherheitsreview SymphonAI (AIGW-58)
 
 Stand: 2026-11-13, Basis `main` f4de6bd, Branch `p7-58-security`; Status nachgeführt bis
 AIGW-94 (2026-11-14). Defensives Review des

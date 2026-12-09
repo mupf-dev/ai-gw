@@ -58,7 +58,7 @@ export const auth = $state<{
 });
 
 const AUTH_ERRORS: Record<string, string> = {
-  'no-access': 'Ihrem Konto ist keine Rolle in ai-gw zugeordnet.',
+  'no-access': 'Ihrem Konto ist keine Rolle in SymphonAI zugeordnet.',
   state: 'Die Anmeldung ist abgelaufen oder wurde in einem anderen Fenster begonnen.',
   token: 'Der Identitätsanbieter hat kein gültiges Token geliefert.',
   idp: 'Der Identitätsanbieter hat die Anmeldung abgelehnt.',

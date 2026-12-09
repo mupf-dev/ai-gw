@@ -114,7 +114,7 @@ struct Cached<T> {
     at: Instant,
 }
 
-/// OIDC-Client einer ai-gw-Instanz.
+/// OIDC-Client einer SymphonAI-Instanz.
 pub struct OidcClient {
     issuer: String,
     client_id: String,

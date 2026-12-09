@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: Apache-2.0
 //
-// Schnittstelle der WASM-Plugins von ai-gw (AIGW-63, docs/konzept/17-wasm-plugins.md).
+// Schnittstelle der WASM-Plugins von SymphonAI (AIGW-63, docs/konzept/17-wasm-plugins.md).
 //
 // Ein Plugin ist eine Komponente der Welt `plugin`. Das Gateway legt je Aufruf eine frische
 // Instanz an (kein Zustand zwischen Aufrufen; Zustand je Anfrage/Stream über `meta`).

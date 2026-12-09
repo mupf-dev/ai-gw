@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! PII-Erkennung von ai-gw (AIGW-37, Doku `docs/konzept/13-guardrails.md`).
+//! PII-Erkennung von SymphonAI (AIGW-37, Doku `docs/konzept/13-guardrails.md`).
 //!
 //! Eigenentwicklung ohne Abhängigkeiten: ein Durchlauf über die Bytes des Texts, Erkenner
 //! werden nur an Kandidatenstellen (Wortanfang, `@`, `://`, `+`, `(`) aufgerufen, Prüfziffern

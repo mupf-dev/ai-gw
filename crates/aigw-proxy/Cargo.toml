@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-proxy"
-description = "Hot Path von ai-gw: OpenAI- und Anthropic-kompatible Endpunkte, Routing, Weiterleitung"
+description = "Hot Path von SymphonAI: OpenAI- und Anthropic-kompatible Endpunkte, Routing, Weiterleitung"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

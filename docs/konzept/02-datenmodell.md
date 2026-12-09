@@ -1,4 +1,4 @@
-# ai-gw – Datenmodell, Migrationen und Konfiguration (AIGW-9)
+# SymphonAI – Datenmodell, Migrationen und Konfiguration (AIGW-9)
 
 Stand: 2026-11-13 · Status: umgesetzt (Entwurf zur Durchsicht) · Store-Umbau AIGW-73 (F7, F42, F54, F3, F34)
 Grundlage: [00-entscheidungen.md](00-entscheidungen.md) (E4, E7), [01-architektur.md](01-architektur.md) §13–§14

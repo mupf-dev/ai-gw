@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-webhook"
-description = "Ausgehende Webhooks von ai-gw: HTTP-Client mit SSRF-Schutz, HMAC-Signatur, Ereignis-Zustellung mit Puffer und Wiederholung"
+description = "Ausgehende Webhooks von SymphonAI: HTTP-Client mit SSRF-Schutz, HMAC-Signatur, Ereignis-Zustellung mit Puffer und Wiederholung"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

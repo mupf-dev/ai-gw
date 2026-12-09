@@ -1,4 +1,4 @@
-# ai-gw – IR und Wire-Formate (AIGW-13, AIGW-21)
+# SymphonAI – IR und Wire-Formate (AIGW-13, AIGW-21)
 
 Stand: 2026-11-13 · Status: umgesetzt (Chat; Responses, Embeddings, Bilder, Audio seit AIGW-21), Grundlage: [01-architektur.md](01-architektur.md) §4, §7
 
@@ -120,7 +120,7 @@ Signaturen gehen nicht an OpenAI-Clients. Die Responses API
 gibt Reasoning weiterhin als `reasoning`-Items aus.
 
 **Mehrere Antwortvarianten (`n`, F12):** `ChatRequest.n` (OpenAI `n`, 1–16; in der Responses
-API als ai-gw-Erweiterung). Im Stream schaltet `StreamEvent::Choice{index}` die Variante um
+API als SymphonAI-Erweiterung). Im Stream schaltet `StreamEvent::Choice{index}` die Variante um
 (ohne Marker gilt Variante 0; Blockindizes zählen je Variante, jede Variante hat ihr `Stop`,
 `Usage` gilt für alle). Der OpenAI-Decoder setzt die Marker bei `choices[].index > 0`, der
 Encoder schreibt Chunks mit dem jeweiligen `index`. Anbieter ohne natives `n`

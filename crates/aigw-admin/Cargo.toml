@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-admin"
-description = "Admin-API (OpenAPI) und eingebettete Admin-UI von ai-gw"
+description = "Admin-API (OpenAPI) und eingebettete Admin-UI von SymphonAI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

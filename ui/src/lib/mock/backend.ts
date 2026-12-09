@@ -465,7 +465,7 @@ function exportYaml(apiKeys: string | null): string {
       docs.push(`apiVersion: aigw/v1alpha1\nkind: ${k}\nmetadata: ${JSON.stringify({ name: o.metadata.name, labels: o.metadata.labels })}\nspec: ${JSON.stringify(spec)}\n`);
     }
   }
-  return `# ai-gw Mock-Export (Beispieldaten, nicht für echte Gateways)\n${docs.join('---\n')}`;
+  return `# SymphonAI Mock-Export (Beispieldaten, nicht für echte Gateways)\n${docs.join('---\n')}`;
 }
 
 function applyPlan(yaml: string, q: URLSearchParams): S['ApplyReport'] {

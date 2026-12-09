@@ -3,7 +3,7 @@
 
 //! Rangtabellen der OpenAI-Kodierungen zur Laufzeit (AIGW-95, AIGW-92).
 //!
-//! ai-gw enthält die Tabellen nicht (weder im Repository noch im Binary oder Image; ihre
+//! SymphonAI enthält die Tabellen nicht (weder im Repository noch im Binary oder Image; ihre
 //! Lizenz ist nicht eindeutig geklärt). Der Betreiber liefert die Originaldateien von OpenAI
 //! (`cl100k_base.tiktoken`, `o200k_base.tiktoken` – dieselben Dateien, die tiktoken lädt) in
 //! einem Verzeichnis ([`install_from_dir`]) oder lädt sie herunter ([`Encoding::source_url`],

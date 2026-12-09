@@ -3,7 +3,7 @@
 
 //! Rangtabellen `o200k_base`/`cl100k_base` zur Laufzeit (AIGW-95, AIGW-92).
 //!
-//! ai-gw enthält die Tabellen nicht (Lizenz der OpenAI-Dateien ungeklärt). Beim Start:
+//! SymphonAI enthält die Tabellen nicht (Lizenz der OpenAI-Dateien ungeklärt). Beim Start:
 //!
 //! - Tabellen aus `tokenizer.ranks_dir` laden (SHA-256-Prüfung in [`aigw_tokenizer::ranks`]).
 //! - Fehlende Dateien lädt `tokenizer.download_ranks: true` (Opt-in) im Hintergrund von der

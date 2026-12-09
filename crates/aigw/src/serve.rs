@@ -24,7 +24,7 @@
 //!
 //! Antworten laufen ohne Lese-Timeout: Solange eine Antwort (auch ein langer SSE-Stream) läuft,
 //! zählt die Verbindung als beschäftigt ([`ResponseBody`] hält den Zähler bis zum Ende).
-//! TLS terminiert ai-gw nicht (Reverse Proxy, docs/betrieb/haertung.md), daher gibt es keinen
+//! TLS terminiert SymphonAI nicht (Reverse Proxy, docs/betrieb/haertung.md), daher gibt es keinen
 //! TLS-Handshake-Timeout.
 
 use std::convert::Infallible;

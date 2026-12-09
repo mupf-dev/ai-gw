@@ -3,7 +3,7 @@
 Anwendungen schicken mit jeder Anfrage die Tools mit, die das Modell aufrufen darf – Claude Code
 etwa alle Tools seiner MCP-Server als `mcp__<server>__<tool>`. Das Gateway führt diese Tools
 nicht aus, sieht sie aber vollständig. Vorbild ist die LiteLLM-Ansicht „von Anwendungen
-bereitgestellte Tools“ (dort blockierbar). ai-gw
+bereitgestellte Tools“ (dort blockierbar). SymphonAI
 
 - **inventarisiert** jedes Tool (Name, Art, vermutete Herkunft, Client, Organisation/Team/Key,
   erste/letzte Sichtung, Anfragen, Aufrufe durch das Modell, Hashes von Beschreibung und

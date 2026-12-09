@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-providers"
-description = "Anbieter-Adapter von ai-gw (OpenAI, Anthropic, Azure, Bedrock, Vertex, …)"
+description = "Anbieter-Adapter von SymphonAI (OpenAI, Anthropic, Azure, Bedrock, Vertex, …)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

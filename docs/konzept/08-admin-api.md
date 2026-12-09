@@ -1,4 +1,4 @@
-# ai-gw – Admin-API: Mandanten, Nutzer, Keys, Modelle, Preise, Anmeldung, Audit-Log (AIGW-28, AIGW-65, AIGW-32, AIGW-66, AIGW-74)
+# SymphonAI – Admin-API: Mandanten, Nutzer, Keys, Modelle, Preise, Anmeldung, Audit-Log (AIGW-28, AIGW-65, AIGW-32, AIGW-66, AIGW-74)
 
 Stand: 2026-11-13 · Status: umgesetzt (Entwurf zur Durchsicht)
 Grundlage: [01-architektur.md](01-architektur.md) §3, §5, §6, §8, §13, §15 · [02-datenmodell.md](02-datenmodell.md)

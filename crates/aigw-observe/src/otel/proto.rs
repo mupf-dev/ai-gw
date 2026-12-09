@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! Minimaler Protobuf-Encoder für die OTLP-Nachrichten, die ai-gw sendet
+//! Minimaler Protobuf-Encoder für die OTLP-Nachrichten, die SymphonAI sendet
 //! (`ExportTraceServiceRequest`, `ExportLogsServiceRequest`).
 //!
 //! Feldnummern nach `opentelemetry-proto` v1 (`common`, `resource`, `trace`, `logs`). Es wird

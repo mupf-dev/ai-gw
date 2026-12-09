@@ -1,4 +1,4 @@
-# Rezept: Claude Code über ai-gw (LLM, Werkzeuge, Netz)
+# Rezept: Claude Code über SymphonAI (LLM, Werkzeuge, Netz)
 
 AIGW-137 · Konzept: [19-lauf-kontrolle.md](../konzept/19-lauf-kontrolle.md) · Beispieldateien:
 [`config/examples/claude-code/`](../../config/examples/claude-code/) · Test:
@@ -28,8 +28,8 @@ Entwickler-Rechner / Sandbox                                  Firewall: nur dies
 
 | Baustein | Wo | Zweck |
 |---|---|---|
-| LLM-Gateway | ai-gw, `server.roles: [llm]` | Modelle, Budgets, Guardrails; entfernt eingebaute Web-Werkzeuge aus den Anfragen |
-| Tool-Gateway („Pförtner“) | ai-gw, `server.roles: [mcp, egress]`, **eigene DB, eigener Master-Key, eigene Keys** | `/mcp` mit Laufkennung, `web_fetch`, Egress-Proxy, Freigaben, Not-Aus |
+| LLM-Gateway | SymphonAI, `server.roles: [llm]` | Modelle, Budgets, Guardrails; entfernt eingebaute Web-Werkzeuge aus den Anfragen |
+| Tool-Gateway („Pförtner“) | SymphonAI, `server.roles: [mcp, egress]`, **eigene DB, eigener Master-Key, eigene Keys** | `/mcp` mit Laufkennung, `web_fetch`, Egress-Proxy, Freigaben, Not-Aus |
 | Claude Code | `managed-mcp.json`, `managed-settings.json` (zentral verteilt) | MCP nur über das Tool-Gateway, eingebaute Web-Werkzeuge gesperrt, Sandbox |
 | Firewall | Rechner/Sandbox bzw. Netz | ausgehend **nur** LLM-Gateway, Tool-Gateway, Egress-Proxy (auch kein DNS nach außen, wenn möglich) |
 
@@ -255,7 +255,7 @@ Vollständig: [`managed-settings.json`](../../config/examples/claude-code/manage
   Sandbox ab (er muss alles selbst filtern) – nicht nötig.
 - **LLM-Gateway:** `ANTHROPIC_BASE_URL` auf das LLM-Gateway; Key über `apiKeyHelper` (gibt nur
   den Key aus, wird 5 min gecacht, `CLAUDE_CODE_API_KEY_HELPER_TTL_MS`) oder
-  `ANTHROPIC_AUTH_TOKEN` (`Authorization: Bearer`). ai-gw spricht das Anthropic-Messages-Format
+  `ANTHROPIC_AUTH_TOKEN` (`Authorization: Bearer`). SymphonAI spricht das Anthropic-Messages-Format
   (`/v1/messages`, `count_tokens`) und reicht `anthropic-beta` durch (Gruppen-Einstellung
   `clientBetas`). Neuere Versionen von Claude Code können mit `allowedProviders:
   ["customEndpoint"]` auf das Gateway festgelegt werden.
@@ -282,7 +282,7 @@ Shell-Umgebung (z. B. `/etc/profile.d/aigw.sh`) `AIGW_URL` und `AIGW_EGRESS_HOST
 
 ```sh
 claude-run OPS-1234          # statt `claude`
-# ai-gw: Lauf 0193…  (OPS-1234)
+# SymphonAI: Lauf 0193…  (OPS-1234)
 ```
 
 [`claude-run`](../../config/examples/claude-code/claude-run) stellt einen Lauf mit Auslöser
@@ -326,15 +326,15 @@ Harmlose Schreibaktionen (`add_comment`) laufen ohne Freigabe, Löschen nie.
   und Werkzeugaufruf, Freigaben (beantragt/entschieden/ausgeführt), Ablehnungen,
   Egress-Verbindungen und Sperre. Suche „alle Läufe zu OPS-1234“: `triggerRef=OPS-1234`.
   Export NDJSON für das SIEM: `GET /admin/api/v1/runs/{id}/trace/export?format=ndjson`.
-- **OTel-Korrelation:** ai-gw exportiert einen Trace je Lauf (**Trace-ID = `run_id`** ohne
+- **OTel-Korrelation:** SymphonAI exportiert einen Trace je Lauf (**Trace-ID = `run_id`** ohne
   Bindestriche). Claude Code exportiert eigene Logs/Metriken (`claude_code.api_request`,
   `claude_code.tool_result` mit `session.id`, `prompt.id`, `tool_use_id`; mit
   `OTEL_LOG_TOOL_DETAILS=1` auch MCP-Server- und Werkzeugnamen). `claude-run` setzt das
   Ressourcenattribut `aigw.run_id` – im Collector/Backend verbindet `aigw.run_id` (Claude Code)
-  = Trace-ID (ai-gw) beide Seiten. Mit den Traces von Claude Code (Beta,
+  = Trace-ID (SymphonAI) beide Seiten. Mit den Traces von Claude Code (Beta,
   `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`, `OTEL_TRACES_EXPORTER=otlp`) schickt Claude Code
   `traceparent` an HTTP-MCP-Server; an ein eigenes `ANTHROPIC_BASE_URL` nur mit
-  `CLAUDE_CODE_PROPAGATE_TRACEPARENT=1`. ai-gw übernimmt ihn bei Anfragen mit Laufkennung nicht
+  `CLAUDE_CODE_PROPAGATE_TRACEPARENT=1`. SymphonAI übernimmt ihn bei Anfragen mit Laufkennung nicht
   als Eltern-Kontext, sondern als Attribut `aigw.client.traceparent` – so lässt sich jeder
   Span des Gateways dem Span von Claude Code zuordnen, ohne den Lauf-Trace zu zerreißen.
 

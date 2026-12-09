@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: Apache-2.0
 
-//! Test-Plugin `testkit` für die Tests und Messungen von ai-gw (AIGW-63). Verhalten über
+//! Test-Plugin `testkit` für die Tests und Messungen von SymphonAI (AIGW-63). Verhalten über
 //! `config.mode`:
 //!
 //! - `pass` – nichts tun (Leer-Plugin für die Latenzmessung)

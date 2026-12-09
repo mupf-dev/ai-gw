@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 #
 # Lädt die tiktoken-Rangtabellen von OpenAI (cl100k_base, o200k_base) und prüft die SHA-256-
-# Summen (dieselben wie in tiktoken und in crates/aigw-tokenizer/src/ranks.rs). ai-gw enthält
+# Summen (dieselben wie in tiktoken und in crates/aigw-tokenizer/src/ranks.rs). SymphonAI enthält
 # die Dateien nicht (AIGW-92, Lizenz ungeklärt). Für Entwicklung/Tests ohne gebautes Binary;
 # im Betrieb gleichwertig: `aigw tokenizer fetch --dir <verzeichnis>`.
 #

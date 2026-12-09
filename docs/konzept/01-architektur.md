@@ -1,4 +1,4 @@
-# ai-gw – Architekturkonzept (AIGW-7)
+# SymphonAI – Architekturkonzept (AIGW-7)
 
 Stand: 2026-11-12 · Status: Entwurf zur Durchsicht
 Grundlage: [00-entscheidungen.md](00-entscheidungen.md) (E1–E6)
@@ -180,7 +180,7 @@ pub trait Plugin: Send + Sync {
 
 ## 11. MCP-Gateway
 
-- ai-gw ist **MCP-Server** (Streamable HTTP) für Clients und **MCP-Client** zu registrierten Upstream-MCP-Servern (Streamable HTTP und SSE, optional stdio als verwalteter Prozess).
+- SymphonAI ist **MCP-Server** (Streamable HTTP) für Clients und **MCP-Client** zu registrierten Upstream-MCP-Servern (Streamable HTTP und SSE, optional stdio als verwalteter Prozess).
 - Tools aller freigegebenen Server werden unter einem Namensraum zusammengeführt (`<server>__<tool>`). Die Freigabe läuft je Key und Team bis auf Tool-Ebene.
 - Zugangsdaten zu Upstream-MCP-Servern liegen verschlüsselt wie die der Anbieter. OAuth-Weiterleitung ist optional.
 - Jeder Tool-Aufruf wird protokolliert (Argumente maskierbar). Limits und Plugins (z. B. PII) greifen auch hier.

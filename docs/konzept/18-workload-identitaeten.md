@@ -1,6 +1,6 @@
 # Workload- und Agent-Identitäten (AIGW-115)
 
-Neben virtuellen API-Keys nimmt ai-gw auf der Datenebene (`:4000`, OpenAI- und
+Neben virtuellen API-Keys nimmt SymphonAI auf der Datenebene (`:4000`, OpenAI- und
 Anthropic-Eingang, Embeddings, Bilder, Audio, `GET /v1/models`) und im MCP-Gateway (`/mcp`)
 **signierte Access-Tokens (JWT)** als `Authorization: Bearer …` an. Hauptfall ist
 **Microsoft Entra Agent ID**: KI-Agenten mit eigener Entra-Identität melden sich ohne
@@ -10,7 +10,7 @@ verteilten Gateway-Key an; dasselbe Verfahren trägt allgemein für Workload-Ide
 ```text
 Agent (Entra Agent ID) ──Client Credentials / OBO / Agent-User──► Entra ID: Token aud=api://ai-gw
         │
-        └─ Authorization: Bearer eyJ… ─► ai-gw :4000 / /mcp
+        └─ Authorization: Bearer eyJ… ─► SymphonAI :4000 / /mcp
                                          1. Auth-Middleware: JWKS ggf. nachladen (async, gedrosselt)
                                          2. Prüfung im RAM: alg ∈ {RS256, ES256}, Signatur, iss, aud,
                                             exp/nbf/iat, tid, ggf. Rolle/Scope/Agent-Pflicht
@@ -41,7 +41,7 @@ Token prüft):
 
 **Dokumentierte Claims** (Auszug, nur was die Doku nennt):
 
-| Claim | Bedeutung laut Doku | Verwendung in ai-gw |
+| Claim | Bedeutung laut Doku | Verwendung in SymphonAI |
 |---|---|---|
 | `iss`, `aud`, `exp`, `nbf`, `iat`, Signatur | Standard; „Resource servers must validate the signature, issuer, audience, and lifetime before using any claims.“ | immer geprüft |
 | `tid` | Tenant der Agent-Identität | muss `tenant_id` entsprechen (Profil `entra`) |
@@ -56,7 +56,7 @@ Token prüft):
 
 Wichtige Aussagen der Doku, die das Design bestimmen:
 
-- „Don't authorize a request based only on the presence of an Agent ID claim.“ → ai-gw ordnet
+- „Don't authorize a request based only on the presence of an Agent ID claim.“ → SymphonAI ordnet
   nur **explizit eingetragene** Identitäten einem Key zu (Allowlist), zusätzlich optional
   Rollen-/Scope-Pflicht.
 - 401 bei fehlendem/ungültigem Token, 403 bei gültigem Token ohne Berechtigung → so umgesetzt.
@@ -169,7 +169,7 @@ inkrementellem Neubau. Audit wie jede Key-Änderung.
   den Zugangsdaten des Deployments/MCP-Servers; eingehende Header werden nicht durchgereicht
   (Test `agent_token_on_mcp_gateway`).
 - **Widerruf:** JWTs sind bis `exp` gültig (Entra-Access-Tokens laut Plattform-Doku zufällig
-  60–90 Minuten; das Agent-Token-Beispiel der Doku läuft rund 8 Stunden, `exp − iat` = 29 100 s). ai-gw fragt keinen Widerruf beim Aussteller ab. Sofort wirksam sind: Identität am Key
+  60–90 Minuten; das Agent-Token-Beispiel der Doku läuft rund 8 Stunden, `exp − iat` = 29 100 s). SymphonAI fragt keinen Widerruf beim Aussteller ab. Sofort wirksam sind: Identität am Key
   entfernen, Key sperren/widerrufen (Hot Reload) – der Token-Cache hilft nichts, weil die
   Zuordnung bei jeder Anfrage gegen den aktuellen Snapshot läuft. Deaktivierte Agent-
   Identitäten in Entra wirken erst, wenn ihr letztes Token abläuft.
@@ -183,7 +183,7 @@ inkrementellem Neubau. Audit wie jede Key-Änderung.
 
 ## 7. Beispiel Azure (nur Doku – nichts automatisch anlegen)
 
-1. **App-Registrierung für das Gateway** (Ressource), z. B. „ai-gw“:
+1. **App-Registrierung für das Gateway** (Ressource), z. B. „SymphonAI“:
    - *Expose an API*: Application ID URI `api://ai-gw` (bzw. `api://<client-id>`).
    - *App roles*: `Gateway.Invoke` (Allowed member types: Applications) für autonome Agenten;
      optional Scope `access_as_user` für OBO/Agent-User.
@@ -191,7 +191,7 @@ inkrementellem Neubau. Audit wie jede Key-Änderung.
    - Enterprise Application: „Assignment required?“ = Ja.
 2. **Agent-Identität berechtigen:** der Agent-Identität (bzw. dem Blueprint mit vererbbaren
    Berechtigungen) die App-Rolle `Gateway.Invoke` zuweisen und Admin-Consent erteilen.
-3. **ai-gw konfigurieren:** `auth.jwt.issuers` wie in §2 mit `tenant_id`,
+3. **SymphonAI konfigurieren:** `auth.jwt.issuers` wie in §2 mit `tenant_id`,
    `audiences: ["api://ai-gw", "<client-id>"]`, `required_roles: [Gateway.Invoke]`.
 4. **Key anlegen** (UI: Key → „Workload-/Agent-Identitäten“) bzw. GitOps:
 

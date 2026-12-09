@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! MCP-Gateway von ai-gw (AIGW-41): Eigenentwicklung des Model Context Protocol
+//! MCP-Gateway von SymphonAI (AIGW-41): Eigenentwicklung des Model Context Protocol
 //! (JSON-RPC 2.0) für Server- und Client-Seite.
 //!
 //! - [`jsonrpc`]: Nachrichten, IDs, Fehlercodes.

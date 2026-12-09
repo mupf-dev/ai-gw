@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-egress"
-description = "Egress-Proxy von ai-gw: HTTP CONNECT und HTTP-Forwarding mit Domain-Regeln, SNI-Abgleich, SSRF-Schutz und Laufzuordnung"
+description = "Egress-Proxy von SymphonAI: HTTP CONNECT und HTTP-Forwarding mit Domain-Regeln, SNI-Abgleich, SSRF-Schutz und Laufzuordnung"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

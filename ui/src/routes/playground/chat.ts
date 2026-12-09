@@ -224,7 +224,7 @@ export function snippet(lang: SnippetLang, body: Record<string, unknown>): strin
       : 'print(resp.choices[0].message.content)';
     return `import os\nfrom openai import OpenAI\n\nclient = OpenAI(base_url=os.environ["AIGW_URL"] + "/v1", api_key=os.environ["AIGW_API_KEY"])\nresp = client.chat.completions.create(\n${args}\n)\n${tail}\n`;
   }
-  // Anthropic Messages (ai-gw nimmt beide Formate an; system als eigenes Feld).
+  // Anthropic Messages (SymphonAI nimmt beide Formate an; system als eigenes Feld).
   const system = msgs.find((m) => m.role === 'system')?.content;
   const rest = msgs.filter((m) => m.role !== 'system');
   const a: Record<string, unknown> = { model: body.model, max_tokens: body.max_tokens ?? 1024, messages: rest };

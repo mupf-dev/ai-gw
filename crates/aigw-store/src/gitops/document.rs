@@ -264,7 +264,7 @@ pub fn secret_env_name(credential: &str, field: &str) -> String {
 /// Schreibt Manifeste mit Kopfkommentar als YAML-Mehrfachdokument.
 pub(crate) fn render_yaml(docs: &[Manifest], notes: &[String]) -> Result<String, GitopsError> {
     let mut out = String::from(
-        "# ai-gw GitOps-Export (apiVersion aigw/v1alpha1)\n\
+        "# SymphonAI GitOps-Export (apiVersion aigw/v1alpha1)\n\
          # Anwenden: aigw config diff|apply <datei> [--prune]\n",
     );
     for n in notes {

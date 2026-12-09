@@ -1,4 +1,4 @@
-# ai-gw – Zähler für Limits und Budgets (AIGW-29)
+# SymphonAI – Zähler für Limits und Budgets (AIGW-29)
 
 Stand: 2026-11-13 · Status: umgesetzt (Entwurf zur Durchsicht)
 Grundlage: [00-entscheidungen.md](00-entscheidungen.md) (E4), [01-architektur.md](01-architektur.md) §3 Schritt 4 und 11, §8

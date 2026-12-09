@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 mupf-dev -->
 <!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
 <script lang="ts">
-  // Platzhalter-Wortmarke: Tor-Symbol (zwei Pfeiler, ein Durchgang) in Akzentfarbe + „ai-gw“.
+  // Platzhalter-Wortmarke: Tor-Symbol (zwei Pfeiler, ein Durchgang) in Akzentfarbe + „SymphonAI“.
   let { compact = false }: { compact?: boolean } = $props();
 </script>
 
@@ -13,7 +13,7 @@
   </svg>
   {#if !compact}
     <span class="flex flex-col leading-none">
-      <span class="text-md font-semibold tracking-tight text-fg">ai-gw</span>
+      <span class="text-md font-semibold tracking-tight text-fg">SymphonAI</span>
       <span class="mt-0.5 text-2xs text-fg-subtle">AI Gateway</span>
     </span>
   {/if}

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! Token-Zählung von ai-gw (AIGW-71, Entscheidung F46).
+//! Token-Zählung von SymphonAI (AIGW-71, Entscheidung F46).
 //!
 //! Eigenentwicklung ohne fremde Tokenizer-Bibliothek:
 //!

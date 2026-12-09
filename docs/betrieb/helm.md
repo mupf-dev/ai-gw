@@ -1,6 +1,6 @@
 # Helm-Chart
 
-Das Chart [`deploy/helm/ai-gw`](../../deploy/helm/ai-gw/) (AIGW-119) installiert ai-gw in
+Das Chart [`deploy/helm/ai-gw`](../../deploy/helm/ai-gw/) (AIGW-119) installiert SymphonAI in
 Kubernetes ≥ 1.29 (geprüft gegen die Schemas von 1.34, Helm 3 und 4). Es ist aus dem
 kustomize-Grundgerüst [`deploy/kubernetes`](../../deploy/kubernetes/) abgeleitet und ergänzt
 Werte für Image, Startkonfiguration, Secrets, Persistenz, Ingress und Monitoring.

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! JWS-/JWT-Prüfung von ai-gw (AIGW-115).
+//! JWS-/JWT-Prüfung von SymphonAI (AIGW-115).
 //!
 //! - [`jws`]: gemeinsame Grundbausteine (JWS Compact, JWK/JWKS, Signaturprüfung über
 //!   aws-lc-rs) – genutzt vom OIDC-Login der Admin-UI (`aigw-admin::oidc`) und von

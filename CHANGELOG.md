@@ -1,11 +1,18 @@
 # Changelog
 
-Alle nennenswerten Änderungen an ai-gw. Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
+Alle nennenswerten Änderungen an SymphonAI (bis 0.3.0: ai-gw). Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/),
 Versionierung nach [Semantic Versioning](https://semver.org/lang/de/). Bis 1.0 können sich
 Konfiguration, Manifest-Format (`aigw/v1alpha1`) und Admin-API zwischen Minor-Versionen
 inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. „Entfernt“.
 
 ## [Unreleased]
+
+### Geändert
+
+- **Produktname SymphonAI** (AIGW-147, E36): Doku, Admin-UI (Wortmarke, Seitentitel, Anmeldung),
+  Start-/Logmeldungen, `aigw --help`, OpenAPI-Titel, Image-Labels, Helm-Beschreibung und Release-Titel heißen
+  jetzt SymphonAI. Bezeichner unverändert: Binary `aigw`, `AIGW_*`, `aigw__`, `x-aigw-*`, Metriken,
+  Image `ghcr.io/mupf-dev/ai-gw`, Helm-Chart `ai-gw`.
 
 ## [0.3.0] – 2026-12-08
 

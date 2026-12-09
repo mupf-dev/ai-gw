@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! Antwort-Cache von ai-gw (AIGW-39 exakt, AIGW-40 semantisch; Architektur §10,
+//! Antwort-Cache von SymphonAI (AIGW-39 exakt, AIGW-40 semantisch; Architektur §10,
 //! Doku `docs/konzept/14-cache.md`).
 //!
 //! - **Exakt:** Schlüssel = BLAKE3 über Scope, Modellgruppe und die normalisierte IR-Anfrage

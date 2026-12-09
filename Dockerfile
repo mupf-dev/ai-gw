@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 mupf-dev
 # SPDX-License-Identifier: FSL-1.1-ALv2
 #
-# Container-Image von ai-gw (AIGW-59), Doku: docs/betrieb/installation.md
+# Container-Image von SymphonAI (AIGW-59), Doku: docs/betrieb/installation.md
 #
 # Mehrstufig: Admin-UI (Node/pnpm) → Binary (Rust, UI eingebettet) → distroless/cc, nicht-root.
 # Laufzeit-Image ohne Shell und Paketmanager; tauglich für ein schreibgeschütztes Root-FS
@@ -92,8 +92,8 @@ FROM ${RUNTIME_IMAGE}
 ARG VERSION=0.3.0-dev
 ARG REVISION=unknown
 ARG CREATED=unknown
-LABEL org.opencontainers.image.title="ai-gw" \
-      org.opencontainers.image.description="AI-Gateway (OpenAI-/Anthropic-kompatibel) mit Admin-API und Admin-UI in einem Binary" \
+LABEL org.opencontainers.image.title="SymphonAI" \
+      org.opencontainers.image.description="SymphonAI – AI-Gateway (OpenAI-/Anthropic-kompatibel) mit Admin-API und Admin-UI in einem Binary" \
       org.opencontainers.image.licenses="FSL-1.1-ALv2" \
       org.opencontainers.image.source="https://github.com/mupf-dev/ai-gw" \
       org.opencontainers.image.url="https://github.com/mupf-dev/ai-gw" \

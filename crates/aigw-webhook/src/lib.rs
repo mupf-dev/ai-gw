@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! Ausgehende Webhooks von ai-gw (AIGW-61).
+//! Ausgehende Webhooks von SymphonAI (AIGW-61).
 //!
 //! Eigene kleine Crate, weil zwei Stellen dieselbe Technik brauchen – das Plugin `webhook`
 //! (`aigw-plugins`, synchron im Hot Path) und Ereignis-Webhooks (`aigw-billing`, asynchron)

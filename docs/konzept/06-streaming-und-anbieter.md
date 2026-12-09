@@ -1,4 +1,4 @@
-# ai-gw – Streaming-Pipeline und Anbieter-Adapter (AIGW-14, AIGW-15, AIGW-16, AIGW-17, AIGW-18, AIGW-19, AIGW-20, AIGW-21)
+# SymphonAI – Streaming-Pipeline und Anbieter-Adapter (AIGW-14, AIGW-15, AIGW-16, AIGW-17, AIGW-18, AIGW-19, AIGW-20, AIGW-21)
 
 Stand: 2026-11-13 · Status: umgesetzt (OpenAI-Familie, Anthropic, Ollama, vLLM, Mistral, Bedrock, Vertex/Gemini), Grundlage: [01-architektur.md](01-architektur.md) §5–§7,
 [03-ir-und-formate.md](03-ir-und-formate.md)
@@ -257,7 +257,7 @@ spricht ihn ohne eigene Anbieterart an (`provider: anthropic`):
 | Header | `anthropic-version` (Pflicht, `2023-06-01`), `anthropic-beta` wie bei Anthropic |
 | Auth | Ressource mit `local_auth_enabled=false` (`disableLocalAuth`): nur Entra ID → `settings.auth: entraId`, `Authorization: Bearer <token>`, Scope `https://cognitiveservices.azure.com/.default`. Mit Schlüssel ginge `x-api-key` (Zugangsdaten `apiKey`) |
 | Rolle | Identität braucht auf der Foundry-Ressource „Cognitive Services User“ (bzw. „Azure AI User“) |
-| Fast Mode | eigenes Foundry-Deployment `…-fast` (eigenes ai-gw-Deployment, kein `speed`-Feld) |
+| Fast Mode | eigenes Foundry-Deployment `…-fast` (eigenes SymphonAI-Deployment, kein `speed`-Feld) |
 
 Die Entra-ID-Logik ist dieselbe wie bei Azure OpenAI (`aigw_providers::entra`, alle
 `entraCredential`-Arten, Einstellungen `entraScope`, `entraAuthority`, `entraTenantId`,

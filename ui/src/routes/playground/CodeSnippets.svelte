@@ -30,6 +30,6 @@
         </Tabs.Content>
       {/each}
     </Tabs.Root>
-    <p class="text-xs text-fg-muted">Anthropic-Format: ai-gw nimmt <code class="font-mono">/v1/messages</code> ebenso an und übersetzt über die IR.</p>
+    <p class="text-xs text-fg-muted">Anthropic-Format: SymphonAI nimmt <code class="font-mono">/v1/messages</code> ebenso an und übersetzt über die IR.</p>
   </div>
 </Sheet>

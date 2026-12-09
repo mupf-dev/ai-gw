@@ -22,7 +22,7 @@ Repository-Secrets nötig: `GITHUB_TOKEN` genügt für GHCR, Attestierungen und 
      `latest` (Vorabversionen nur `<version>`), OCI-Labels und -Annotationen;
    - signierte Attestierungen (`actions/attest`, Sigstore): SLSA-Provenance und SBOM für
      Archive und Image (Image-Attestierungen zusätzlich in der Registry).
-4. **GitHub-Release** – Titel `ai-gw <version>`, Notizen aus dem CHANGELOG-Abschnitt plus
+4. **GitHub-Release** – Titel `SymphonAI <version>`, Notizen aus dem CHANGELOG-Abschnitt plus
    Installations-/Prüfhinweise, alle Artefakte als Assets; Vorabversionen als Prerelease.
 
 Warum glibc statt musl: Binary und Image entstehen aus derselben, gemessenen Build-Stufe
@@ -53,7 +53,7 @@ Cross-Toolchain und eigene Messungen. Gebaut wird auf Debian 12; die Binaries br
 ## Taggen
 
 ```sh
-git tag -s v<version> -m "ai-gw <version>"     # signiert (ohne Signaturschlüssel: -a)
+git tag -s v<version> -m "SymphonAI <version>"     # signiert (ohne Signaturschlüssel: -a)
 git push origin v<version>
 ```
 

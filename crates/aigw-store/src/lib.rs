@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! Persistenz von ai-gw (AIGW-9, AIGW-73).
+//! Persistenz von SymphonAI (AIGW-9, AIGW-73).
 //!
 //! SQLite ist Standard, Postgres optional für HA (E4). Im Hot Path wird nicht auf die Datenbank
 //! zugegriffen; sie ist Quelle der Konfiguration (→ [`load_snapshot`]) und Ziel gebündelter Logs.

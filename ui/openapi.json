@@ -1,8 +1,8 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "ai-gw Admin-API",
-    "description": "Verwaltungs-API von ai-gw",
+    "title": "SymphonAI Admin-API",
+    "description": "Verwaltungs-API von SymphonAI",
     "contact": {
       "name": "mupf-dev"
     },

@@ -1,4 +1,4 @@
-# ai-gw – GitOps: YAML-Export, Diff und Apply (AIGW-33, AIGW-74, AIGW-55)
+# SymphonAI – GitOps: YAML-Export, Diff und Apply (AIGW-33, AIGW-74, AIGW-55)
 
 Stand: 2026-11-13 · Status: umgesetzt (Entwurf zur Durchsicht)
 Grundlage: [01-architektur.md](01-architektur.md) §14 · [02-datenmodell.md](02-datenmodell.md) §3.1 (Manifest-Format `aigw/v1alpha1`) · [08-admin-api.md](08-admin-api.md)

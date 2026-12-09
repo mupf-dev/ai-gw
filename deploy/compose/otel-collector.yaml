@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 #
 # Minimaler OpenTelemetry-Collector für docker-compose.yaml (Profil "otel"): nimmt OTLP/HTTP
-# von ai-gw an und gibt Traces/Logs auf stdout aus. Für den Betrieb den Exporter durch das
+# von SymphonAI an und gibt Traces/Logs auf stdout aus. Für den Betrieb den Exporter durch das
 # eigene Backend ersetzen (Tempo, Jaeger, Loki, …).
 receivers:
   otlp:

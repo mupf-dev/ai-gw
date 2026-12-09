@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-jwt"
-description = "JWS-/JWT-Prüfung von ai-gw: JWKS, Signaturen über aws-lc-rs, Workload-/Agent-Tokens (Microsoft Entra Agent ID)"
+description = "JWS-/JWT-Prüfung von SymphonAI: JWKS, Signaturen über aws-lc-rs, Workload-/Agent-Tokens (Microsoft Entra Agent ID)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

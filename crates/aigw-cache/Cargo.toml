@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-cache"
-description = "Antwort-Cache von ai-gw: exakt (BLAKE3, RAM-LRU, Redis) und semantisch (VectorIndex: eigener HNSW, pgvector, Redis)"
+description = "Antwort-Cache von SymphonAI: exakt (BLAKE3, RAM-LRU, Redis) und semantisch (VectorIndex: eigener HNSW, pgvector, Redis)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

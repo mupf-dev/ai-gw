@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! Kostenabrechnung und Budgets von ai-gw (Architektur §8, AIGW-31).
+//! Kostenabrechnung und Budgets von SymphonAI (Architektur §8, AIGW-31).
 //!
 //! - [`cost`] – Kosten je Anfrage aus der versionierten Preistabelle des Snapshots
 //!   (`price_at` zum Anfragezeitpunkt; Token-Arten Eingabe, Ausgabe, Cache lesen/schreiben,

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-sigstore"
-description = "Schlanke Offline-Prüfung von Sigstore-Bundles (Fulcio-Zertifikat, Rekor-SET/Inclusion-Proof, SCT) für ai-gw"
+description = "Schlanke Offline-Prüfung von Sigstore-Bundles (Fulcio-Zertifikat, Rekor-SET/Inclusion-Proof, SCT) für SymphonAI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

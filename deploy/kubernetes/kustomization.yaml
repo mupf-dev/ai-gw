@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 mupf-dev
 # SPDX-License-Identifier: FSL-1.1-ALv2
 #
-# Grundgerüst für Kubernetes (kustomize): ai-gw mit externem Postgres und Redis.
+# Grundgerüst für Kubernetes (kustomize): SymphonAI mit externem Postgres und Redis.
 #   kubectl create namespace aigw
 #   kubectl -n aigw create secret generic aigw \
 #     --from-file=master-key=./aigw-master-key \

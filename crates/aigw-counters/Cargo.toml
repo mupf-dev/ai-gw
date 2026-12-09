@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-counters"
-description = "Zähler-Backends von ai-gw für Limits und Budgets (local, postgres-sync, redis)"
+description = "Zähler-Backends von SymphonAI für Limits und Budgets (local, postgres-sync, redis)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

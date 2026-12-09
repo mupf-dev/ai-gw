@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-plugins"
-description = "Plugin-Kette von ai-gw (Pre-Request, Post-Response, Stream-Chunk)"
+description = "Plugin-Kette von SymphonAI (Pre-Request, Post-Response, Stream-Chunk)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

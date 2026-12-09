@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-tokenizer"
-description = "Token-Zählung von ai-gw: eigene BPE für o200k_base/cl100k_base (Tabellen zur Laufzeit geladen), HF-tokenizer.json (BPE/Unigram) und Heuristik mit Sprachfaktor"
+description = "Token-Zählung von SymphonAI: eigene BPE für o200k_base/cl100k_base (Tabellen zur Laufzeit geladen), HF-tokenizer.json (BPE/Unigram) und Heuristik mit Sprachfaktor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

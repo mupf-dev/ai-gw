@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! WASM-Plugins von ai-gw (AIGW-63, `docs/konzept/17-wasm-plugins.md`).
+//! WASM-Plugins von SymphonAI (AIGW-63, `docs/konzept/17-wasm-plugins.md`).
 //!
 //! - [`WasmRuntime`]: eine wasmtime-Engine je Prozess (Cranelift, Component Model, Fuel als
 //!   CPU-Grenze, Epoch-Interrupt als Zeitgrenze, Pooling-Allocator), Linker mit WASI 0.2

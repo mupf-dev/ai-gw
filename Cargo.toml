@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 mupf-dev
 # SPDX-License-Identifier: FSL-1.1-ALv2
 #
-# Cargo-Workspace für ai-gw (AIGW-8). Versionen werden ausschließlich hier gepflegt;
+# Cargo-Workspace für SymphonAI (AIGW-8). Versionen werden ausschließlich hier gepflegt;
 # die Crates referenzieren nur `workspace = true`.
 
 [workspace]

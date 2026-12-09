@@ -30,7 +30,7 @@ Azure API Management/AI Foundry, Portkey und Cloudflare AI Gateway.
 
 Quelle: `ui/src/styles/tokens.css` (Tailwind-4-`@theme`). Die Standardpalette von Tailwind ist abgeschaltet
 (`--color-*: initial`), es gibt nur semantische Tokens. Aus Variante C übernommen: neutrale Flächen, Radien,
-Monospace für Zahlen in Tabellen, dunkle Seitenleiste auch im Hellmodus; für ai-gw eigenständig benannt
+Monospace für Zahlen in Tabellen, dunkle Seitenleiste auch im Hellmodus; für SymphonAI eigenständig benannt
 (Utilities `bg-surface`, `text-fg-muted`, `border-line`, `bg-accent` …).
 
 ### 2.1 Farben (hell / dunkel)

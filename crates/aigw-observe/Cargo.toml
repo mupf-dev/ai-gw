@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-observe"
-description = "Beobachtung in ai-gw: Request-Log (Puffer, Batch-Writer, Rollups, Maskierung, Export), Prometheus-Metriken, OTLP-Traces und -Logs"
+description = "Beobachtung in SymphonAI: Request-Log (Puffer, Batch-Writer, Rollups, Maskierung, Export), Prometheus-Metriken, OTLP-Traces und -Logs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 [package]
 name = "aigw-billing"
-description = "Kostenberechnung (Preistabelle) und Budgets (Kalender-Zeiträume, Abgleich) von ai-gw"
+description = "Kostenberechnung (Preistabelle) und Budgets (Kalender-Zeiträume, Abgleich) von SymphonAI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

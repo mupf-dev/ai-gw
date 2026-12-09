@@ -5,7 +5,7 @@ Stand: AIGW-125/126 · Zielgruppe: Betrieb
 Mehrere Anbieter-Accounts (z. B. vier Anthropic-Accounts mit je 200 € Prepaid-Guthaben) lassen
 sich hinter **einer** Modellgruppe bündeln. Jeder Account wird ein Deployment mit eigener
 `ProviderCredential` und eigenem **Budget**. Die Clients sprechen nur den Gruppennamen an.
-Ist ein Account erschöpft, nimmt ai-gw ohne Fehler den nächsten.
+Ist ein Account erschöpft, nimmt SymphonAI ohne Fehler den nächsten.
 
 Es gibt zwei Varianten:
 
@@ -16,27 +16,27 @@ Es gibt zwei Varianten:
 
 ## Zwei Schutzschichten
 
-1. **Budget je Deployment (AIGW-126):** ai-gw rechnet die Kosten jeder Antwort mit der
+1. **Budget je Deployment (AIGW-126):** SymphonAI rechnet die Kosten jeder Antwort mit der
    Preisliste ab und bucht sie auf das Deployment, das geantwortet hat. Hat ein Deployment
    `switchAtPercent` seines Betrags erreicht, wird es bei der Auswahl übersprungen. Mit
-   `enforcement: strict` (Standard) reserviert ai-gw vor jedem Versuch zusätzlich die
+   `enforcement: strict` (Standard) reserviert SymphonAI vor jedem Versuch zusätzlich die
    geschätzten Kosten (Eingabe-Schätzung + `max_tokens` × Preis). Passt die Schätzung nicht
-   mehr in den Rest, nimmt ai-gw für diese Anfrage das nächste Deployment.
-2. **Fehler des Anbieters (AIGW-125):** Weicht das Budget in ai-gw vom echten Guthaben ab
+   mehr in den Rest, nimmt SymphonAI für diese Anfrage das nächste Deployment.
+2. **Fehler des Anbieters (AIGW-125):** Weicht das Budget in SymphonAI vom echten Guthaben ab
    (z. B. andere Nutzung desselben Accounts oder Preise nicht aktuell), meldet Anthropic das leere
    Konto selbst. Erkannt werden:
    - HTTP 400 „Your credit balance is too low …“,
    - HTTP 400 „You have reached your specified (workspace) API usage limits …“,
    - HTTP 429 mit `error.details.error_code: enforced_spend_limit_reached`.
 
-   ai-gw stuft das als `quota` ein. Die Anfrage geht ohne sichtbaren Fehler an das nächste
+   SymphonAI stuft das als `quota` ein. Die Anfrage geht ohne sichtbaren Fehler an das nächste
    Deployment, und der Circuit Breaker des leeren Accounts öffnet **sofort**. Nach `openSecs`
    prüft eine einzelne Probe, ob wieder Guthaben da ist. Für OpenAI/Azure gilt dasselbe bei
    `insufficient_quota`, `billing_hard_limit_reached` und `billing_not_active`.
 
-Sind **alle** Accounts erschöpft, antwortet ai-gw mit `429` im Eingangsformat (Fehlerart
+Sind **alle** Accounts erschöpft, antwortet SymphonAI mit `429` im Eingangsformat (Fehlerart
 Rate-Limit, bei Anthropic `rate_limit_error`), Code `deployment_budget_exhausted` (Budgets in
-ai-gw) bzw. `insufficient_quota` (vom Anbieter gemeldet). Bei Kalenderzeiträumen enthält die Antwort `Retry-After` bis zum
+SymphonAI) bzw. `insufficient_quota` (vom Anbieter gemeldet). Bei Kalenderzeiträumen enthält die Antwort `Retry-After` bis zum
 Zeitraumwechsel. Fallback-Ketten mit `on: [rate-limit]` oder `[any]` greifen vorher.
 
 ## Beispiel: vier Anthropic-Accounts nacheinander
@@ -147,7 +147,7 @@ spec:
 # Deployments wie oben, aber alle mit priority: 0
 ```
 
-Auswahl: ai-gw zieht zwei Kandidaten gewichtet zufällig („power of two choices“) und nimmt den
+Auswahl: SymphonAI zieht zwei Kandidaten gewichtet zufällig („power of two choices“) und nimmt den
 mit dem geringeren Budgetverbrauch in Prozent. Bei Gleichstand entscheidet das höhere Gewicht,
 sonst der Zufall. Ein striktes Minimum würde unter Last alle gleichzeitigen Anfragen auf
 denselben Account lenken (Herdenverhalten). Zwei Stichproben verteilen die Anfragen und halten
