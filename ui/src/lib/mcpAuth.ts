@@ -1,26 +1,34 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Anmeldeprofile der MCP-Server (AIGW-154, Konzept 20 §5; AIGW-156: entra-obo): Formularzustand ↔ `McpAuth`.
+// Anmeldeprofile der MCP-Server (AIGW-154, Konzept 20 §5; AIGW-156: entra-obo; AIGW-155: oauth2-user, user-token):
+// Formularzustand ↔ `McpAuth`.
 // Felderhalt: Beim Bearbeiten startet `fromAuthForm` mit dem geladenen Profil (gleiches Verfahren) und setzt nur die
 // Felder des Formulars – unbekannte Felder (z. B. aus GitOps) bleiben erhalten.
 
 /** Profil, wie es die Admin-API liefert (`method` + Felder des Verfahrens). */
 export type AuthJson = Record<string, unknown> & { method?: string };
 
-export type AuthMethod = '' | 'static' | 'oauth2-client-credentials' | 'entra-managed-identity' | 'entra-obo';
+export type AuthMethod = '' | 'static' | 'oauth2-client-credentials' | 'entra-managed-identity' | 'entra-obo' | 'oauth2-user' | 'user-token';
 
 export const AUTH_METHODS: { value: AuthMethod; label: string }[] = [
   { value: 'static', label: 'static – geteiltes Geheimnis (Secret)' },
   { value: 'oauth2-client-credentials', label: 'oauth2-client-credentials – Dienstidentität (OAuth/Entra)' },
   { value: 'entra-managed-identity', label: 'entra-managed-identity – Managed/Workload Identity des Gateways' },
   { value: 'entra-obo', label: 'entra-obo – je Nutzer per Entra On-Behalf-Of' },
+  { value: 'oauth2-user', label: 'oauth2-user – je Nutzer per OAuth (Verbinden im Browser)' },
+  { value: 'user-token', label: 'user-token – eigenes Token des Nutzers (Self-Service)' },
 ];
+
+/** Verfahren mit gespeicherter Verbindung je Nutzer (Seite „Meine Verbindungen“). */
+export const isStoredConnection = (m: string | undefined) => m === 'oauth2-user' || m === 'user-token';
 export const METHOD_SHORT: Record<string, string> = {
   static: 'static',
   'oauth2-client-credentials': 'Client Credentials',
   'entra-managed-identity': 'Managed Identity',
   'entra-obo': 'Entra OBO (je Nutzer)',
+  'oauth2-user': 'OAuth je Nutzer',
+  'user-token': 'Token je Nutzer',
 };
 
 export type AuthForm = {
@@ -54,6 +62,13 @@ export type AuthForm = {
   identityClientId: string;
   oboIssuer: string;
   oboAudiences: string;
+  oboFallback: string;
+  authorizationEndpoint: string;
+  revocationEndpoint: string;
+  registration: 'static' | 'cimd' | 'dcr';
+  refresh: boolean;
+  help: string;
+  expiresDays: string;
   assignableTo: string;
 };
 
@@ -88,6 +103,13 @@ export const blankAuthForm = (method: AuthMethod = ''): AuthForm => ({
   identityClientId: '',
   oboIssuer: '',
   oboAudiences: '',
+  oboFallback: '',
+  authorizationEndpoint: '',
+  revocationEndpoint: '',
+  registration: 'static',
+  refresh: true,
+  help: '',
+  expiresDays: '',
   assignableTo: '',
 });
 
@@ -135,7 +157,30 @@ export function toAuthForm(a: AuthJson | null | undefined): AuthForm {
     f.scopes = ((a.scopes as string[]) ?? []).join('\n');
     f.oboIssuer = str(a.issuer);
     f.oboAudiences = ((a.audiences as string[]) ?? []).join('\n');
+    f.oboFallback = str(a.fallback).startsWith('oauth2-user:') ? str(a.fallback).slice('oauth2-user:'.length) : '';
     entraToForm(f, o(a.entra));
+  } else if (a.method === 'oauth2-user') {
+    const s = o(a.authorizationServer);
+    const c = o(a.client);
+    f.scopes = ((a.scopes as string[]) ?? []).join('\n');
+    f.resource = str(a.resource);
+    f.refresh = a.refresh !== false;
+    f.discovery = (str(s.discovery) as AuthForm['discovery']) || 'mcp';
+    f.issuer = str(s.issuer);
+    f.tokenEndpoint = str(s.tokenEndpoint);
+    f.authorizationEndpoint = str(s.authorizationEndpoint);
+    f.revocationEndpoint = str(s.revocationEndpoint);
+    f.registration = (str(c.registration) as AuthForm['registration']) || 'static';
+    f.clientId = str(c.clientId);
+    f.clientAuth = (str(c.auth) as AuthForm['clientAuth']) || 'client-secret';
+    f.clientSecret = (c.secret as Ref)?.name ?? '';
+    f.clientSecretField = (c.secret as Ref)?.field ?? '';
+    f.clientKey = (c.key as Ref)?.name ?? '';
+    f.clientKeyField = (c.key as Ref)?.field ?? '';
+    f.kid = str(c.kid);
+  } else if (a.method === 'user-token') {
+    f.help = str(a.help);
+    f.expiresDays = a.expiresDays == null ? '' : String(a.expiresDays);
   } else if (a.method === 'oauth2-client-credentials') {
     f.scopes = ((a.scopes as string[]) ?? []).join('\n');
     f.resource = str(a.resource);
@@ -205,7 +250,32 @@ export function fromAuthForm(f: AuthForm, base: AuthJson | null | undefined, nam
     out.scopes = lines(f.scopes);
     out.issuer = f.oboIssuer.trim();
     set(out, 'audiences', lines(f.oboAudiences));
+    if (f.oboFallback.trim()) out.fallback = `oauth2-user:${f.oboFallback.trim()}`;
+    else if (str(out.fallback).startsWith('oauth2-user:')) delete out.fallback;
     out.entra = entraFromForm(f, out.entra, set);
+  } else if (f.method === 'oauth2-user') {
+    set(out, 'scopes', lines(f.scopes));
+    set(out, 'resource', f.resource.trim());
+    set(out, 'refresh', f.refresh ? null : false);
+    const s: Record<string, unknown> = { ...o(out.authorizationServer), discovery: f.discovery };
+    set(s, 'tokenEndpoint', f.discovery === 'none' ? f.tokenEndpoint.trim() : '');
+    set(s, 'authorizationEndpoint', f.discovery === 'none' ? f.authorizationEndpoint.trim() : '');
+    set(s, 'issuer', f.issuer.trim());
+    set(s, 'revocationEndpoint', f.revocationEndpoint.trim());
+    out.authorizationServer = s;
+    const dynamic = f.registration !== 'static';
+    const c: Record<string, unknown> = { ...o(out.client) };
+    set(c, 'registration', dynamic ? f.registration : '');
+    set(c, 'clientId', dynamic ? '' : f.clientId.trim());
+    c.auth = dynamic && f.clientAuth === 'private-key-jwt' ? 'client-secret' : f.clientAuth;
+    if (f.registration === 'cimd') c.auth = 'none';
+    set(c, 'secret', !dynamic && f.clientAuth === 'client-secret' && f.clientSecret ? ref(f.clientSecret, f.clientSecretField) : null);
+    set(c, 'key', !dynamic && f.clientAuth === 'private-key-jwt' && f.clientKey ? ref(f.clientKey, f.clientKeyField) : null);
+    set(c, 'kid', !dynamic && f.clientAuth === 'private-key-jwt' ? f.kid.trim() : '');
+    out.client = c;
+  } else if (f.method === 'user-token') {
+    set(out, 'help', f.help.trim());
+    set(out, 'expiresDays', f.expiresDays.trim() ? Number(f.expiresDays.trim()) : null);
   } else {
     out.scope = f.scope.trim();
     set(out, 'clientId', f.identityClientId.trim());
@@ -256,6 +326,22 @@ export function checkAuthForm(f: AuthForm, named: boolean): Record<string, strin
       if (f.clientAuth === 'private-key-jwt' && !f.clientKey) e.clientKey = 'Secret mit dem Schlüssel wählen.';
     }
   }
+  if (f.method === 'oauth2-user') {
+    if (f.discovery === 'none') {
+      if (!/^https?:\/\//.test(f.authorizationEndpoint.trim())) e.authorizationEndpoint = 'URL des Authorization-Endpunkts angeben.';
+      if (!/^https?:\/\//.test(f.tokenEndpoint.trim())) e.tokenEndpoint = 'URL des Token-Endpunkts angeben.';
+    }
+    if (f.discovery === 'issuer' && !/^https?:\/\//.test(f.issuer.trim())) e.issuer = 'Issuer-URL angeben.';
+    if (f.registration === 'static') {
+      if (!f.clientId.trim()) e.clientId = 'Client-ID angeben (beim Authorization Server registriert).';
+      if (f.clientAuth === 'client-secret' && !f.clientSecret) e.clientSecret = 'Secret wählen.';
+      if (f.clientAuth === 'private-key-jwt' && !f.clientKey) e.clientKey = 'Secret mit dem Schlüssel wählen.';
+    }
+  }
+  if (f.method === 'user-token' && f.expiresDays.trim()) {
+    const d = Number(f.expiresDays.trim());
+    if (!Number.isInteger(d) || d < 1 || d > 3650) e.expiresDays = 'Ganze Zahl 1–3650.';
+  }
   if (f.method === 'entra-managed-identity' && !f.scope.trim()) e.scope = 'Scope angeben (muss in mcp.auth.token_targets stehen).';
   if (f.method === 'entra-obo') {
     if (!f.oboIssuer.trim()) e.oboIssuer = 'Aussteller aus auth.jwt.issuers angeben (Profil entra).';
@@ -278,6 +364,12 @@ export function authSummary(a: AuthJson | null | undefined): string {
   if (a.method === 'static') return `static · Secret ${(a.secret as Ref)?.name ?? '?'}`;
   if (a.method === 'entra-managed-identity') return `Managed Identity · ${str(a.scope)}`;
   if (a.method === 'entra-obo') return `Entra OBO je Nutzer · ${((a.scopes as string[]) ?? []).join(' ')}`;
+  if (a.method === 'oauth2-user') {
+    const c = o(a.client);
+    const reg = str(c.registration);
+    return `OAuth je Nutzer · ${reg === 'dcr' ? 'dynamisch registriert' : reg === 'cimd' ? 'Client-Metadaten (CIMD)' : str(c.clientId)}`;
+  }
+  if (a.method === 'user-token') return 'Token je Nutzer (Self-Service)';
   if (a.entra) return `Client Credentials · Entra ${str(o(a.entra).credential)}`;
   return `Client Credentials · ${str(o(a.client).clientId)}`;
 }

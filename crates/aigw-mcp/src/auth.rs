@@ -1848,4 +1848,93 @@ mod tests {
         let b = resolve(&snap, &ctx, Some(&caller("ci-bot", None, "acme")));
         assert_ne!(fp1, b.fingerprint());
     }
+    /// Konzept 20 §6.3 mit Rückfall (AIGW-155): Zeilen 1–3, 6 und 8 – `entra-obo` mit
+    /// `fallback: oauth2-user:graph-user`.
+    #[test]
+    fn obo_fallback_example_table() {
+        let spec: McpServerSpec = serde_json::from_value(json!({
+            "url": "https://m365.example.org/mcp",
+            "auth": {"method": "entra-obo", "issuer": "entra-prod",
+                "entra": {"credential": "clientSecret", "tenantId": "t", "clientId": "gw",
+                    "secret": {"name": "gw"}},
+                "scopes": ["api://m365/.default"], "fallback": "oauth2-user:graph-user"},
+            "authProfiles": {
+                "graph-user": {"method": "oauth2-user", "client": {"clientId": "c", "auth": "none"}},
+                "pat": {"method": "user-token"}
+            }
+        }))
+        .unwrap();
+        let ctx = McpServerCtx {
+            server: obj("m365", spec),
+            credential: None,
+        };
+        let snap = Snapshot::default();
+        let token = |kind: WorkloadTokenKind| {
+            Some(Arc::new(DelegatedToken {
+                issuer: "entra-prod".into(),
+                kind,
+                tenant: Some("t".into()),
+                user: Some("oid-anna".into()),
+                audiences: vec!["gw".into()],
+                expires_at: i64::MAX,
+                token: SecretString::new("tc"),
+            }))
+        };
+        // Zeile 1: Entra-Token des Nutzers → OBO.
+        let c = resolve(
+            &snap,
+            &ctx,
+            Some(&AuthCaller {
+                delegated: token(WorkloadTokenKind::Delegated),
+                ..caller("copilot", Some("support"), "acme")
+            }),
+        );
+        assert_eq!(c.method, "entra-obo");
+        assert_eq!(c.identity, "default#obo:t/oid-anna");
+        // Zeilen 2/3: persönlicher Key (spec.user) ohne Token → oauth2-user je Nutzer (ob eine
+        // Verbindung besteht, prüft der Token-Speicher: authorization_required).
+        let c = resolve(
+            &snap,
+            &ctx,
+            Some(&AuthCaller {
+                user: Some("anna".into()),
+                ..caller("k-anna", Some("support"), "acme")
+            }),
+        );
+        assert!(c.error.is_none(), "{c:?}");
+        assert_eq!(c.method, "oauth2-user");
+        assert_eq!(c.profile.as_deref(), Some("graph-user"));
+        assert_eq!(c.identity, "graph-user#user:anna");
+        assert_eq!(c.fallback_from.as_deref(), Some("default"));
+        assert_eq!(c.identity_kind(), "user");
+        // Zeile 6: App-Token (nicht tauschbar) → obo_token_required, kein Rückfall.
+        let c = resolve(
+            &snap,
+            &ctx,
+            Some(&AuthCaller {
+                delegated: token(WorkloadTokenKind::App),
+                user: Some("anna".into()),
+                ..caller("agents", Some("support"), "acme")
+            }),
+        );
+        assert_eq!(c.reason, Some("obo_token_required"));
+        // Zeile 8: Key ohne spec.user, kein JWT → user_required.
+        let c = resolve(&snap, &ctx, Some(&caller("k8", None, "acme")));
+        assert_eq!(c.reason, Some("user_required"));
+        assert_eq!(c.method, "oauth2-user");
+        // user-token über eine Bindung: Identität je Nutzer.
+        let mut snap = Snapshot::default();
+        snap.mcp_credential_bindings = vec![binding("p", "m365", ScopeLevel::ApiKey, "k9", "pat")];
+        let c = resolve(
+            &snap,
+            &ctx,
+            Some(&AuthCaller {
+                user: Some("bob".into()),
+                ..caller("k9", None, "acme")
+            }),
+        );
+        assert_eq!(c.method, "user-token");
+        assert_eq!(c.identity, "pat#user:bob");
+        assert!(c.user_bound);
+    }
 }
