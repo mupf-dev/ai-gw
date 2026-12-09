@@ -465,6 +465,29 @@ fn serve(
         } else {
             None
         };
+        // AIGW-155: Verbindungen je Nutzer (oauth2-user, user-token) – Token-Speicher der
+        // Datenebene und Verbinden-Flow der Steuerebene teilen sich einen Dienst.
+        let public_base_url = config
+            .mcp
+            .auth
+            .effective_public_base_url(config.admin.auth.oidc.redirect_url.as_deref());
+        let mcp_connections = std::sync::Arc::new(
+            aigw_admin::mcp_connections::McpConnections::new(
+                runtime_state.store.clone(),
+                Some(std::sync::Arc::clone(&runtime_state.keyring)),
+                runtime_state.snapshot.clone(),
+                std::sync::Arc::new(upstreams.clone()),
+                &config.mcp.auth,
+                public_base_url.clone(),
+            )
+            .map_err(|e| format!("MCP-Verbindungen: {e}"))?,
+        );
+        let _mcp_connection_tasks = mcp_connections.spawn();
+        if let Some(g) = &gateway {
+            g.set_user_tokens(std::sync::Arc::clone(&mcp_connections)
+                as std::sync::Arc<dyn aigw_mcp::UserTokenProvider>);
+            g.set_public_base_url(public_base_url.clone());
+        }
         // Preisvorschläge (AIGW-85): Azure Retail Prices + Preiskatalog, SSRF-Regeln aus
         // `admin.*`, fest erlaubte Hosts aus der Startkonfiguration.
         let price_suggester = if config.billing.price_suggestions.enabled {
@@ -494,6 +517,8 @@ fn serve(
                 .with_keyring(std::sync::Arc::clone(&runtime_state.keyring))
                 .with_upstream_policy(upstreams.clone())
                 .with_mcp_token_targets(config.mcp.auth.token_targets.clone())
+                .with_mcp_dynamic_registration(config.mcp.auth.allow_dynamic_registration)
+                .with_mcp_connections(std::sync::Arc::clone(&mcp_connections))
                 .with_wasm_max_module_bytes(config.wasm.max_module_bytes)
                 .with_wasm_trust(std::sync::Arc::new(
                     aigw_core::wasm::TrustPolicy::from_config(&config.wasm)?,
@@ -550,6 +575,7 @@ fn serve(
                 secret_dir: config.gitops.secret_dir.clone(),
                 manage_users: config.gitops.manage_users,
                 mcp_token_targets: config.mcp.auth.token_targets.clone(),
+                mcp_allow_dynamic_registration: config.mcp.auth.allow_dynamic_registration,
             },
         ))
         .merge(aigw_admin::usage::router(aigw_admin::usage::UsageState {

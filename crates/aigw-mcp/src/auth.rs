@@ -41,6 +41,8 @@ use aigw_core::resource::{
     DEFAULT_PROFILE, McpAuth, McpAuthScheme, McpClientAuthMethod, McpDiscovery, McpEntraClient,
     McpEntraCredential, McpIdentityKind, McpOboAuth, Scope, ScopeLevel, SecretString,
 };
+
+use crate::user_tokens::{UserTokenError, UserTokenProvider, UserTokenRequest};
 use aigw_core::snapshot::{KeyCtx, McpServerCtx, Snapshot};
 use aigw_core::upstream::UpstreamPolicy;
 use aigw_core::workload::{WorkloadPrincipal, WorkloadTokenKind};
@@ -268,6 +270,9 @@ pub struct AuthChoice {
     pub user: Option<String>,
     /// Eingehendes Token für `entra-obo` (nur im RAM).
     pub delegated: Option<Arc<DelegatedToken>>,
+    /// Profil des `entra-obo`, von dem auf dieses `oauth2-user`-Profil zurückgefallen wurde
+    /// (AIGW-155).
+    pub fallback_from: Option<String>,
 }
 
 impl fmt::Debug for AuthChoice {
@@ -298,6 +303,7 @@ impl AuthChoice {
             user_bound: false,
             user: None,
             delegated: None,
+            fallback_from: None,
         }
     }
 
@@ -344,6 +350,7 @@ impl AuthChoice {
             user_bound: false,
             user: None,
             delegated: None,
+            fallback_from: None,
         }
     }
 
@@ -351,14 +358,39 @@ impl AuthChoice {
     pub fn client_error(&self) -> Option<ClientError> {
         let message = self.error.clone()?;
         Some(match self.reason {
-            Some(code) => ClientError::UserAuth { code, message },
+            Some(code) => ClientError::UserAuth {
+                code,
+                message,
+                connect_url: None,
+            },
             None => misconfigured(message),
         })
     }
 
     /// Art der Upstream-Identität für Request-Log und Metriken (`shared`, `obo`).
     pub fn identity_kind(&self) -> &'static str {
-        if self.user_bound { "obo" } else { "shared" }
+        match (self.user_bound, self.method) {
+            (false, _) => "shared",
+            (true, "entra-obo") => "obo",
+            (true, _) => "user",
+        }
+    }
+
+    /// `oauth2-user`/`user-token` (§6.2 Schritt 3): Der wirksame Nutzer ist nötig (sonst
+    /// `user_required`); die Upstream-Identität ist je (Profil, Nutzer). Ob eine Verbindung
+    /// besteht, prüft erst der Token-Speicher beim Aufruf (`authorization_required` mit Link).
+    fn apply_stored(&mut self, caller: Option<&AuthCaller>) {
+        self.user_bound = true;
+        self.user = caller.and_then(|c| c.user.clone());
+        let Some(u) = self.user.clone() else {
+            self.fail_user(
+                "user_required",
+                "Anmeldung je Nutzer: Der Aufruf ist keinem Nutzer zugeordnet (API-Key ohne \
+                 spec.user bzw. Token ohne bekannten Nutzer)",
+            );
+            return;
+        };
+        self.identity = format!("{}#user:{u}", self.identity);
     }
 
     /// Eintrag für das Request-Log (§15) – ohne Tokens.
@@ -477,13 +509,52 @@ impl AuthChoice {
 /// kommt die Upstream-Identität je Nutzer hinzu (AIGW-156).
 pub fn resolve(snap: &Snapshot, ctx: &McpServerCtx, caller: Option<&AuthCaller>) -> AuthChoice {
     let mut choice = select(snap, ctx, caller);
-    if choice.error.is_none()
-        && let Some(auth) = choice.auth.clone()
-        && let McpAuth::EntraObo(a) = auth.as_ref()
-    {
-        choice.apply_obo(a, caller);
+    if choice.error.is_some() {
+        return choice;
     }
-    choice
+    let Some(auth) = choice.auth.clone() else {
+        return choice;
+    };
+    match auth.as_ref() {
+        McpAuth::EntraObo(a) => {
+            // §6.2/§6.3 (AIGW-155): Ohne Entra-Token (Anmeldung per API-Key) greift ein
+            // konfigurierter Rückfall `oauth2-user:<profil>`. Ein vorhandenes, aber nicht
+            // tauschbares Token (App-Token, anderer Aussteller) bleibt beim OBO-Fehler (§6.3 Z. 6).
+            let no_token = caller.is_none_or(|c| c.delegated.is_none());
+            match (a.fallback_profile(), no_token) {
+                (Some(p), true) => match ctx.server.spec.profile(p) {
+                    Some(fb @ McpAuth::OAuth2User(_)) => {
+                        let mut c = AuthChoice::with_auth(
+                            snap,
+                            choice.origin.clone(),
+                            Some(p.to_owned()),
+                            p.to_owned(),
+                            fb.clone(),
+                        );
+                        c.fallback_from = choice.profile.clone();
+                        c.apply_stored(caller);
+                        c
+                    }
+                    _ => {
+                        let mut c = choice;
+                        c.error = Some(format!(
+                            "entra-obo: Rückfallprofil {p:?} fehlt bzw. ist nicht oauth2-user"
+                        ));
+                        c
+                    }
+                },
+                _ => {
+                    choice.apply_obo(a, caller);
+                    choice
+                }
+            }
+        }
+        McpAuth::OAuth2User(_) | McpAuth::UserToken(_) => {
+            choice.apply_stored(caller);
+            choice
+        }
+        _ => choice,
+    }
 }
 
 fn select(snap: &Snapshot, ctx: &McpServerCtx, caller: Option<&AuthCaller>) -> AuthChoice {
@@ -656,6 +727,10 @@ pub(crate) struct AuthRuntime {
     limiter: Arc<RefreshLimiter>,
     entra_env: Mutex<Option<EntraEnv>>,
     pub(crate) metrics: Arc<AuthMetrics>,
+    /// Token-Speicher je Nutzer (`oauth2-user`, `user-token`; AIGW-155).
+    user_tokens: std::sync::RwLock<Option<Arc<dyn UserTokenProvider>>>,
+    /// Öffentliche Basis-URL der Steuerebene (Verbinden-Links, AIGW-155).
+    public_base_url: std::sync::RwLock<Option<String>>,
 }
 
 impl fmt::Debug for AuthRuntime {
@@ -672,6 +747,49 @@ enum Source {
     Static(SecretString),
     Token(Arc<TokenCell>),
     Obo(Arc<OboSource>),
+    /// Token-Speicher je Nutzer (`oauth2-user`, `user-token`; AIGW-155).
+    User(Arc<UserSource>),
+}
+
+/// Token-Quelle der Verfahren `oauth2-user`/`user-token` für **eine** Upstream-Identität
+/// (Server, Profil, Nutzer).
+struct UserSource {
+    provider: Arc<dyn UserTokenProvider>,
+    req: UserTokenRequest,
+    connect_url: String,
+}
+
+impl UserSource {
+    fn error(&self, e: UserTokenError) -> ClientError {
+        let link = |code: &'static str, message: &str| ClientError::UserAuth {
+            code,
+            message: format!("{message}: {}", self.connect_url),
+            connect_url: Some(self.connect_url.clone()),
+        };
+        match e {
+            UserTokenError::NotConnected => link(
+                "authorization_required",
+                "Für diesen MCP-Server ist eine Anmeldung nötig",
+            ),
+            UserTokenError::Revoked => link(
+                "authorization_required",
+                "Die Verbindung wurde widerrufen – bitte neu verbinden",
+            ),
+            UserTokenError::Expired => link(
+                "connection_expired",
+                "Die Verbindung ist abgelaufen – bitte neu verbinden",
+            ),
+            UserTokenError::NeedsConsent => link(
+                "consent_required",
+                "Die Verbindung braucht eine neue Zustimmung – bitte neu verbinden",
+            ),
+            UserTokenError::Unavailable(m) => ClientError::Auth {
+                reason: "token_endpoint_unavailable",
+                message: format!("Upstream-Anmeldung je Nutzer: {m}"),
+            },
+            UserTokenError::Misconfigured(m) => misconfigured(m),
+        }
+    }
 }
 
 /// Token-Quelle von `entra-obo` für **eine** Upstream-Identität (Server, Profil, Nutzer): tauscht
@@ -726,6 +844,7 @@ impl OboSource {
             .ok_or_else(|| ClientError::UserAuth {
                 code: "obo_token_required",
                 message: "Entra On-Behalf-Of: kein Token des Nutzers".into(),
+                connect_url: None,
             })?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -734,6 +853,7 @@ impl OboSource {
             return Err(ClientError::UserAuth {
                 code: "obo_token_required",
                 message: "Entra On-Behalf-Of: Das Token des Nutzers ist abgelaufen".into(),
+                connect_url: None,
             });
         }
         Ok(d)
@@ -770,23 +890,27 @@ fn obo_client_error(e: &TokenError, authorize_uri: &str) -> ClientError {
                 code: "consent_required",
                 message: "Entra On-Behalf-Of: Interaktion des Nutzers nötig (z. B. Zustimmung)"
                     .into(),
+                connect_url: None,
             },
         },
         TokenOutcome::ConsentRequired => ClientError::UserAuth {
             code: "consent_required",
             message: "Entra On-Behalf-Of: Zustimmung (Admin-Consent) für die Gateway-App fehlt"
                 .into(),
+            connect_url: None,
         },
         TokenOutcome::InvalidGrant if e.suberror() == Some("consent_required") => {
             ClientError::UserAuth {
                 code: "consent_required",
                 message: "Entra On-Behalf-Of: Zustimmung für die Gateway-App fehlt".into(),
+                connect_url: None,
             }
         }
         TokenOutcome::InvalidGrant => ClientError::UserAuth {
             code: "obo_invalid_grant",
             message: "Entra On-Behalf-Of: Token des Nutzers wurde nicht angenommen (invalid_grant)"
                 .into(),
+            connect_url: None,
         },
         _ => token_client_error(e),
     }
@@ -863,6 +987,25 @@ impl UpstreamAuth {
                     }
                 }
             }
+            Source::User(u) => match u.provider.access_token(&u.req).await {
+                Ok(a) => {
+                    self.metrics.request(
+                        &self.server,
+                        self.method,
+                        if a.cached { "cache_hit" } else { "ok" },
+                    );
+                    (a.token, Some(a.generation))
+                }
+                Err(e) => {
+                    let outcome = match &e {
+                        UserTokenError::Unavailable(_) => "error",
+                        UserTokenError::Misconfigured(_) => "error",
+                        _ => "auth_required",
+                    };
+                    self.metrics.request(&self.server, self.method, outcome);
+                    return Err(u.error(e));
+                }
+            },
             Source::Token(cell) => {
                 let started = Instant::now();
                 match cell.get().await {
@@ -903,8 +1046,15 @@ impl UpstreamAuth {
 
     /// Nach `401`: Token der Generation verwerfen; `true`, wenn ein neuer Versuch sinnvoll ist
     /// (nur bei abrufbaren Tokens).
-    pub(crate) fn on_unauthorized(&self, generation: Option<u64>) -> bool {
+    pub(crate) async fn on_unauthorized(&self, generation: Option<u64>) -> bool {
         match (&self.source, generation) {
+            (Source::User(u), Some(g)) => {
+                let retry = u.provider.invalidate(&u.req, g).await;
+                if retry {
+                    self.metrics.refresh(&self.server, "retry");
+                }
+                retry
+            }
             (Source::Token(cell), Some(g)) => {
                 cell.invalidate(g);
                 self.metrics.refresh(&self.server, "retry");
@@ -920,6 +1070,35 @@ impl UpstreamAuth {
             },
             _ => false,
         }
+    }
+
+    /// Antwort `401` (nach dem erneuten Versuch) bzw. `403` des Upstreams (AIGW-155): Bei
+    /// nutzergebundenen gespeicherten Verbindungen wird sie `needs-consent` und der Aufruf endet
+    /// mit `consent_required` und Verbinden-Link (`403` nur bei `insufficient_scope`). Sonst
+    /// `None` (bisheriges Verhalten).
+    pub(crate) async fn on_rejected(
+        &self,
+        status: u16,
+        www_authenticate: Option<&str>,
+    ) -> Option<ClientError> {
+        let Source::User(u) = &self.source else {
+            return None;
+        };
+        let challenge = www_authenticate.and_then(aigw_oauth::discovery::parse_bearer_challenge);
+        let reason = match status {
+            401 => "upstream_unauthorized",
+            403 if challenge
+                .as_ref()
+                .and_then(|c| c.error.as_deref())
+                == Some("insufficient_scope") =>
+            {
+                "insufficient_scope"
+            }
+            _ => return None,
+        };
+        tracing::info!(server = %self.server, profile = %u.req.profile, reason, "MCP-Upstream: Token des Nutzers abgelehnt, Verbindung braucht neue Zustimmung");
+        u.provider.reject(&u.req, reason).await;
+        Some(u.error(UserTokenError::NeedsConsent))
     }
 
     /// Setzt das aktuelle Eingangstoken des Nutzers (`entra-obo`; sonst ohne Wirkung). Die
@@ -1058,7 +1237,47 @@ impl AuthRuntime {
             limiter: Arc::new(RefreshLimiter::new(cfg.max_refresh_per_minute)),
             entra_env: Mutex::new(None),
             metrics: Arc::new(AuthMetrics::default()),
+            user_tokens: std::sync::RwLock::new(None),
+            public_base_url: std::sync::RwLock::new(
+                cfg.public_base_url
+                    .as_deref()
+                    .map(|u| u.trim_end_matches('/').to_owned()),
+            ),
         }
+    }
+
+    /// Token-Speicher je Nutzer setzen (AIGW-155).
+    pub(crate) fn set_user_tokens(&self, p: Arc<dyn UserTokenProvider>) {
+        *self
+            .user_tokens
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(p);
+    }
+
+    /// Öffentliche Basis-URL der Steuerebene setzen (AIGW-155; Standard aus
+    /// `mcp.auth.public_base_url`).
+    pub(crate) fn set_public_base_url(&self, url: Option<String>) {
+        *self
+            .public_base_url
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) =
+            url.map(|u| u.trim_end_matches('/').to_owned());
+    }
+
+    /// Verbinden-Link (§11): `<public_base_url>/admin/connect/<server>?profile=<p>` – ohne
+    /// Nutzerkennung und ohne Token; ohne Basis-URL relativ.
+    pub(crate) fn connect_url(&self, server: &str, profile: &str) -> String {
+        let base = self
+            .public_base_url
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap_or_default();
+        format!(
+            "{base}/admin/connect/{}?profile={}",
+            aigw_oauth::codec::uri_encode(server, false),
+            aigw_oauth::codec::uri_encode(profile, false)
+        )
     }
 
     /// Prozessumgebung für Entra (Tests setzen sie direkt).
@@ -1130,6 +1349,38 @@ impl AuthRuntime {
         }
         let source = match auth {
             McpAuth::Static(a) => Source::Static(choice.secret(&a.secret)?),
+            McpAuth::OAuth2User(_) | McpAuth::UserToken(_) => {
+                let provider = self
+                    .user_tokens
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone()
+                    .ok_or_else(|| {
+                        misconfigured(
+                            "Anmeldung je Nutzer: kein Token-Speicher (Datenbank mit Master-Key)",
+                        )
+                    })?;
+                let user = choice
+                    .user
+                    .clone()
+                    .ok_or_else(|| ClientError::user("user_required", "Kein Nutzer zugeordnet"))?;
+                let profile = choice
+                    .profile
+                    .clone()
+                    .unwrap_or_else(|| DEFAULT_PROFILE.to_owned());
+                Source::User(Arc::new(UserSource {
+                    provider,
+                    connect_url: self.connect_url(&ctx.server.metadata.name, &profile),
+                    req: UserTokenRequest {
+                        server: ctx.server.metadata.name.clone(),
+                        server_url: ctx.server.spec.url.clone(),
+                        profile,
+                        user,
+                        auth: Arc::new(auth.clone()),
+                        secrets: Arc::clone(&choice.secrets),
+                    },
+                }))
+            }
             McpAuth::EntraObo(a) => {
                 let env = self.entra_env();
                 let (fetcher, authority, tenant) = self.entra_fetcher(
@@ -1363,6 +1614,9 @@ impl AuthRuntime {
                 }
             }
             McpAuth::EntraObo(_) => Err(misconfigured("entra-obo hat eine eigene Token-Quelle")),
+            McpAuth::OAuth2User(_) | McpAuth::UserToken(_) => Err(misconfigured(
+                "Anmeldung je Nutzer hat eine eigene Token-Quelle",
+            )),
             McpAuth::OAuth2ClientCredentials(a) => {
                 if let Some(e) = &a.entra {
                     let scope = a.scopes.first().cloned().unwrap_or_default();

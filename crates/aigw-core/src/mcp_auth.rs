@@ -145,105 +145,14 @@ pub fn validate_auth(
                     validate_entra(upstreams, &format!("{path}.entra"), e)?;
                 }
                 (None, Some(asv), Some(client)) => {
-                    let ap = format!("{path}.authorizationServer");
-                    match asv.discovery {
-                        McpDiscovery::None => {
-                            let t = asv.token_endpoint.as_deref().ok_or_else(|| {
-                                format!("{ap}.tokenEndpoint: Pflicht bei discovery: none")
-                            })?;
-                            check_endpoint(upstreams, &format!("{ap}.tokenEndpoint"), t)?;
-                        }
-                        McpDiscovery::Issuer => {
-                            let i = asv.issuer.as_deref().ok_or_else(|| {
-                                format!("{ap}.issuer: Pflicht bei discovery: issuer")
-                            })?;
-                            check_endpoint(upstreams, &format!("{ap}.issuer"), i)?;
-                        }
-                        McpDiscovery::Mcp => {
-                            if let Some(i) = &asv.issuer {
-                                check_endpoint(upstreams, &format!("{ap}.issuer"), i)?;
-                            }
-                        }
-                    }
-                    if asv.discovery != McpDiscovery::None && asv.token_endpoint.is_some() {
-                        return Err(format!(
-                            "{ap}.tokenEndpoint: nur bei discovery: none (sonst aus der Discovery)"
-                        ));
-                    }
-                    for (field, v) in [
-                        ("authorizationEndpoint", &asv.authorization_endpoint),
-                        ("revocationEndpoint", &asv.revocation_endpoint),
-                    ] {
-                        if let Some(v) = v {
-                            check_endpoint(upstreams, &format!("{ap}.{field}"), v)?;
-                        }
-                    }
-                    let cp = format!("{path}.client");
-                    if client.registration != McpClientRegistration::Static {
-                        return Err(format!(
-                            "{cp}.registration: nur `static` (CIMD/DCR folgen mit Stufe 4)"
-                        ));
-                    }
-                    if client.client_id.is_empty()
-                        || client.client_id.len() > 512
-                        || client.client_id.chars().any(char::is_control)
-                    {
-                        return Err(format!("{cp}.clientId: Pflicht, höchstens 512 Zeichen"));
-                    }
-                    if client.managed_identity_client_id.is_some() {
-                        return Err(format!(
-                            "{cp}.managedIdentityClientId: nur mit entra.credential: \
-                             federatedManagedIdentity"
-                        ));
-                    }
-                    match client.auth {
-                        McpClientAuthMethod::None => {
-                            if client.secret.is_some() || client.key.is_some() {
-                                return Err(format!("{cp}: auth: none ohne secret/key"));
-                            }
-                        }
-                        McpClientAuthMethod::ClientSecret => {
-                            let s = client.secret.as_ref().ok_or_else(|| {
-                                format!("{cp}.secret: Pflicht bei auth: client-secret")
-                            })?;
-                            check_secret_ref(&format!("{cp}.secret"), s)?;
-                            if client.key.is_some() || client.kid.is_some() {
-                                return Err(format!("{cp}.key/kid: nur bei auth: private-key-jwt"));
-                            }
-                        }
-                        McpClientAuthMethod::PrivateKeyJwt => {
-                            let k = client.key.as_ref().ok_or_else(|| {
-                                format!("{cp}.key: Pflicht bei auth: private-key-jwt")
-                            })?;
-                            check_secret_ref(&format!("{cp}.key"), k)?;
-                            if client.secret.is_some() {
-                                return Err(format!("{cp}.secret: nur bei auth: client-secret"));
-                            }
-                            if client.kid.as_ref().is_some_and(|k| {
-                                k.is_empty() || k.len() > 128 || k.chars().any(char::is_control)
-                            }) {
-                                return Err(format!("{cp}.kid: 1–128 Zeichen"));
-                            }
-                        }
-                        McpClientAuthMethod::EntraFederated => {
-                            return Err(format!(
-                                "{cp}.auth: entra-federated nur über entra.credential: \
-                                 federatedManagedIdentity (das Token der Managed Identity geht \
-                                 nur an Entra)"
-                            ));
-                        }
-                    }
-                    if let Some(r) = &a.resource {
-                        let ok = r.len() <= 2048
-                            && r.parse::<http::Uri>()
-                                .is_ok_and(|u| u.scheme().is_some() && u.host().is_some())
-                            && !r.contains('#');
-                        if !ok {
-                            return Err(format!(
-                                "{path}.resource: absolute URL ohne Fragment erwartet"
-                            ));
-                        }
-                    }
+                    validate_generic(
+                        upstreams,
+                        path,
+                        asv,
+                        client,
+                        a.resource.as_deref(),
+                        false,
+                    )?;
                 }
                 (Some(_), _, _) => {
                     return Err(format!(
@@ -292,16 +201,12 @@ pub fn validate_auth(
                     "{path}.audiences: höchstens {MAX_SCOPES} Werte (aud des Eingangstokens)"
                 ));
             }
-            match a.fallback.as_deref() {
-                None | Some(crate::resource::OBO_FALLBACK_NONE) => {}
-                Some(f) if f.starts_with("oauth2-user:") => {
+            match (a.fallback.as_deref(), a.fallback_profile()) {
+                (None | Some(crate::resource::OBO_FALLBACK_NONE), _) => {}
+                (_, Some(p)) if p == DEFAULT_PROFILE || validate_name(p).is_ok() => {}
+                _ => {
                     return Err(format!(
-                        "{path}.fallback: oauth2-user folgt mit Stufe 4 (bis dahin nur `none`)"
-                    ));
-                }
-                Some(_) => {
-                    return Err(format!(
-                        "{path}.fallback: `none` (Stufe 4: `oauth2-user:<profil>`)"
+                        "{path}.fallback: `none` oder `oauth2-user:<profil>`"
                     ));
                 }
             }
@@ -314,6 +219,37 @@ pub fn validate_auth(
             }
             validate_entra(upstreams, &format!("{path}.entra"), e)?;
         }
+        McpAuth::OAuth2User(a) => {
+            check_header(path, a.header.as_deref())?;
+            check_assignable(path, &a.assignable_to)?;
+            if a.scopes.len() > MAX_SCOPES || a.scopes.iter().any(|s| !valid_scope(s)) {
+                return Err(format!(
+                    "{path}.scopes: höchstens {MAX_SCOPES} Scopes ohne Leer- und Steuerzeichen"
+                ));
+            }
+            validate_generic(
+                upstreams,
+                path,
+                &a.authorization_server,
+                &a.client,
+                a.resource.as_deref(),
+                true,
+            )?;
+        }
+        McpAuth::UserToken(a) => {
+            check_header(path, a.header.as_deref())?;
+            check_assignable(path, &a.assignable_to)?;
+            if a
+                .help
+                .as_ref()
+                .is_some_and(|h| h.len() > 1000 || h.chars().any(|c| c.is_control() && c != '\n'))
+            {
+                return Err(format!("{path}.help: höchstens 1000 Zeichen"));
+            }
+            if a.expires_days.is_some_and(|d| d == 0 || d > 3650) {
+                return Err(format!("{path}.expiresDays: 1–3650"));
+            }
+        }
         McpAuth::EntraManagedIdentity(a) => {
             check_header(path, a.header.as_deref())?;
             check_assignable(path, &a.assignable_to)?;
@@ -325,6 +261,161 @@ pub fn validate_auth(
                     "{path}.clientId: GUID der benutzerzugewiesenen Identität erwartet"
                 ));
             }
+        }
+    }
+    Ok(())
+}
+
+/// Generischer Authorization Server und OAuth-Client (`oauth2-client-credentials` ohne Entra,
+/// `oauth2-user`). `user`: Authorization-Code-Flow (Authorize-Endpunkt nötig, CIMD/DCR
+/// erlaubt).
+fn validate_generic(
+    upstreams: &UpstreamPolicy,
+    path: &str,
+    asv: &crate::resource::McpAuthorizationServer,
+    client: &crate::resource::McpOAuthClient,
+    resource: Option<&str>,
+    user: bool,
+) -> Result<(), String> {
+    let ap = format!("{path}.authorizationServer");
+    match asv.discovery {
+        McpDiscovery::None => {
+            let t = asv
+                .token_endpoint
+                .as_deref()
+                .ok_or_else(|| format!("{ap}.tokenEndpoint: Pflicht bei discovery: none"))?;
+            check_endpoint(upstreams, &format!("{ap}.tokenEndpoint"), t)?;
+            if user && asv.authorization_endpoint.is_none() {
+                return Err(format!(
+                    "{ap}.authorizationEndpoint: Pflicht bei discovery: none (oauth2-user)"
+                ));
+            }
+        }
+        McpDiscovery::Issuer => {
+            let i = asv
+                .issuer
+                .as_deref()
+                .ok_or_else(|| format!("{ap}.issuer: Pflicht bei discovery: issuer"))?;
+            check_endpoint(upstreams, &format!("{ap}.issuer"), i)?;
+        }
+        McpDiscovery::Mcp => {}
+    }
+    if let (Some(i), McpDiscovery::Mcp | McpDiscovery::None) = (&asv.issuer, asv.discovery) {
+        check_endpoint(upstreams, &format!("{ap}.issuer"), i)?;
+    }
+    if asv.discovery != McpDiscovery::None
+        && (asv.token_endpoint.is_some() || (user && asv.authorization_endpoint.is_some()))
+    {
+        return Err(format!(
+            "{ap}.tokenEndpoint/authorizationEndpoint: nur bei discovery: none (sonst aus der \
+             Discovery)"
+        ));
+    }
+    for (field, v) in [
+        ("authorizationEndpoint", &asv.authorization_endpoint),
+        ("revocationEndpoint", &asv.revocation_endpoint),
+    ] {
+        if let Some(v) = v {
+            check_endpoint(upstreams, &format!("{ap}.{field}"), v)?;
+        }
+    }
+    let cp = format!("{path}.client");
+    match client.registration {
+        McpClientRegistration::Static => {
+            if client.client_id.is_empty()
+                || client.client_id.len() > 512
+                || client.client_id.chars().any(char::is_control)
+            {
+                return Err(format!("{cp}.clientId: Pflicht, höchstens 512 Zeichen"));
+            }
+        }
+        McpClientRegistration::Cimd | McpClientRegistration::Dcr if !user => {
+            return Err(format!(
+                "{cp}.registration: cimd/dcr nur bei oauth2-user (Client Credentials braucht \
+                 einen vorab registrierten Client)"
+            ));
+        }
+        McpClientRegistration::Cimd | McpClientRegistration::Dcr => {
+            if !client.client_id.is_empty()
+                || client.secret.is_some()
+                || client.key.is_some()
+                || client.kid.is_some()
+            {
+                return Err(format!(
+                    "{cp}: bei registration: {} keine clientId/secret/key (vergibt die \
+                     Registrierung)",
+                    if client.registration == McpClientRegistration::Cimd {
+                        "cimd"
+                    } else {
+                        "dcr"
+                    }
+                ));
+            }
+            if client.auth != McpClientAuthMethod::None
+                && client.auth != McpClientAuthMethod::ClientSecret
+            {
+                return Err(format!(
+                    "{cp}.auth: bei cimd/dcr nur none bzw. client-secret (Standard)"
+                ));
+            }
+        }
+    }
+    if client.managed_identity_client_id.is_some() {
+        return Err(format!(
+            "{cp}.managedIdentityClientId: nur mit entra.credential: federatedManagedIdentity"
+        ));
+    }
+    let dynamic = client.registration != McpClientRegistration::Static;
+    match client.auth {
+        McpClientAuthMethod::None => {
+            if client.secret.is_some() || client.key.is_some() {
+                return Err(format!("{cp}: auth: none ohne secret/key"));
+            }
+        }
+        McpClientAuthMethod::ClientSecret if dynamic => {}
+        McpClientAuthMethod::ClientSecret => {
+            let s = client
+                .secret
+                .as_ref()
+                .ok_or_else(|| format!("{cp}.secret: Pflicht bei auth: client-secret"))?;
+            check_secret_ref(&format!("{cp}.secret"), s)?;
+            if client.key.is_some() || client.kid.is_some() {
+                return Err(format!("{cp}.key/kid: nur bei auth: private-key-jwt"));
+            }
+        }
+        McpClientAuthMethod::PrivateKeyJwt => {
+            let k = client
+                .key
+                .as_ref()
+                .ok_or_else(|| format!("{cp}.key: Pflicht bei auth: private-key-jwt"))?;
+            check_secret_ref(&format!("{cp}.key"), k)?;
+            if client.secret.is_some() {
+                return Err(format!("{cp}.secret: nur bei auth: client-secret"));
+            }
+            if client
+                .kid
+                .as_ref()
+                .is_some_and(|k| k.is_empty() || k.len() > 128 || k.chars().any(char::is_control))
+            {
+                return Err(format!("{cp}.kid: 1–128 Zeichen"));
+            }
+        }
+        McpClientAuthMethod::EntraFederated => {
+            return Err(format!(
+                "{cp}.auth: entra-federated nur über entra.credential: federatedManagedIdentity \
+                 (das Token der Managed Identity geht nur an Entra)"
+            ));
+        }
+    }
+    if let Some(r) = resource {
+        let ok = r.len() <= 2048
+            && r.parse::<http::Uri>()
+                .is_ok_and(|u| u.scheme().is_some() && u.host().is_some())
+            && !r.contains('#');
+        if !ok {
+            return Err(format!(
+                "{path}.resource: absolute URL ohne Fragment erwartet"
+            ));
         }
     }
     Ok(())
@@ -449,6 +540,59 @@ pub fn validate_server_auth(
             a,
         )?;
     }
+    if let Some(a) = &spec.auth {
+        check_fallback("spec.auth", a, spec)?;
+    }
+    for (name, a) in &spec.auth_profiles {
+        check_fallback(&format!("spec.authProfiles.{name}"), a, spec)?;
+    }
+    Ok(())
+}
+
+/// `entra-obo` mit `fallback: oauth2-user:<profil>`: Das Profil muss am Server existieren und das
+/// Verfahren `oauth2-user` haben (Konzept 20 §6.2).
+fn check_fallback(path: &str, auth: &McpAuth, server: &McpServerSpec) -> Result<(), String> {
+    let McpAuth::EntraObo(o) = auth else {
+        return Ok(());
+    };
+    let Some(p) = o.fallback_profile() else {
+        return Ok(());
+    };
+    match server.profile(p) {
+        Some(McpAuth::OAuth2User(_)) => Ok(()),
+        Some(other) => Err(format!(
+            "{path}.fallback: Profil {p:?} hat das Verfahren {} (erwartet oauth2-user)",
+            other.method()
+        )),
+        None => Err(format!(
+            "{path}.fallback: Server hat kein Profil {p:?} (oauth2-user)"
+        )),
+    }
+}
+
+/// `client.registration: dcr` nur mit `mcp.auth.allow_dynamic_registration` (Startkonfiguration,
+/// K15).
+pub fn check_registration(allow_dcr: bool, path: &str, auth: &McpAuth) -> Result<(), String> {
+    if let McpAuth::OAuth2User(a) = auth
+        && a.client.registration == McpClientRegistration::Dcr
+        && !allow_dcr
+    {
+        return Err(format!(
+            "{path}.client.registration: dcr ist nicht freigegeben \
+             (mcp.auth.allow_dynamic_registration: true in der Startkonfiguration)"
+        ));
+    }
+    Ok(())
+}
+
+/// Alle Profile eines Servers gegen [`check_registration`] prüfen.
+pub fn check_server_registration(allow_dcr: bool, spec: &McpServerSpec) -> Result<(), String> {
+    if let Some(a) = &spec.auth {
+        check_registration(allow_dcr, "spec.auth", a)?;
+    }
+    for (name, a) in &spec.auth_profiles {
+        check_registration(allow_dcr, &format!("spec.authProfiles.{name}"), a)?;
+    }
     Ok(())
 }
 
@@ -495,8 +639,27 @@ pub fn validate_binding_for_server(
     }
     if let Some(a) = &spec.auth {
         validate_auth(upstreams, "auth", server.transport, a)?;
+        check_fallback("auth", a, server)?;
     }
     Ok(())
+}
+
+/// Fingerabdruck der Teile eines Profils, an die eine gespeicherte Verbindung gebunden ist
+/// (AIGW-155, §8.3): Authorization Server, Client, Scopes, Resource. Ändert er sich, braucht die
+/// Verbindung eine neue Zustimmung (`needs-consent`). Kein Geheimnis (nur Konfiguration).
+pub fn connection_fingerprint(auth: &McpAuth) -> String {
+    match auth {
+        McpAuth::OAuth2User(a) => serde_json::json!({
+            "method": "oauth2-user",
+            "authorizationServer": a.authorization_server,
+            "clientId": a.client.client_id,
+            "registration": a.client.registration,
+            "scopes": a.scopes,
+            "resource": a.resource,
+        })
+        .to_string(),
+        other => other.method().to_owned(),
+    }
 }
 
 /// Scope, der die Identität des Gateway-Prozesses nutzt und deshalb in
@@ -686,7 +849,7 @@ mod tests {
         assert!(
             validate_auth(&policy(), "a", McpTransport::StreamableHttp, &dcr)
                 .unwrap_err()
-                .contains("Stufe 4")
+                .contains("nur bei oauth2-user")
         );
         let both = auth(json!({"method": "oauth2-client-credentials",
             "entra": {"credential": "clientSecret", "tenantId": "t", "clientId": "c",
@@ -782,7 +945,18 @@ mod tests {
         };
         assert!(bad(json!({"scopes": []})).contains("scopes"));
         assert!(bad(json!({"scopes": ["offline_access"]})).contains("offline_access"));
-        assert!(bad(json!({"fallback": "oauth2-user:graph"})).contains("Stufe 4"));
+        // AIGW-155: Rückfall auf ein oauth2-user-Profil ist erlaubt (Prüfung gegen den Server
+        // in validate_server_auth).
+        validate_auth(
+            &policy(),
+            "spec.auth",
+            McpTransport::StreamableHttp,
+            &auth(json!({"method": "entra-obo", "issuer": "entra-prod",
+                "entra": {"credential": "clientSecret", "tenantId": "t", "clientId": "gw",
+                    "secret": {"name": "gw"}},
+                "scopes": ["api://m365/.default"], "fallback": "oauth2-user:graph"})),
+        )
+        .unwrap();
         assert!(bad(json!({"fallback": "irgendwas"})).contains("fallback"));
         assert!(bad(json!({"issuer": "Böse Name"})).contains("issuer"));
         assert!(
@@ -804,6 +978,67 @@ mod tests {
             validate_auth(&policy(), "a", McpTransport::Stdio, &none).is_err(),
             "nur HTTP"
         );
+    }
+
+    /// AIGW-155: `oauth2-user` und `user-token`, Rückfall von `entra-obo`, DCR nur per Opt-in.
+    #[test]
+    fn oauth2_user_and_user_token_rules() {
+        let ok = |v: serde_json::Value| {
+            validate_auth(&policy(), "spec.auth", McpTransport::StreamableHttp, &auth(v))
+        };
+        ok(json!({"method": "oauth2-user",
+            "client": {"clientId": "Iv1.abc", "secret": {"name": "gh", "field": "clientSecret"}},
+            "scopes": ["repo", "read:org"]}))
+        .unwrap();
+        ok(json!({"method": "oauth2-user",
+            "authorizationServer": {"discovery": "none",
+                "authorizationEndpoint": "https://as.example.org/authorize",
+                "tokenEndpoint": "https://as.example.org/token",
+                "revocationEndpoint": "https://as.example.org/revoke"},
+            "client": {"clientId": "pub", "auth": "none"}}))
+        .unwrap();
+        let e = ok(json!({"method": "oauth2-user",
+            "authorizationServer": {"discovery": "none", "tokenEndpoint": "https://as.example.org/token"},
+            "client": {"clientId": "pub", "auth": "none"}}))
+        .unwrap_err();
+        assert!(e.contains("authorizationEndpoint"), "{e}");
+        let e = ok(json!({"method": "oauth2-user",
+            "authorizationServer": {"discovery": "mcp", "authorizationEndpoint": "https://as.example.org/a"},
+            "client": {"clientId": "pub", "auth": "none"}}))
+        .unwrap_err();
+        assert!(e.contains("nur bei discovery: none"), "{e}");
+        // Registrierung: cimd/dcr ohne clientId und Secret.
+        ok(json!({"method": "oauth2-user", "client": {"registration": "dcr"}})).unwrap();
+        ok(json!({"method": "oauth2-user", "client": {"registration": "cimd", "auth": "none"}}))
+            .unwrap();
+        assert!(ok(json!({"method": "oauth2-user", "client": {"registration": "dcr",
+            "clientId": "x"}}))
+        .is_err());
+        assert!(ok(json!({"method": "oauth2-user", "client": {}})).is_err());
+        let dcr = auth(json!({"method": "oauth2-user", "client": {"registration": "dcr"}}));
+        assert!(check_registration(false, "spec.auth", &dcr).unwrap_err().contains("allow_dynamic_registration"));
+        check_registration(true, "spec.auth", &dcr).unwrap();
+        // user-token
+        ok(json!({"method": "user-token", "help": "PAT anlegen", "expiresDays": 90})).unwrap();
+        assert!(ok(json!({"method": "user-token", "expiresDays": 0})).is_err());
+        assert!(ok(json!({"method": "user-token", "secret": {"name": "x"}})).is_err());
+        // Rückfall von entra-obo: Profil muss oauth2-user sein.
+        let obo = json!({"method": "entra-obo", "issuer": "entra-prod",
+            "entra": {"credential": "clientSecret", "tenantId": "t", "clientId": "gw",
+                "secret": {"name": "gw"}},
+            "scopes": ["api://m365/.default"], "fallback": "oauth2-user:graph-user"});
+        let srv = |profiles: serde_json::Value| {
+            server(json!({"url": "https://m365.example.org/mcp", "auth": obo.clone(),
+                "authProfiles": profiles}))
+        };
+        validate_server_auth(&policy(), &srv(json!({"graph-user": {"method": "oauth2-user",
+            "client": {"clientId": "c", "auth": "none"}}})))
+        .unwrap();
+        let e = validate_server_auth(&policy(), &srv(json!({"graph-user": {"method": "user-token"}})))
+            .unwrap_err();
+        assert!(e.contains("erwartet oauth2-user"), "{e}");
+        let e = validate_server_auth(&policy(), &srv(json!({}))).unwrap_err();
+        assert!(e.contains("kein Profil"), "{e}");
     }
 
     #[test]

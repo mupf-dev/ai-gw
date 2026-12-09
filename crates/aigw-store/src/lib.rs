@@ -22,6 +22,7 @@ pub(crate) mod db;
 pub mod events;
 pub mod gitops;
 pub mod keys;
+pub mod mcp_tokens;
 pub mod observe;
 pub mod reload;
 pub mod repo;
@@ -155,6 +156,9 @@ pub struct Store {
     commits: Arc<watch::Sender<i64>>,
     /// Weckrufe für auf Freigaben Wartende (AIGW-140): Antrag bzw. gesperrter Lauf.
     pub(crate) approval_signals: Arc<tokio::sync::broadcast::Sender<aigw_core::resource::Id>>,
+    /// Geänderte Nutzer-Verbindungen der MCP-Upstream-Anmeldung (AIGW-155): ID der Zeile in
+    /// `mcp_user_token` (Invalidierung des RAM-Caches, Postgres zusätzlich `NOTIFY`).
+    pub(crate) mcp_token_signals: Arc<tokio::sync::broadcast::Sender<aigw_core::resource::Id>>,
 }
 
 /// Migrationssatz für SQLite (`migrations/sqlite/`): (Version, Beschreibung, SQL).
@@ -273,6 +277,11 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         23,
         "mcp_auth",
         include_str!("../migrations/sqlite/0023_mcp_auth.sql"),
+    ),
+    (
+        24,
+        "mcp_user_token",
+        include_str!("../migrations/sqlite/0024_mcp_user_token.sql"),
     ),
 ];
 
@@ -393,6 +402,11 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_auth",
         include_str!("../migrations/postgres/0023_mcp_auth.sql"),
     ),
+    (
+        24,
+        "mcp_user_token",
+        include_str!("../migrations/postgres/0024_mcp_user_token.sql"),
+    ),
 ];
 
 /// Eingebettete Migrationen des Backends.
@@ -499,6 +513,9 @@ impl Store {
             pool,
             commits: Arc::new(watch::Sender::new(0)),
             approval_signals: Arc::new(tokio::sync::broadcast::Sender::new(
+                approvals::SIGNAL_BUFFER,
+            )),
+            mcp_token_signals: Arc::new(tokio::sync::broadcast::Sender::new(
                 approvals::SIGNAL_BUFFER,
             )),
         })

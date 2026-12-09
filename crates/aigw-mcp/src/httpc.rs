@@ -58,7 +58,7 @@ impl HttpClient {
 
     /// Darunterliegender Outbound-Client (SSRF-Regeln wie die Upstreams), z. B. für
     /// Token-Abrufe der Upstream-Anmeldung.
-    pub(crate) fn outbound(&self) -> &OutboundClient {
+    pub fn outbound(&self) -> &OutboundClient {
         &self.inner
     }
 

@@ -73,6 +73,8 @@ pub struct GitopsState {
     pub manage_users: bool,
     /// `mcp.auth.token_targets` (AIGW-154/E47): erlaubte Token-Ziele der Gateway-Identität.
     pub mcp_token_targets: Vec<aigw_core::config::McpTokenTarget>,
+    /// `mcp.auth.allow_dynamic_registration` (AIGW-155).
+    pub mcp_allow_dynamic_registration: bool,
 }
 
 impl fmt::Debug for GitopsState {
@@ -251,6 +253,7 @@ pub(crate) async fn apply_config(
         // S-05: Nutzer mit Rollen/OIDC nur als globaler admin oder mit gitops.manage_users.
         manage_users: st.manage_users || p.can(Permission::Write, &Target::Global),
         mcp_token_targets: st.mcp_token_targets.clone(),
+        mcp_allow_dynamic_registration: st.mcp_allow_dynamic_registration,
     };
     let report = gitops::apply(&st.store, &st.keyring, &docs, &opts, &ProcessSecrets)
         .await

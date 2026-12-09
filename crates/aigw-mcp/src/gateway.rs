@@ -285,6 +285,21 @@ impl McpGateway {
         Arc::clone(&self.pool.env().auth.metrics)
     }
 
+    /// Token-Speicher je Nutzer für `oauth2-user`/`user-token` setzen (AIGW-155).
+    pub fn set_user_tokens(&self, provider: Arc<dyn crate::user_tokens::UserTokenProvider>) {
+        self.pool.env().auth.set_user_tokens(provider);
+    }
+
+    /// Öffentliche Basis-URL der Steuerebene für Verbinden-Links setzen (AIGW-155).
+    pub fn set_public_base_url(&self, url: Option<String>) {
+        self.pool.env().auth.set_public_base_url(url);
+    }
+
+    /// Verbinden-Link für (Server, Profil) (§11).
+    pub fn connect_url(&self, server: &str, profile: &str) -> String {
+        self.pool.env().auth.connect_url(server, profile)
+    }
+
     /// Prozessumgebung für Entra-Verfahren setzen (Tests; sonst aus der Umgebung und
     /// `upstream.entra.ambient_identity`).
     pub fn set_entra_env(&self, env: aigw_oauth::entra::EntraEnv) {
@@ -454,7 +469,11 @@ impl McpGateway {
                         .kind()
                         .unwrap_or("auth_required")
                         .to_owned();
-                    unavailable.push(json!({"server": server, "code": code}));
+                    let mut entry = json!({"server": server, "code": code});
+                    if let Some(u) = e.connect_url() {
+                        entry["connectUrl"] = Value::String(u.to_owned());
+                    }
+                    unavailable.push(entry);
                     continue;
                 }
                 Err(e) if view.aggregate() => {

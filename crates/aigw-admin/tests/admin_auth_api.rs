@@ -97,6 +97,7 @@ impl Env {
             secret_dir: Some(dir.join("secrets")),
             manage_users: false,
             mcp_token_targets: Vec::new(),
+            mcp_allow_dynamic_registration: false,
         }));
         Self { app, dir }
     }

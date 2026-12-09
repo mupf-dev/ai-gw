@@ -1112,6 +1112,16 @@ pub struct McpAuthConfig {
     pub token_targets: Vec<McpTokenTarget>,
     /// Antwort auf eine Claims-Challenge beim OBO-Tausch (AIGW-156, §11).
     pub claims_challenge: ClaimsChallengeMode,
+    /// Öffentliche Basis-URL der Steuerebene (AIGW-155): OAuth-Callback
+    /// (`<url>/admin/auth/mcp/callback`), Verbinden-Links (`connectUrl`) und Client-ID-
+    /// Metadatendokument. Ohne Angabe: Ursprung von `admin.auth.oidc.redirect_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public_base_url: Option<String>,
+    /// Gültigkeit eines Verbinden-Vorgangs (`state`, PKCE-Verifier) in Sekunden (AIGW-155).
+    pub state_ttl_secs: u64,
+    /// Dynamic Client Registration (RFC 7591) für `oauth2-user` erlauben (`client.registration:
+    /// dcr`, AIGW-155). Nur per YAML/Umgebung (K15).
+    pub allow_dynamic_registration: bool,
 }
 
 impl Default for McpAuthConfig {
@@ -1123,6 +1133,9 @@ impl Default for McpAuthConfig {
             max_refresh_per_minute: 600,
             token_targets: Vec::new(),
             claims_challenge: ClaimsChallengeMode::default(),
+            public_base_url: None,
+            state_ttl_secs: 600,
+            allow_dynamic_registration: false,
         }
     }
 }
@@ -1139,6 +1152,16 @@ pub struct McpTokenTarget {
 }
 
 impl McpAuthConfig {
+    /// Wirksame öffentliche Basis-URL der Steuerebene (ohne `/` am Ende): `public_base_url`,
+    /// sonst Ursprung von `oidc_redirect` (`admin.auth.oidc.redirect_url`).
+    pub fn effective_public_base_url(&self, oidc_redirect: Option<&str>) -> Option<String> {
+        if let Some(u) = &self.public_base_url {
+            return Some(u.trim_end_matches('/').to_owned());
+        }
+        let r: http::Uri = oidc_redirect?.parse().ok()?;
+        Some(format!("{}://{}", r.scheme_str()?, r.authority()?))
+    }
+
     /// Prüft die Werte.
     pub fn validate(&self) -> std::result::Result<(), String> {
         if self.token_cache_entries == 0 || self.token_cache_entries > 1_000_000 {
@@ -1149,6 +1172,23 @@ impl McpAuthConfig {
         }
         if self.max_refresh_per_minute == 0 {
             return Err("mcp.auth.max_refresh_per_minute: mindestens 1".into());
+        }
+        if !(60..=3600).contains(&self.state_ttl_secs) {
+            return Err("mcp.auth.state_ttl_secs: 60–3600".into());
+        }
+        if let Some(u) = &self.public_base_url {
+            let bare = u.trim_end_matches('/');
+            let ok = (bare.starts_with("https://") || bare.starts_with("http://"))
+                && bare.len() <= 512
+                && !bare.contains(['?', '#', ' '])
+                && bare.parse::<http::Uri>().is_ok_and(|x| x.host().is_some());
+            if !ok {
+                return Err(
+                    "mcp.auth.public_base_url: absolute URL der Steuerebene ohne Query/Fragment \
+                     (z. B. https://gateway.example.org)"
+                        .into(),
+                );
+            }
         }
         for (i, t) in self.token_targets.iter().enumerate() {
             let p = &t.scope_prefix;
@@ -2293,6 +2333,10 @@ pub struct OidcConfig {
     pub http_timeout_secs: u64,
     /// Erlaubte Uhrenabweichung bei `exp`/`iat` (Sekunden).
     pub clock_skew_secs: u64,
+    /// Self-Service (AIGW-155, Konzept 20 K11/E42): Bekannte Nutzer **ohne** Rolle dürfen sich
+    /// anmelden und sehen nur „Meine Verbindungen“ (Recht `self`). Standard aus; nie
+    /// Auto-Provisioning über diesen Weg.
+    pub self_service: bool,
 }
 
 impl Default for OidcConfig {
@@ -2318,6 +2362,7 @@ impl Default for OidcConfig {
             cache_secs: 3600,
             http_timeout_secs: 10,
             clock_skew_secs: 60,
+            self_service: false,
         }
     }
 }

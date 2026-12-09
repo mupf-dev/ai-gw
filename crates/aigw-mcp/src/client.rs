@@ -78,6 +78,8 @@ pub enum ClientError {
         code: &'static str,
         /// Meldung ohne Geheimnisse.
         message: String,
+        /// Verbinden-Link (AIGW-155, §11: `oauth2-user`/`user-token` ohne gültige Verbindung).
+        connect_url: Option<String>,
     },
     /// Claims-Challenge von Entra ID beim OBO-Tausch (Conditional Access, MFA): der Client
     /// muss ein neues Token mit diesen Claims holen (AIGW-156, §11).
@@ -96,6 +98,25 @@ const USER_FORBIDDEN: [&str; 3] = [
     "obo_audience_mismatch",
     "user_required",
 ];
+
+impl ClientError {
+    /// Nutzergebundener Fehler ohne Verbinden-Link.
+    pub fn user(code: &'static str, message: impl Into<String>) -> Self {
+        Self::UserAuth {
+            code,
+            message: message.into(),
+            connect_url: None,
+        }
+    }
+
+    /// Verbinden-Link eines nutzergebundenen Fehlers (AIGW-155).
+    pub fn connect_url(&self) -> Option<&str> {
+        match self {
+            Self::UserAuth { connect_url, .. } => connect_url.as_deref(),
+            _ => None,
+        }
+    }
+}
 
 impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -148,7 +169,11 @@ impl ClientError {
                 format!("MCP-Server {server:?}: {message}"),
             ),
             // §11: kein Token des Nutzers → -32003/403; Zustimmung/Zusicherung → -32007/401.
-            Self::UserAuth { code, message } => {
+            Self::UserAuth {
+                code,
+                message,
+                connect_url,
+            } => {
                 let (rpc, status) = if USER_FORBIDDEN.contains(code) {
                     (crate::jsonrpc::FORBIDDEN, 403)
                 } else {
@@ -163,6 +188,9 @@ impl ClientError {
                 if let Some(d) = e.data.as_mut() {
                     d["reason"] = Value::String((*code).to_owned());
                     d["server"] = Value::String(server.to_owned());
+                    if let Some(u) = connect_url {
+                        d["connectUrl"] = Value::String(u.clone());
+                    }
                 }
                 e
             }
@@ -226,6 +254,9 @@ pub struct ServerEvent {
     pub server: String,
     /// Geänderte Liste.
     pub kind: ListKind,
+    /// Upstream-Identität einer nutzergebundenen Verbindung (AIGW-155, §10): Das Ereignis geht
+    /// nur an Sessions dieser Identität; `None` = geteilte Verbindung (alle Sessions).
+    pub identity: Option<String>,
 }
 
 /// Empfänger für Benachrichtigungen, die zu **einer** Anfrage gehören (Fortschritt,
@@ -313,6 +344,8 @@ type CachedList = (Instant, Arc<Vec<Value>>);
 #[derive(Debug)]
 pub(crate) struct Shared {
     server: String,
+    /// Upstream-Identität einer nutzergebundenen Verbindung (für `list_changed`, AIGW-155).
+    identity: Option<String>,
     events: broadcast::Sender<ServerEvent>,
     cache: Mutex<HashMap<&'static str, CachedList>>,
     generation: AtomicU64,
@@ -326,6 +359,7 @@ impl Shared {
             let _ = self.events.send(ServerEvent {
                 server: self.server.clone(),
                 kind,
+                identity: self.identity.clone(),
             });
             tracing::debug!(server = %self.server, method, "MCP-Upstream: Liste geändert");
         } else {
@@ -500,10 +534,8 @@ impl HttpConn {
             // K14: 401 heißt „nicht verarbeitet“ – Token einmal erneuern und wiederholen.
             if res.status() == StatusCode::UNAUTHORIZED
                 && !retried
-                && self
-                    .auth
-                    .as_ref()
-                    .is_some_and(|a| a.on_unauthorized(generation))
+                && let Some(a) = &self.auth
+                && a.on_unauthorized(generation).await
             {
                 retried = true;
                 tracing::debug!(url = %self.url, "MCP-Upstream: 401, Token erneuert, neuer Versuch");
@@ -511,6 +543,21 @@ impl HttpConn {
             }
             break res;
         };
+        // AIGW-155: Token des Nutzers trotz Erneuerung abgelehnt bzw. Scope fehlt → Verbindung
+        // `needs-consent`, Fehler mit Verbinden-Link (nur nutzergebundene Verfahren).
+        if matches!(res.status(), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+            && let Some(a) = &self.auth
+            && let Some(e) = a
+                .on_rejected(
+                    res.status().as_u16(),
+                    res.headers()
+                        .get(http::header::WWW_AUTHENTICATE)
+                        .and_then(|v| v.to_str().ok()),
+                )
+                .await
+        {
+            return Err(e);
+        }
         if res.status() == StatusCode::NOT_FOUND && self.has_session() {
             return Err(ClientError::SessionExpired);
         }
@@ -762,7 +809,8 @@ impl Duplex {
                     let res = http.send(req).await.map_err(ClientError::Transport)?;
                     if res.status() == StatusCode::UNAUTHORIZED
                         && !retried
-                        && auth.as_ref().is_some_and(|a| a.on_unauthorized(generation))
+                        && let Some(a) = auth
+                        && a.on_unauthorized(generation).await
                     {
                         retried = true;
                         continue;
@@ -1007,6 +1055,7 @@ impl Upstream {
         env: &ClientEnv,
         events: broadcast::Sender<ServerEvent>,
         auth: Option<Arc<UpstreamAuth>>,
+        identity: Option<String>,
     ) -> Result<Self, ClientError> {
         let name = ctx.server.metadata.name.clone();
         let spec = &ctx.server.spec;
@@ -1014,6 +1063,7 @@ impl Upstream {
             McpServerSettings::from_json(&spec.settings).map_err(ClientError::Blocked)?;
         let shared = Arc::new(Shared {
             server: name.clone(),
+            identity,
             events,
             cache: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
@@ -1324,7 +1374,7 @@ async fn connect_sse(
         if status == 401
             && let Some(a) = &auth
         {
-            a.on_unauthorized(generation);
+            a.on_unauthorized(generation).await;
         }
         let body = read_body(res.into_body(), 4096).await.unwrap_or_default();
         return Err(ClientError::Status(status, snippet(&body)));
@@ -1624,7 +1674,16 @@ impl Pool {
             ctx,
             choice,
         ) {
-            Ok(auth) => Upstream::connect(ctx, &self.env, self.events.clone(), auth).await,
+            Ok(auth) => {
+                Upstream::connect(
+                    ctx,
+                    &self.env,
+                    self.events.clone(),
+                    auth,
+                    choice.user_bound.then(|| choice.identity.clone()),
+                )
+                .await
+            }
             Err(e) => Err(e),
         };
         match connected {

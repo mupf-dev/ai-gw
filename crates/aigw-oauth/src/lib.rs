@@ -12,11 +12,14 @@
 //! - [`discovery`]: RFC 9728 (Protected Resource) und RFC 8414/OpenID Connect Discovery.
 //! - [`cache`]: Token-Cache je Profil mit gemeinsamem Abruf, Invalidierung nach `401`,
 //!   begrenzter Registry und Abrufgrenze je Instanz.
+//! - [`authorization_code`]: Authorization Code + PKCE je Nutzer, Refresh, Widerruf (RFC 7009)
+//!   und Dynamic Client Registration (RFC 7591) für `oauth2-user` (AIGW-155).
 //! - [`token`]: Token-Endpunkt aufrufen und Antworten auswerten (Fehler mit Ergebnisklasse).
 //!
 //! Alle Abrufe laufen über [`aigw_outbound::OutboundClient`] (SSRF-Schutz, keine
 //! Weiterleitungen, Größen- und Zeitlimits). Tokens erscheinen nie in Logs oder `Debug`.
 
+pub mod authorization_code;
 pub mod cache;
 pub mod client_credentials;
 pub mod codec;

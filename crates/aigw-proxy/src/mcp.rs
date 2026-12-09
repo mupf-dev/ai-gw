@@ -541,12 +541,14 @@ async fn post(
 const CLAIMS_CHALLENGE: &str = "claims_challenge";
 
 /// Codes nutzergebundener Anmeldefehler, die `tools/call` als Tool-Ergebnis meldet.
-const USER_AUTH_CODES: [&str; 5] = [
+const USER_AUTH_CODES: [&str; 7] = [
     "obo_token_required",
     "obo_audience_mismatch",
     "user_required",
     "consent_required",
     "obo_invalid_grant",
+    "authorization_required",
+    "connection_expired",
 ];
 
 /// HTTP 401 mit `WWW-Authenticate: Bearer realm="", authorization_uri="…",
@@ -592,8 +594,25 @@ fn user_auth_result(err: &RpcError, server: &str, claims_as_tool_error: bool) ->
     } else if !USER_AUTH_CODES.contains(&code) {
         return None;
     }
+    // AIGW-155 (§11, E46): Verbinden-Link für oauth2-user/user-token.
+    let connect = err
+        .data
+        .as_ref()
+        .and_then(|d| d.get("connectUrl"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let text = match &connect {
+        Some(u) => {
+            meta["connectUrl"] = Value::String(u.clone());
+            format!("Für den MCP-Server {server:?} ist eine Anmeldung nötig: {u}")
+        }
+        None => format!(
+            "Anmeldung beim MCP-Server {server:?} nicht möglich: {}",
+            err.message
+        ),
+    };
     Some(json!({
-        "content": [{"type": "text", "text": format!("Anmeldung beim MCP-Server {server:?} nicht möglich: {}", err.message)}],
+        "content": [{"type": "text", "text": text}],
         "isError": true,
         "_meta": {"aigw": meta},
     }))
@@ -1431,6 +1450,15 @@ fn get(st: &Arc<McpState>, server: Option<&str>, headers: &HeaderMap) -> Respons
         Err(res) => return res,
     };
     let servers = McpGateway::granted_servers(&caller.view);
+    // AIGW-155 (§10): `list_changed` einer nutzergebundenen Verbindung nur an Sessions dieser
+    // Identität – Upstream-Identität je freigegebenem Server für diesen Aufrufer.
+    let identities: std::collections::HashMap<String, String> = servers
+        .iter()
+        .filter_map(|s| {
+            let ctx = caller.view.snap.mcp_servers.get(s)?;
+            Some((s.clone(), caller.view.auth_for(ctx).identity))
+        })
+        .collect();
     let mut session_rx = session.subscribe();
     let mut upstream_rx = st.gateway.subscribe();
     let (tx, rx) = mpsc::channel::<Bytes>(16);
@@ -1456,7 +1484,8 @@ fn get(st: &Arc<McpState>, server: Option<&str>, headers: &HeaderMap) -> Respons
                     Err(_) => break,
                 },
                 e = upstream_rx.recv() => match e {
-                    Ok(ev) if servers.contains(&ev.server) => {
+                    Ok(ev) if servers.contains(&ev.server)
+                        && ev.identity.as_ref().is_none_or(|i| identities.get(&ev.server) == Some(i)) => {
                         sse_frame(&Message::notification(ev.kind.changed_method(), None).to_value())
                     }
                     Ok(_) => continue,

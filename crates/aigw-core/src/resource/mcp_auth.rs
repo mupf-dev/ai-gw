@@ -8,8 +8,11 @@
 //! Verfahren der Stufe 2 (geteilt, alle Aufrufer eines Profils handeln mit derselben
 //! Upstream-Identität): `static`, `oauth2-client-credentials` (generisch oder Entra) und
 //! `entra-managed-identity`. Stufe 3 (AIGW-156): `entra-obo` (nutzergebunden, Entra
-//! On-Behalf-Of mit dem eingehenden Entra-Token des Nutzers als Assertion). Geheimnisse sind immer Verweise auf ein `Secret` mit Feld
-//! ([`McpSecretRef`]) – nie Werte. Die Prüfung steht in [`crate::mcp_auth`].
+//! On-Behalf-Of mit dem eingehenden Entra-Token des Nutzers als Assertion). Stufe 4 (AIGW-155):
+//! `oauth2-user` (Authorization Code + PKCE je Nutzer) und `user-token` (eigenes Token des
+//! Nutzers, im Self-Service hinterlegt); die Tokens liegen verschlüsselt im Token-Speicher
+//! (`mcp_user_token`), nie in der Ressource. Geheimnisse sind immer Verweise auf ein `Secret`
+//! mit Feld ([`McpSecretRef`]) – nie Werte. Die Prüfung steht in [`crate::mcp_auth`].
 
 use std::collections::BTreeMap;
 
@@ -122,9 +125,11 @@ pub enum McpClientRegistration {
     /// Vorab registriert (Standard).
     #[default]
     Static,
-    /// Client ID Metadata Document (ab Stufe 4).
+    /// Client ID Metadata Document (nur `oauth2-user`, AIGW-155): Client-ID ist die URL
+    /// `<public_base_url>/.well-known/aigw/mcp-client.json`.
     Cimd,
-    /// Dynamic Client Registration, RFC 7591 (ab Stufe 4, nur per Opt-in).
+    /// Dynamic Client Registration, RFC 7591 (nur `oauth2-user` und nur mit
+    /// `mcp.auth.allow_dynamic_registration`).
     Dcr,
 }
 
@@ -332,8 +337,8 @@ pub struct McpOboAuth {
     /// `api://<entra.clientId>`). Entra tauscht nur Tokens mit `aud` = Gateway-App.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub audiences: Vec<String>,
-    /// Rückfall ohne Entra-Token: `none` (Standard, Fehler `obo_token_required`);
-    /// `oauth2-user:<profil>` folgt mit Stufe 4.
+    /// Rückfall ohne Entra-Token: `none` (Standard, Fehler `obo_token_required`) oder
+    /// `oauth2-user:<profil>` (gespeicherte Verbindung des wirksamen Nutzers, AIGW-155).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback: Option<String>,
     /// Header (Standard `authorization`).
@@ -360,6 +365,80 @@ impl McpOboAuth {
     }
 }
 
+/// Präfix des Rückfalls von `entra-obo` auf ein `oauth2-user`-Profil (Konzept 20 §6.2).
+pub const OBO_FALLBACK_OAUTH2_USER: &str = "oauth2-user:";
+
+impl McpOboAuth {
+    /// Profil des Rückfalls `oauth2-user:<profil>` (sonst `None`).
+    pub fn fallback_profile(&self) -> Option<&str> {
+        self.fallback
+            .as_deref()
+            .and_then(|f| f.strip_prefix(OBO_FALLBACK_OAUTH2_USER))
+    }
+}
+
+/// `oauth2-user` (AIGW-155, Konzept 20 §5.3, §7.1): Der Nutzer verbindet sich im Browser
+/// (Authorization Code + PKCE S256, `state`, RFC 9207 `iss`); das Gateway hält Access- und
+/// Refresh-Token je (Nutzer, Server, Profil) verschlüsselt und erneuert sie automatisch.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpOAuthUserAuth {
+    /// Authorization Server (Standard: Discovery `mcp`, RFC 9728 am Server).
+    #[serde(default)]
+    pub authorization_server: McpAuthorizationServer,
+    /// OAuth-Client des Gateways (`registration`: `static`, `cimd` oder `dcr`).
+    #[serde(default)]
+    pub client: McpOAuthClient,
+    /// Scopes (leer: `scope` aus der Challenge bzw. `scopes_supported` des Servers).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scopes: Vec<String>,
+    /// Resource Indicator (RFC 8707; Standard: URL des Servers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
+    /// Refresh-Token nutzen (Standard `true`; ergänzt `offline_access`, falls angeboten).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<bool>,
+    /// Header (Standard `authorization`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    /// Schema (Standard `Bearer` beim Header `authorization`, sonst `none`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<McpAuthScheme>,
+    /// Zuordenbar an (für Bindungen eingeschränkter Rollen).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignable_to: Vec<Scope>,
+}
+
+impl McpOAuthUserAuth {
+    /// Refresh-Token nutzen?
+    pub fn uses_refresh(&self) -> bool {
+        self.refresh.unwrap_or(true)
+    }
+}
+
+/// `user-token` (AIGW-155, Konzept 20 K4): Der Nutzer hinterlegt im Self-Service sein eigenes
+/// Token (z. B. einen persönlichen Zugangsschlüssel); Admins können es nicht setzen. Gespeichert
+/// wie `oauth2-user`, ohne Refresh.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpUserTokenAuth {
+    /// Hinweis für den Nutzer (Text, optional mit Link), z. B. wo das Token angelegt wird.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+    /// Gültigkeit eines hinterlegten Tokens in Tagen (danach `expired`; Standard: unbegrenzt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_days: Option<u32>,
+    /// Header (Standard `authorization`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    /// Schema (Standard `Bearer` beim Header `authorization`, sonst `none`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<McpAuthScheme>,
+    /// Zuordenbar an (für Bindungen eingeschränkter Rollen).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignable_to: Vec<Scope>,
+}
+
 /// Anmeldeprofil: Verfahren (`method`) und seine Felder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "method")]
@@ -376,6 +455,12 @@ pub enum McpAuth {
     /// Entra On-Behalf-Of mit dem Token des Nutzers (nutzergebunden, AIGW-156).
     #[serde(rename = "entra-obo")]
     EntraObo(Box<McpOboAuth>),
+    /// OAuth je Nutzer (Authorization Code + PKCE, AIGW-155).
+    #[serde(rename = "oauth2-user")]
+    OAuth2User(Box<McpOAuthUserAuth>),
+    /// Eigenes Token des Nutzers (Self-Service, AIGW-155).
+    #[serde(rename = "user-token")]
+    UserToken(McpUserTokenAuth),
 }
 
 impl McpAuth {
@@ -386,12 +471,23 @@ impl McpAuth {
             Self::OAuth2ClientCredentials(_) => "oauth2-client-credentials",
             Self::EntraManagedIdentity(_) => "entra-managed-identity",
             Self::EntraObo(_) => "entra-obo",
+            Self::OAuth2User(_) => "oauth2-user",
+            Self::UserToken(_) => "user-token",
         }
     }
 
     /// Nutzergebundenes Verfahren (Upstream-Identität je wirksamem Nutzer, §10)?
     pub fn is_user_bound(&self) -> bool {
-        matches!(self, Self::EntraObo(_))
+        matches!(
+            self,
+            Self::EntraObo(_) | Self::OAuth2User(_) | Self::UserToken(_)
+        )
+    }
+
+    /// Verfahren mit gespeicherter Verbindung je (Nutzer, Server, Profil) (`oauth2-user`,
+    /// `user-token`; Token-Speicher `mcp_user_token`, AIGW-155)?
+    pub fn is_stored_connection(&self) -> bool {
+        matches!(self, Self::OAuth2User(_) | Self::UserToken(_))
     }
 
     fn common(&self) -> &dyn McpAuthCommon {
@@ -400,6 +496,8 @@ impl McpAuth {
             Self::OAuth2ClientCredentials(a) => a.as_ref(),
             Self::EntraManagedIdentity(a) => a,
             Self::EntraObo(a) => a.as_ref(),
+            Self::OAuth2User(a) => a.as_ref(),
+            Self::UserToken(a) => a,
         }
     }
 
@@ -447,6 +545,11 @@ impl McpAuth {
                 out.extend(a.entra.secret.as_ref().map(|s| ("entra.secret", s)));
                 out.extend(a.entra.password.as_ref().map(|s| ("entra.password", s)));
             }
+            Self::OAuth2User(a) => {
+                out.extend(a.client.secret.as_ref().map(|s| ("client.secret", s)));
+                out.extend(a.client.key.as_ref().map(|s| ("client.key", s)));
+            }
+            Self::UserToken(_) => {}
         }
         out
     }
@@ -460,6 +563,7 @@ impl McpAuth {
             }
             Self::EntraManagedIdentity(_) => true,
             Self::EntraObo(a) => a.entra.credential.is_ambient(),
+            Self::OAuth2User(_) | Self::UserToken(_) => false,
         }
     }
 }
@@ -483,6 +587,8 @@ common_impl!(McpStaticAuth);
 common_impl!(McpClientCredentialsAuth);
 common_impl!(McpManagedIdentityAuth);
 common_impl!(McpOboAuth);
+common_impl!(McpOAuthUserAuth);
+common_impl!(McpUserTokenAuth);
 
 /// Benannte Anmeldeprofile eines Servers (`spec.authProfiles`).
 pub type McpAuthProfiles = BTreeMap<String, McpAuth>;
@@ -533,8 +639,28 @@ mod tests {
             unreachable!()
         };
         assert_eq!(o.accepted_audiences(), ["gw", "api://gw"]);
-        let unknown = json!({"method": "oauth2-user"});
+        let unknown = json!({"method": "oauth2-magic"});
         assert!(serde_json::from_value::<McpAuth>(unknown).is_err());
+        let user: McpAuth = serde_json::from_value(json!({
+            "method": "oauth2-user",
+            "client": {"clientId": "Iv1.abc", "secret": {"name": "gh-app", "field": "clientSecret"}},
+            "scopes": ["repo"]
+        }))
+        .unwrap();
+        assert!(user.is_user_bound() && user.is_stored_connection());
+        assert_eq!(user.secret_refs().len(), 1);
+        let McpAuth::OAuth2User(u) = &user else {
+            unreachable!()
+        };
+        assert_eq!(u.authorization_server.discovery, McpDiscovery::Mcp);
+        assert!(u.uses_refresh());
+        let pat: McpAuth = serde_json::from_value(json!({
+            "method": "user-token", "header": "x-api-key", "help": "PAT anlegen", "expiresDays": 90
+        }))
+        .unwrap();
+        assert!(pat.is_stored_connection());
+        assert_eq!(pat.effective_scheme(), McpAuthScheme::None);
+        assert!(pat.secret_refs().is_empty());
         let mi: McpAuth = serde_json::from_value(json!({
             "method": "entra-managed-identity", "scope": "api://x/.default"
         }))

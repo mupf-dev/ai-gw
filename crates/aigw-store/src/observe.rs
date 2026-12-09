@@ -161,6 +161,30 @@ pub struct RequestLogRow {
     /// Lauf (Laufkennung, AIGW-129).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
+    /// Upstream-Anmeldung eines MCP-Tool-Aufrufs (AIGW-155, Konzept 20 §15; Spalte
+    /// `request_log.mcp_auth`) – nie Tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_auth: Option<McpAuthRow>,
+}
+
+/// Upstream-Anmeldung eines MCP-Tool-Aufrufs im Request-Log (AIGW-155).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct McpAuthRow {
+    /// Verfahren (`static`, `oauth2-client-credentials`, `entra-managed-identity`, `entra-obo`,
+    /// `oauth2-user`, `user-token`, `none`).
+    pub method: String,
+    /// Profil.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Bindung.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
+    /// Art der Upstream-Identität (`shared`, `obo`, `user`).
+    pub identity: String,
+    /// Wirksamer Nutzer (nur für `admin`/`auditor` sichtbar).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
 }
 
 /// Erkennungen eines Guardrail-Plugins in einer Anfrage (Spalte `request_log.guardrails`,
@@ -360,7 +384,7 @@ impl RollupCounts {
     }
 }
 
-pub(crate) const REQUEST_LOG_COLUMNS: [&str; 35] = [
+pub(crate) const REQUEST_LOG_COLUMNS: [&str; 36] = [
     "id",
     "at",
     "endpoint",
@@ -396,6 +420,7 @@ pub(crate) const REQUEST_LOG_COLUMNS: [&str; 35] = [
     "guardrails",
     "workload",
     "run_id",
+    "mcp_auth",
 ];
 
 pub(crate) const ROLLUP_KEY_COLUMNS: [&str; 7] = [
@@ -465,7 +490,7 @@ fn insert_sql(backend: Backend, table: &str, cols: &[&str], rows: usize) -> Stri
 
 impl RequestLogRow {
     /// Werte in Spaltenreihenfolge von [`REQUEST_LOG_COLUMNS`].
-    fn vals(&self) -> Result<[Val; 35], StoreError> {
+    fn vals(&self) -> Result<[Val; 36], StoreError> {
         let id = |s: Option<&str>, what: &str| Val::uuid_text(s, what);
         Ok([
             id(Some(&self.id), "request_log.id")?,
@@ -518,6 +543,7 @@ impl RequestLogRow {
                     .transpose()?,
             ),
             Val::uuid_text(self.run_id.as_deref(), "request_log.run_id")?,
+            Val::Json(self.mcp_auth.as_ref().map(serde_json::to_value).transpose()?),
         ])
     }
 }
@@ -884,6 +910,10 @@ pub(crate) fn request_log_from_row(row: &DbRow) -> Result<RequestLogRow, StoreEr
             _ => None,
         },
         run_id: row.opt_uuid_text("run_id")?,
+        mcp_auth: match row.opt_json_value("mcp_auth")? {
+            Some(v) if !v.is_null() => serde_json::from_value(v).ok(),
+            _ => None,
+        },
     })
 }
 

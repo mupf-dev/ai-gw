@@ -733,6 +733,10 @@ pub struct RequestLogItem {
     /// Lauf (Laufkennung, AIGW-129).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_id: Option<String>,
+    /// Upstream-Anmeldung eines MCP-Tool-Aufrufs (AIGW-155): Verfahren, Profil, Bindung, Art;
+    /// den wirksamen Nutzer sehen nur `admin` und `auditor`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp_auth: Option<aigw_store::observe::McpAuthRow>,
     /// Anzahl Upstream-Versuche (Retries, Fallbacks).
     pub attempt_count: usize,
     /// Payload gespeichert (lesbar nur mit `admin`/`auditor`).
@@ -1737,6 +1741,12 @@ pub(crate) fn item(
             w
         }),
         run_id: row.run_id,
+        mcp_auth: row.mcp_auth.map(|mut a| {
+            if !show_ip {
+                a.user = None;
+            }
+            a
+        }),
     }
 }
 

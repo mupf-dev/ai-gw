@@ -29,6 +29,7 @@ mod httpc;
 pub mod jsonrpc;
 pub mod protocol;
 pub mod session;
+pub mod user_tokens;
 
 pub use auth::{AuthCaller, AuthChoice, AuthMetrics, AuthOrigin, DelegatedToken};
 pub use builtin::{Builtins, CallCtx};
@@ -38,3 +39,4 @@ pub use grants::{Access, Caller, GrantRole, ToolExplanation, role_of};
 pub use httpc::HttpClient;
 pub use jsonrpc::{Message, RequestId, RpcError};
 pub use session::{Scope, Session, SessionLimits, SessionOwner, Sessions};
+pub use user_tokens::{UserAccess, UserTokenError, UserTokenProvider, UserTokenRequest};

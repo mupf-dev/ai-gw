@@ -43,6 +43,7 @@ pub mod deployments;
 pub mod gitops;
 pub mod guardrail_profiles;
 pub mod mcp;
+pub mod mcp_connections;
 pub mod mcp_status;
 pub mod oidc;
 pub mod playground;
@@ -137,6 +138,10 @@ pub struct AdminState {
     pub(crate) startup: Arc<startup_config::StartupAdmin>,
     /// Erlaubte Token-Ziele der Gateway-Identität (`mcp.auth.token_targets`, AIGW-154/E47).
     pub(crate) mcp_token_targets: Arc<[aigw_core::config::McpTokenTarget]>,
+    /// `mcp.auth.allow_dynamic_registration` (AIGW-155): `client.registration: dcr` erlaubt.
+    pub(crate) mcp_allow_dcr: bool,
+    /// Verbindungen je Nutzer (AIGW-155; ohne: `404` auf die Verbindungs-Routen).
+    pub(crate) mcp_connections: Option<Arc<mcp_connections::McpConnections>>,
 }
 
 /// Empfänger von Ereignissen (Webhook): Ereignisname, Daten.
@@ -211,6 +216,8 @@ impl AdminState {
             webhook_tester: None,
             startup: Arc::default(),
             mcp_token_targets: Arc::from(Vec::new()),
+            mcp_allow_dcr: false,
+            mcp_connections: None,
         }
     }
 
@@ -222,6 +229,22 @@ impl AdminState {
         targets: Vec<aigw_core::config::McpTokenTarget>,
     ) -> Self {
         self.mcp_token_targets = Arc::from(targets);
+        self
+    }
+
+    /// `mcp.auth.allow_dynamic_registration` (AIGW-155): Profile mit `client.registration: dcr`
+    /// sonst `422`.
+    #[must_use]
+    pub fn with_mcp_dynamic_registration(mut self, allow: bool) -> Self {
+        self.mcp_allow_dcr = allow;
+        self
+    }
+
+    /// Verbindungen je Nutzer (`oauth2-user`, `user-token`; AIGW-155): Verbinden-Flow,
+    /// Self-Service und Admin-Sicht. Derselbe Dienst ist der Token-Speicher der Datenebene.
+    #[must_use]
+    pub fn with_mcp_connections(mut self, svc: Arc<mcp_connections::McpConnections>) -> Self {
+        self.mcp_connections = Some(svc);
         self
     }
 
@@ -406,6 +429,8 @@ impl AdminState {
             webhook_tester: None,
             startup: Arc::default(),
             mcp_token_targets: Arc::from(Vec::new()),
+            mcp_allow_dcr: false,
+            mcp_connections: None,
         })
     }
 
@@ -466,6 +491,7 @@ pub fn router_with(state: AdminState) -> Router {
         .merge(prices::router())
         .merge(price_suggestions::router())
         .merge(mcp::router())
+        .merge(mcp_connections::router())
         .merge(plugin_bindings::router())
         .merge(tools::router())
         .merge(runtime_settings::router())
@@ -484,6 +510,7 @@ pub fn router_with(state: AdminState) -> Router {
         ));
     let api = protected
         .merge(session::public_router())
+        .merge(mcp_connections::public_router())
         .with_state(state)
         .layer(axum::middleware::map_response(security_headers));
     router().merge(api)

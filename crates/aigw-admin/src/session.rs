@@ -186,6 +186,9 @@ pub struct LoginService {
     pub(crate) link_by_email: bool,
     pub(crate) end_session: bool,
     pub(crate) post_logout_redirect: String,
+    /// Self-Service (AIGW-155, K11): bekannte Nutzer ohne Rolle dürfen sich anmelden (Recht
+    /// `self`: nur eigene MCP-Verbindungen).
+    pub(crate) self_service: bool,
 }
 
 /// Ursprung (`scheme://host[:port]`) einer URL.
@@ -234,6 +237,7 @@ impl LoginService {
             link_by_email: oidc.link_by_email,
             end_session: oidc.end_session,
             post_logout_redirect,
+            self_service: oidc.self_service,
         })
     }
 }
@@ -572,7 +576,9 @@ async fn complete_login(
     )
     .await?;
     let roles = effective_roles(&user.spec, &claims.groups, &svc.group_roles);
-    if roles.is_empty() {
+    // AIGW-155 (K11/E42): Self-Service – bekannter Nutzer ohne Rolle erhält nur das Recht
+    // `self` (eigene MCP-Verbindungen); jede andere Route antwortet mit 403.
+    if roles.is_empty() && !svc.self_service {
         return Err(LoginFailure {
             user: Some(user.metadata.name.clone()),
             ..fail(

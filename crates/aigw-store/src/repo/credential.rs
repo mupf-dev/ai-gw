@@ -374,7 +374,10 @@ impl Store {
         keyring: &Keyring,
     ) -> Result<usize, StoreError> {
         let n = self.rotate_provider_credentials(actor, keyring).await?;
-        Ok(n + self.rotate_secrets(actor, keyring).await?)
+        let n = n + self.rotate_secrets(actor, keyring).await?;
+        // AIGW-155: Nutzer-Tokens der MCP-Upstream-Anmeldung und registrierte OAuth-Clients.
+        let tokens = usize::try_from(self.rotate_mcp_tokens(keyring).await?).unwrap_or(usize::MAX);
+        Ok(n.saturating_add(tokens))
     }
 
     async fn rotate_provider_credentials(

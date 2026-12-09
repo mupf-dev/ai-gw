@@ -197,6 +197,7 @@ async fn check_server_auth(
     };
     aigw_core::mcp_auth::check_server_token_targets(&st.mcp_token_targets, spec)
         .map_err(invalid)?;
+    aigw_core::mcp_auth::check_server_registration(st.mcp_allow_dcr, spec).map_err(invalid)?;
     if spec.auth.is_some() || !spec.auth_profiles.is_empty() {
         let secrets: HashMap<String, Vec<String>> = st
             .store
@@ -928,6 +929,13 @@ pub struct McpEffectiveAuth {
     /// Ausgewerteter Nutzer (`?user=`, nur bei nutzergebundenen Verfahren).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    /// Zustand der Verbindung des Nutzers (`oauth2-user`/`user-token`, AIGW-155):
+    /// `connected`, `expired`, `revoked`, `needs-consent` bzw. `not-connected` – ohne Token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection: Option<crate::mcp_connections::McpConnectionState>,
+    /// Profil des `entra-obo`, von dem auf `oauth2-user` zurückgefallen wird (AIGW-155).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback_from: Option<String>,
     /// Anwendbare Bindungen (api-key > team > organization).
     pub bindings: Vec<McpEffectiveBinding>,
 }
@@ -1009,6 +1017,8 @@ fn effective_auth(
         error: choice.error.clone(),
         user_bound: choice.user_bound,
         user: None,
+        connection: None,
+        fallback_from: choice.fallback_from.clone(),
         bindings: applicable.into_iter().map(|(_, b)| b).collect(),
     }
 }
@@ -1019,12 +1029,14 @@ fn effective_auth(
 /// (`obo_token_required`).
 fn with_user(mut auth: McpEffectiveAuth, user: Option<&str>) -> McpEffectiveAuth {
     if let (true, Some(u)) = (auth.user_bound, user) {
-        if auth.error_code.as_deref() == Some("obo_token_required") {
-            auth.error = None;
-            auth.error_code = None;
-        }
-        if auth.error.is_none() {
-            auth.identity = format!("{}#obo:{u}", auth.identity);
+        if auth.method == "entra-obo" {
+            if auth.error_code.as_deref() == Some("obo_token_required") {
+                auth.error = None;
+                auth.error_code = None;
+            }
+            if auth.error.is_none() {
+                auth.identity = format!("{}#obo:{u}", auth.identity);
+            }
         }
         auth.user = Some(u.to_owned());
     }
@@ -1155,6 +1167,27 @@ pub(crate) async fn effective_mcp_server(
         ),
         q.user.as_deref(),
     );
+    let mut auth = auth;
+    // AIGW-155: Zustand der gespeicherten Verbindung des Nutzers (nur Metadaten).
+    if let (Some(u), Some(profile), "oauth2-user" | "user-token") =
+        (q.user.as_deref(), auth.profile.clone(), auth.method.as_str())
+    {
+        let rows = st
+            .store
+            .list_mcp_user_tokens(&aigw_store::mcp_tokens::McpUserTokenQuery {
+                user: Some(u.to_owned()),
+                server: Some(name.clone()),
+                status: None,
+            })
+            .await?;
+        auth.connection = Some(
+            rows.iter()
+                .find(|r| r.profile == profile)
+                .map_or(crate::mcp_connections::McpConnectionState::NotConnected, |r| {
+                    r.status.into()
+                }),
+        );
+    }
     let body = McpEffective {
         server_allowed: access.server_allowed(&name),
         require_run: access.requires_run(&name),
@@ -1329,6 +1362,8 @@ async fn check_binding(
         let fields = |n: &str| secrets.get(n).cloned();
         aigw_core::mcp_auth::check_secret_fields("auth", a, &fields).map_err(Problem::invalid)?;
         aigw_core::mcp_auth::check_token_target(&st.mcp_token_targets, "auth", &server.spec.url, a)
+            .map_err(Problem::invalid)?;
+        aigw_core::mcp_auth::check_registration(st.mcp_allow_dcr, "auth", a)
             .map_err(Problem::invalid)?;
     }
     // Je (Server, Ebene, Ziel) höchstens eine Bindung (§6.2).

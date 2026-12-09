@@ -97,6 +97,8 @@ pub struct ApplyOptions {
     /// Erlaubte Token-Ziele für MCP-Profile mit der Identität des Gateways
     /// (`mcp.auth.token_targets`, AIGW-154/E47). Leer: solche Profile sind ein Fehler.
     pub mcp_token_targets: Vec<aigw_core::config::McpTokenTarget>,
+    /// `mcp.auth.allow_dynamic_registration` (AIGW-155): `client.registration: dcr` erlaubt.
+    pub mcp_allow_dynamic_registration: bool,
 }
 
 impl Default for ApplyOptions {
@@ -112,6 +114,7 @@ impl Default for ApplyOptions {
             plugin_bindings: None,
             manage_users: true,
             mcp_token_targets: Vec::new(),
+            mcp_allow_dynamic_registration: false,
         }
     }
 }

@@ -613,18 +613,27 @@ impl Store {
     /// [`Store::subscribe_approval_signals`] weiter. Eigene Verbindung, Neuaufbau mit Backoff;
     /// während eines Ausfalls wecken die Fallback-Abfragen der Wartenden. `None` bei SQLite.
     pub fn spawn_approval_listener(&self) -> Option<tokio::task::JoinHandle<()>> {
+        self.spawn_signal_listener(SIGNAL_CHANNEL, std::sync::Arc::clone(&self.approval_signals))
+    }
+
+    /// Lauscht (nur Postgres) auf `NOTIFY <channel>` (Nutzlast: UUID) und gibt die IDs an
+    /// `signals` weiter. Eigene Verbindung, Neuaufbau mit Backoff. `None` bei SQLite.
+    pub(crate) fn spawn_signal_listener(
+        &self,
+        channel: &'static str,
+        signals: std::sync::Arc<tokio::sync::broadcast::Sender<Id>>,
+    ) -> Option<tokio::task::JoinHandle<()>> {
         let crate::db::Pool::Postgres(pool) = &self.pool else {
             return None;
         };
         let listen_pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(1)
             .connect_lazy_with(pool.connect_options().as_ref().clone());
-        let signals = std::sync::Arc::clone(&self.approval_signals);
         Some(tokio::spawn(async move {
             let mut backoff = std::time::Duration::from_millis(250);
             loop {
                 match sqlx::postgres::PgListener::connect_with(&listen_pool).await {
-                    Ok(mut l) => match l.listen(SIGNAL_CHANNEL).await {
+                    Ok(mut l) => match l.listen(channel).await {
                         Ok(()) => {
                             backoff = std::time::Duration::from_millis(250);
                             loop {
@@ -636,22 +645,23 @@ impl Store {
                                     }
                                     Ok(None) => {
                                         tracing::warn!(
-                                            "LISTEN {SIGNAL_CHANNEL}: Verbindung verloren, verbinde neu"
+                                            channel,
+                                            "LISTEN: Verbindung verloren, verbinde neu"
                                         );
                                     }
                                     Err(e) => {
-                                        tracing::warn!(error = %e, "LISTEN {SIGNAL_CHANNEL} fehlgeschlagen");
+                                        tracing::warn!(channel, error = %e, "LISTEN fehlgeschlagen");
                                         break;
                                     }
                                 }
                             }
                         }
                         Err(e) => {
-                            tracing::warn!(error = %e, "LISTEN {SIGNAL_CHANNEL} fehlgeschlagen");
+                            tracing::warn!(channel, error = %e, "LISTEN fehlgeschlagen");
                         }
                     },
                     Err(e) => {
-                        tracing::warn!(error = %e, "Listener-Verbindung für Freigaben fehlgeschlagen");
+                        tracing::warn!(channel, error = %e, "Listener-Verbindung fehlgeschlagen");
                     }
                 }
                 tokio::time::sleep(backoff).await;

@@ -982,6 +982,12 @@ fn check_rules(
                             )
                         })
                         .and_then(|()| {
+                            aigw_core::mcp_auth::check_server_registration(
+                                opts.mcp_allow_dynamic_registration,
+                                s,
+                            )
+                        })
+                        .and_then(|()| {
                             // Existenz prüft check_refs; hier: liefert das Ziel das Token-Feld?
                             let target = match (&s.credential, &s.secret) {
                                 (Some(c), _) => fields(ResourceKind::ProviderCredential, c),
@@ -1020,6 +1026,13 @@ fn check_rules(
                                             &opts.mcp_token_targets,
                                             "spec.auth",
                                             &server.url,
+                                            a,
+                                        )
+                                    })
+                                    .and_then(|()| {
+                                        aigw_core::mcp_auth::check_registration(
+                                            opts.mcp_allow_dynamic_registration,
+                                            "spec.auth",
                                             a,
                                         )
                                     })

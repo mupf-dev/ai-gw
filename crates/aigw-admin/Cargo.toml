@@ -18,6 +18,7 @@ aigw-core.workspace = true
 aigw-jwt.workspace = true
 # Auswertung der MCP-Freigaben für „Wirksam für …“ (AIGW-153).
 aigw-mcp.workspace = true
+aigw-oauth.workspace = true
 aigw-outbound.workspace = true
 aigw-plugins.workspace = true
 aigw-proxy.workspace = true
