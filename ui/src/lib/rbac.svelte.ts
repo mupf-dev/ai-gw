@@ -72,3 +72,11 @@ export function canWriteKey(team: string | null | undefined, organization: strin
   if (!team) return organization ? canWrite({ kind: 'in-organization', organization }) : canWrite({ kind: 'global' });
   return canWrite({ kind: 'in-team', organization: organization ?? '', team });
 }
+
+/**
+ * Self-Service (AIGW-155, Recht `self`): angemeldeter Nutzer (Browser-Session) ohne wirksame Rolle – sieht nur „Meine
+ * Verbindungen“ (`admin.auth.oidc.self_service`).
+ */
+export const isSelfServiceOnly = () => !!auth.session && auth.session.method === 'session' && auth.session.roles.length === 0;
+/** Darf „Meine Verbindungen“ nutzen (nur Browser-Sessions eines Nutzers bzw. Mock-Modus). */
+export const hasOwnConnections = () => (auth.session ? auth.session.method === 'session' : isMock());

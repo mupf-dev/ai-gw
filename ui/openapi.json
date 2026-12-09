@@ -5427,6 +5427,137 @@
         ]
       }
     },
+    "/admin/api/v1/mcp-connections": {
+      "get": {
+        "tags": [
+          "mcp-connections"
+        ],
+        "summary": "Alle Verbindungen (Metadaten; globaler `admin`, `auditor`).",
+        "operationId": "list_connections",
+        "parameters": [
+          {
+            "name": "server",
+            "in": "query",
+            "description": "Server.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "description": "Nutzer.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Zustand (`connected`, `expired`, `revoked`, `needs-consent`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verbindungen (ohne Tokens)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpConnectionList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ungültiger Filter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Nur globaler admin bzw. auditor",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/mcp-connections/{id}": {
+      "delete": {
+        "tags": [
+          "mcp-connections"
+        ],
+        "summary": "Verbindung eines Nutzers widerrufen (globaler `admin`; Zustand `revoked`, Widerruf beim\nAuthorization Server). Admins können Verbindungen nie anlegen oder Tokens setzen.",
+        "operationId": "revoke_connection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID der Verbindung",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Widerrufen"
+          },
+          "403": {
+            "description": "Nur globaler admin",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unbekannt",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/admin/api/v1/mcp-credential-bindings": {
       "get": {
         "tags": [
@@ -7078,6 +7209,87 @@
         ]
       }
     },
+    "/admin/api/v1/mcp-servers/{name}/auth:discover": {
+      "post": {
+        "tags": [
+          "mcp-servers"
+        ],
+        "summary": "Discovery-Vorschau (§5.4, §13): RFC 9728 am Server (Challenge, dann well-known), RFC 8414\nbzw. OIDC am Authorization Server – ohne Speichern (globaler `admin`).",
+        "operationId": "discover",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Optional: Issuer",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpDiscoverInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ergebnis der Discovery",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpDiscoveryPreview"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Nur globaler admin",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Server unbekannt",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Discovery fehlgeschlagen (Code in detail)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/admin/api/v1/mcp-servers/{name}/effective": {
       "get": {
         "tags": [
@@ -7238,6 +7450,190 @@
           {
             "bearer": []
           },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/me/mcp-connections": {
+      "get": {
+        "tags": [
+          "mcp-connections"
+        ],
+        "summary": "Eigene Verbindungen und verbindbare Server (Recht `self`).",
+        "operationId": "my_connections",
+        "responses": {
+          "200": {
+            "description": "Eigene Verbindungen (ohne Tokens)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyMcpConnectionList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Keine Browser-Session eines Nutzers",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/me/mcp-connections/{server}": {
+      "delete": {
+        "tags": [
+          "mcp-connections"
+        ],
+        "summary": "Eigene Verbindung trennen (Widerruf beim Authorization Server nach RFC 7009, dann löschen).",
+        "operationId": "delete_my_connection",
+        "parameters": [
+          {
+            "name": "server",
+            "in": "path",
+            "description": "MCP-Server",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "profile",
+            "in": "query",
+            "description": "Profil (Standard `default`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Getrennt"
+          },
+          "403": {
+            "description": "Keine Browser-Session eines Nutzers",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Keine Verbindung",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/me/mcp-connections/{server}/token": {
+      "put": {
+        "tags": [
+          "mcp-connections"
+        ],
+        "summary": "Eigenes Token hinterlegen (`user-token`; nur schreibbar, Admins können es nicht setzen).",
+        "operationId": "put_my_token",
+        "parameters": [
+          {
+            "name": "server",
+            "in": "path",
+            "description": "MCP-Server",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "profile",
+            "in": "query",
+            "description": "Profil (Standard `default`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserTokenInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Gespeichert"
+          },
+          "403": {
+            "description": "Keine Browser-Session eines Nutzers",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Server oder user-token-Profil unbekannt",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Token leer oder zu lang",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
           {
             "session": []
           }
@@ -16385,6 +16781,107 @@
           }
         ]
       }
+    },
+    "/admin/auth/mcp/callback": {
+      "get": {
+        "tags": [
+          "mcp-connections"
+        ],
+        "summary": "OAuth-Callback des Verbinden-Flows (§7.1).",
+        "operationId": "callback",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "description": "Autorisierungscode.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "`state`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "iss",
+            "in": "query",
+            "description": "Issuer (RFC 9207).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "description": "Fehlercode des Authorization Servers.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Verbunden (weiter zu `/admin/connections?connected=<server>`) bzw. Fehler (`?connect_error=<code>`)"
+          }
+        }
+      }
+    },
+    "/admin/connect/{server}": {
+      "get": {
+        "tags": [
+          "mcp-connections"
+        ],
+        "summary": "Browser-Einstieg „Verbinden“ (§7.1): Session nötig (sonst Login und zurück), dann\nWeiterleitung zum Authorization Server (`oauth2-user`) bzw. zur Eingabeseite (`user-token`).",
+        "operationId": "connect",
+        "parameters": [
+          {
+            "name": "server",
+            "in": "path",
+            "description": "MCP-Server",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "profile",
+            "in": "query",
+            "description": "Profil (Standard `default`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Weiter zum Login, zum Authorization Server (setzt das Cookie `__Host-aigw-mcp-connect`) bzw. zur Seite „Meine Verbindungen“"
+          },
+          "403": {
+            "description": "Keine Browser-Session eines Nutzers",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -20136,6 +20633,52 @@
               }
             ],
             "description": "Entra On-Behalf-Of mit dem Token des Nutzers (nutzergebunden, AIGW-156)."
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/McpOAuthUserAuth",
+                "description": "OAuth je Nutzer (Authorization Code + PKCE, AIGW-155)."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "method"
+                ],
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "oauth2-user"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "OAuth je Nutzer (Authorization Code + PKCE, AIGW-155)."
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/McpUserTokenAuth",
+                "description": "Eigenes Token des Nutzers (Self-Service, AIGW-155)."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "method"
+                ],
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "user-token"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "Eigenes Token des Nutzers (Self-Service, AIGW-155)."
           }
         ],
         "description": "Anmeldeprofil: Verfahren (`method`) und seine Felder."
@@ -20149,6 +20692,45 @@
           "legacy",
           "none"
         ]
+      },
+      "McpAuthRow": {
+        "type": "object",
+        "description": "Upstream-Anmeldung eines MCP-Tool-Aufrufs im Request-Log (AIGW-155).",
+        "required": [
+          "method",
+          "identity"
+        ],
+        "properties": {
+          "binding": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bindung."
+          },
+          "identity": {
+            "type": "string",
+            "description": "Art der Upstream-Identität (`shared`, `obo`, `user`)."
+          },
+          "method": {
+            "type": "string",
+            "description": "Verfahren (`static`, `oauth2-client-credentials`, `entra-managed-identity`, `entra-obo`,\n`oauth2-user`, `user-token`, `none`)."
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Profil."
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Wirksamer Nutzer (nur für `admin`/`auditor` sichtbar)."
+          }
+        }
       },
       "McpAuthScheme": {
         "type": "string",
@@ -20295,6 +20877,121 @@
           "dcr"
         ]
       },
+      "McpConnectionInfo": {
+        "type": "object",
+        "description": "Verbindung aus Sicht eines Admins (Metadaten, nie Tokens).",
+        "required": [
+          "id",
+          "user",
+          "server",
+          "profile",
+          "method",
+          "status",
+          "refreshable",
+          "failures"
+        ],
+        "properties": {
+          "accessExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ablauf des Access-Tokens."
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Angelegt."
+          },
+          "failures": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Aufeinanderfolgende Fehlschläge der Erneuerung."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "ID."
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Issuer."
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Letzter Fehler (Code)."
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Zuletzt genutzt."
+          },
+          "method": {
+            "type": "string",
+            "description": "Verfahren."
+          },
+          "profile": {
+            "type": "string",
+            "description": "Profil."
+          },
+          "refreshable": {
+            "type": "boolean",
+            "description": "Refresh-Token vorhanden."
+          },
+          "scopes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Scopes."
+          },
+          "server": {
+            "type": "string",
+            "description": "MCP-Server."
+          },
+          "status": {
+            "$ref": "#/components/schemas/McpConnectionState",
+            "description": "Zustand."
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Zuletzt geändert (z. B. Refresh)."
+          },
+          "user": {
+            "type": "string",
+            "description": "Nutzer."
+          }
+        }
+      },
+      "McpConnectionList": {
+        "type": "object",
+        "description": "Liste der Verbindungen (Admin).",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpConnectionInfo"
+            },
+            "description": "Verbindungen."
+          }
+        }
+      },
       "McpConnectionState": {
         "type": "string",
         "description": "Verbindungszustand eines Servers.",
@@ -20408,6 +21105,20 @@
         },
         "additionalProperties": false
       },
+      "McpDiscoverInput": {
+        "type": "object",
+        "description": "Parameter der Discovery-Vorschau.",
+        "properties": {
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Issuer (optional, muss in `authorization_servers` stehen)."
+          }
+        },
+        "additionalProperties": false
+      },
       "McpDiscovery": {
         "type": "string",
         "description": "Discovery des Authorization Servers.",
@@ -20416,6 +21127,72 @@
           "issuer",
           "none"
         ]
+      },
+      "McpDiscoveryPreview": {
+        "type": "object",
+        "description": "Ergebnis der Discovery-Vorschau.",
+        "required": [
+          "issuer",
+          "tokenEndpoint",
+          "pkceS256",
+          "cimdSupported",
+          "issParameterSupported",
+          "scopes",
+          "suggestedAuthorizationServer"
+        ],
+        "properties": {
+          "authorizationEndpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Authorization-Endpunkt."
+          },
+          "cimdSupported": {
+            "type": "boolean",
+            "description": "Client ID Metadata Documents unterstützt."
+          },
+          "issParameterSupported": {
+            "type": "boolean",
+            "description": "`iss` in der Antwort (RFC 9207)."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "Issuer des Authorization Servers."
+          },
+          "pkceS256": {
+            "type": "boolean",
+            "description": "PKCE S256 angeboten."
+          },
+          "registrationEndpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Registrierungs-Endpunkt (RFC 7591)."
+          },
+          "revocationEndpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Revocation-Endpunkt (RFC 7009)."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Scopes aus der Challenge des Servers bzw. `scopes_supported` (RFC 9728)."
+          },
+          "suggestedAuthorizationServer": {
+            "description": "Vorschlag für `authorizationServer` (Configuration as Code: Ergebnis festschreiben)."
+          },
+          "tokenEndpoint": {
+            "type": "string",
+            "description": "Token-Endpunkt."
+          }
+        }
       },
       "McpEffective": {
         "type": "object",
@@ -20503,6 +21280,17 @@
             },
             "description": "Anwendbare Bindungen (api-key > team > organization)."
           },
+          "connection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpConnectionState",
+                "description": "Zustand der Verbindung des Nutzers (`oauth2-user`/`user-token`, AIGW-155):\n`connected`, `expired`, `revoked`, `needs-consent` bzw. `not-connected` – ohne Token."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "error": {
             "type": [
               "string",
@@ -20516,6 +21304,13 @@
               "null"
             ],
             "description": "Code des Fehlers (`auth_misconfigured`, `obo_token_required` …; AIGW-156)."
+          },
+          "fallbackFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Profil des `entra-obo`, von dem auf `oauth2-user` zurückgefallen wird (AIGW-155)."
           },
           "identity": {
             "type": "string",
@@ -21018,6 +21813,67 @@
         },
         "additionalProperties": false
       },
+      "McpOAuthUserAuth": {
+        "type": "object",
+        "description": "`oauth2-user` (AIGW-155, Konzept 20 §5.3, §7.1): Der Nutzer verbindet sich im Browser\n(Authorization Code + PKCE S256, `state`, RFC 9207 `iss`); das Gateway hält Access- und\nRefresh-Token je (Nutzer, Server, Profil) verschlüsselt und erneuert sie automatisch.",
+        "properties": {
+          "assignableTo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "description": "Zuordenbar an (für Bindungen eingeschränkter Rollen)."
+          },
+          "authorizationServer": {
+            "$ref": "#/components/schemas/McpAuthorizationServer",
+            "description": "Authorization Server (Standard: Discovery `mcp`, RFC 9728 am Server)."
+          },
+          "client": {
+            "$ref": "#/components/schemas/McpOAuthClient",
+            "description": "OAuth-Client des Gateways (`registration`: `static`, `cimd` oder `dcr`)."
+          },
+          "header": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Header (Standard `authorization`)."
+          },
+          "refresh": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Refresh-Token nutzen (Standard `true`; ergänzt `offline_access`, falls angeboten)."
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Resource Indicator (RFC 8707; Standard: URL des Servers)."
+          },
+          "scheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpAuthScheme",
+                "description": "Schema (Standard `Bearer` beim Header `authorization`, sonst `none`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Scopes (leer: `scope` aus der Challenge bzw. `scopes_supported` des Servers)."
+          }
+        },
+        "additionalProperties": false
+      },
       "McpOboAuth": {
         "type": "object",
         "description": "`entra-obo` (AIGW-156, Konzept 20 §5.3, §7.2): Das Gateway tauscht das **eingehende**\nEntra-Token des Nutzers (Aussteller `issuer` aus `auth.jwt.issuers`, `idtyp=user`,\n`aud` = Gateway-App) per On-Behalf-Of gegen ein Token für `scopes`. Das Eingangstoken wird\nnie weitergereicht; `scopes` müssen in `mcp.auth.token_targets` für den Host des Servers\nstehen (E47).",
@@ -21050,7 +21906,7 @@
               "string",
               "null"
             ],
-            "description": "Rückfall ohne Entra-Token: `none` (Standard, Fehler `obo_token_required`);\n`oauth2-user:<profil>` folgt mit Stufe 4."
+            "description": "Rückfall ohne Entra-Token: `none` (Standard, Fehler `obo_token_required`) oder\n`oauth2-user:<profil>` (gespeicherte Verbindung des wirksamen Nutzers, AIGW-155)."
           },
           "header": {
             "type": [
@@ -21347,6 +22203,54 @@
           "builtin"
         ]
       },
+      "McpUserTokenAuth": {
+        "type": "object",
+        "description": "`user-token` (AIGW-155, Konzept 20 K4): Der Nutzer hinterlegt im Self-Service sein eigenes\nToken (z. B. einen persönlichen Zugangsschlüssel); Admins können es nicht setzen. Gespeichert\nwie `oauth2-user`, ohne Refresh.",
+        "properties": {
+          "assignableTo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "description": "Zuordenbar an (für Bindungen eingeschränkter Rollen)."
+          },
+          "expiresDays": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Gültigkeit eines hinterlegten Tokens in Tagen (danach `expired`; Standard: unbegrenzt).",
+            "minimum": 0
+          },
+          "header": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Header (Standard `authorization`)."
+          },
+          "help": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hinweis für den Nutzer (Text, optional mit Link), z. B. wo das Token angelegt wird."
+          },
+          "scheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpAuthScheme",
+                "description": "Schema (Standard `Bearer` beim Header `authorization`, sonst `none`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "Metric": {
         "type": "string",
         "description": "Kennzahl.",
@@ -21482,6 +22386,102 @@
           }
         },
         "additionalProperties": false
+      },
+      "MyMcpConnection": {
+        "type": "object",
+        "description": "Eigene Verbindung (bzw. möglicher Server) – ohne Tokens.",
+        "required": [
+          "server",
+          "profile",
+          "method",
+          "status",
+          "connectUrl"
+        ],
+        "properties": {
+          "accessExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ablauf des Access-Tokens (RFC 3339)."
+          },
+          "connectUrl": {
+            "type": "string",
+            "description": "Verbinden-Link (Browser)."
+          },
+          "connectedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Verbunden seit (RFC 3339)."
+          },
+          "help": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Hinweis des Profils (`user-token`)."
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Issuer des Authorization Servers."
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Zuletzt genutzt (RFC 3339)."
+          },
+          "method": {
+            "type": "string",
+            "description": "Verfahren (`oauth2-user`, `user-token`)."
+          },
+          "profile": {
+            "type": "string",
+            "description": "Profil (`default` = `spec.auth`)."
+          },
+          "scopes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Erteilte Scopes."
+          },
+          "server": {
+            "type": "string",
+            "description": "MCP-Server."
+          },
+          "status": {
+            "$ref": "#/components/schemas/McpConnectionState",
+            "description": "Zustand."
+          }
+        }
+      },
+      "MyMcpConnectionList": {
+        "type": "object",
+        "description": "Liste der eigenen Verbindungen.",
+        "required": [
+          "user",
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MyMcpConnection"
+            },
+            "description": "Verbindungen und verbindbare Server."
+          },
+          "user": {
+            "type": "string",
+            "description": "Angemeldeter Nutzer."
+          }
+        }
       },
       "ObjectMeta": {
         "type": "object",
@@ -23505,6 +24505,17 @@
             "type": "integer",
             "format": "int64",
             "description": "Gesamtdauer (ms)."
+          },
+          "mcpAuth": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpAuthRow",
+                "description": "Upstream-Anmeldung eines MCP-Tool-Aufrufs (AIGW-155): Verfahren, Profil, Bindung, Art;\nden wirksamen Nutzer sehen nur `admin` und `auditor`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "modelGroup": {
             "type": [
@@ -26344,6 +27355,21 @@
         },
         "additionalProperties": false
       },
+      "UserTokenInput": {
+        "type": "object",
+        "description": "Eigenes Token hinterlegen (`user-token`).",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "format": "password",
+            "description": "Token (nur schreibbar)."
+          }
+        },
+        "additionalProperties": false
+      },
       "ValueSource": {
         "type": "string",
         "description": "Herkunft eines wirksamen Werts.",
@@ -27039,6 +28065,10 @@
     {
       "name": "mcp-credential-bindings",
       "description": "Anmelde-Bindungen: ordnen einer Organisation, einem Team oder API-Key ein Anmeldeprofil des MCP-Servers zu (AIGW-154)"
+    },
+    {
+      "name": "mcp-connections",
+      "description": "Verbindungen je Nutzer (oauth2-user, user-token; AIGW-155): Verbinden im Browser, eigene Verbindungen (Self-Service), Admin-Sicht und Widerruf – nie Tokens"
     },
     {
       "name": "plugin-bindings",

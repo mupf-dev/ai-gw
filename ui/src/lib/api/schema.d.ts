@@ -618,6 +618,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/mcp-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Alle Verbindungen (Metadaten; globaler `admin`, `auditor`). */
+        get: operations["list_connections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/mcp-connections/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Verbindung eines Nutzers widerrufen (globaler `admin`; Zustand `revoked`, Widerruf beim
+         *     Authorization Server). Admins können Verbindungen nie anlegen oder Tokens setzen.
+         */
+        delete: operations["revoke_connection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/mcp-credential-bindings": {
         parameters: {
             query?: never;
@@ -724,6 +761,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/mcp-servers/{name}/auth:discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discovery-Vorschau (§5.4, §13): RFC 9728 am Server (Challenge, dann well-known), RFC 8414
+         *     bzw. OIDC am Authorization Server – ohne Speichern (globaler `admin`).
+         */
+        post: operations["discover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/mcp-servers/{name}/effective": {
         parameters: {
             query?: never;
@@ -751,6 +808,57 @@ export interface paths {
         /** Zustand der Upstream-MCP-Server. */
         get: operations["mcp_status"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/me/mcp-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Eigene Verbindungen und verbindbare Server (Recht `self`). */
+        get: operations["my_connections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/me/mcp-connections/{server}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Eigene Verbindung trennen (Widerruf beim Authorization Server nach RFC 7009, dann löschen). */
+        delete: operations["delete_my_connection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/me/mcp-connections/{server}/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Eigenes Token hinterlegen (`user-token`; nur schreibbar, Admins können es nicht setzen). */
+        put: operations["put_my_token"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1752,6 +1860,43 @@ export interface paths {
         put?: never;
         /** Meldet die Session ab (lokal und – falls angeboten – beim IdP). */
         post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/auth/mcp/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** OAuth-Callback des Verbinden-Flows (§7.1). */
+        get: operations["callback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/connect/{server}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Browser-Einstieg „Verbinden“ (§7.1): Session nötig (sonst Login und zurück), dann
+         *     Weiterleitung zum Authorization Server (`oauth2-user`) bzw. zur Eingabeseite (`user-token`).
+         */
+        get: operations["connect"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3374,12 +3519,34 @@ export interface components {
         }) | (components["schemas"]["McpOboAuth"] & {
             /** @enum {string} */
             method: "entra-obo";
+        }) | (components["schemas"]["McpOAuthUserAuth"] & {
+            /** @enum {string} */
+            method: "oauth2-user";
+        }) | (components["schemas"]["McpUserTokenAuth"] & {
+            /** @enum {string} */
+            method: "user-token";
         });
         /**
          * @description Herkunft der gewählten Anmeldung.
          * @enum {string}
          */
         McpAuthOrigin: "binding" | "server-default" | "legacy" | "none";
+        /** @description Upstream-Anmeldung eines MCP-Tool-Aufrufs im Request-Log (AIGW-155). */
+        McpAuthRow: {
+            /** @description Bindung. */
+            binding?: string | null;
+            /** @description Art der Upstream-Identität (`shared`, `obo`, `user`). */
+            identity: string;
+            /**
+             * @description Verfahren (`static`, `oauth2-client-credentials`, `entra-managed-identity`, `entra-obo`,
+             *     `oauth2-user`, `user-token`, `none`).
+             */
+            method: string;
+            /** @description Profil. */
+            profile?: string | null;
+            /** @description Wirksamer Nutzer (nur für `admin`/`auditor` sichtbar). */
+            user?: string | null;
+        };
         /**
          * @description Schema des Header-Werts.
          * @enum {string}
@@ -3426,6 +3593,50 @@ export interface components {
          * @enum {string}
          */
         McpClientRegistration: "static" | "cimd" | "dcr";
+        /** @description Verbindung aus Sicht eines Admins (Metadaten, nie Tokens). */
+        McpConnectionInfo: {
+            /** @description Ablauf des Access-Tokens. */
+            accessExpiresAt?: string | null;
+            /** @description Angelegt. */
+            createdAt?: string | null;
+            /**
+             * Format: int64
+             * @description Aufeinanderfolgende Fehlschläge der Erneuerung.
+             */
+            failures: number;
+            /**
+             * Format: uuid
+             * @description ID.
+             */
+            id: string;
+            /** @description Issuer. */
+            issuer?: string | null;
+            /** @description Letzter Fehler (Code). */
+            lastError?: string | null;
+            /** @description Zuletzt genutzt. */
+            lastUsedAt?: string | null;
+            /** @description Verfahren. */
+            method: string;
+            /** @description Profil. */
+            profile: string;
+            /** @description Refresh-Token vorhanden. */
+            refreshable: boolean;
+            /** @description Scopes. */
+            scopes?: string | null;
+            /** @description MCP-Server. */
+            server: string;
+            /** @description Zustand. */
+            status: components["schemas"]["McpConnectionState"];
+            /** @description Zuletzt geändert (z. B. Refresh). */
+            updatedAt?: string | null;
+            /** @description Nutzer. */
+            user: string;
+        };
+        /** @description Liste der Verbindungen (Admin). */
+        McpConnectionList: {
+            /** @description Verbindungen. */
+            items: components["schemas"]["McpConnectionInfo"][];
+        };
         /**
          * @description Verbindungszustand eines Servers.
          * @enum {string}
@@ -3470,11 +3681,39 @@ export interface components {
             /** @description Ebene und Ziel (`organization`, `team`, `api-key`). */
             subject: components["schemas"]["Scope"];
         };
+        /** @description Parameter der Discovery-Vorschau. */
+        McpDiscoverInput: {
+            /** @description Issuer (optional, muss in `authorization_servers` stehen). */
+            issuer?: string | null;
+        };
         /**
          * @description Discovery des Authorization Servers.
          * @enum {string}
          */
         McpDiscovery: "mcp" | "issuer" | "none";
+        /** @description Ergebnis der Discovery-Vorschau. */
+        McpDiscoveryPreview: {
+            /** @description Authorization-Endpunkt. */
+            authorizationEndpoint?: string | null;
+            /** @description Client ID Metadata Documents unterstützt. */
+            cimdSupported: boolean;
+            /** @description `iss` in der Antwort (RFC 9207). */
+            issParameterSupported: boolean;
+            /** @description Issuer des Authorization Servers. */
+            issuer: string;
+            /** @description PKCE S256 angeboten. */
+            pkceS256: boolean;
+            /** @description Registrierungs-Endpunkt (RFC 7591). */
+            registrationEndpoint?: string | null;
+            /** @description Revocation-Endpunkt (RFC 7009). */
+            revocationEndpoint?: string | null;
+            /** @description Scopes aus der Challenge des Servers bzw. `scopes_supported` (RFC 9728). */
+            scopes: string[];
+            /** @description Vorschlag für `authorizationServer` (Configuration as Code: Ergebnis festschreiben). */
+            suggestedAuthorizationServer: unknown;
+            /** @description Token-Endpunkt. */
+            tokenEndpoint: string;
+        };
         /** @description „Wirksam für …“: Freigaben eines Servers für einen API-Key. */
         McpEffective: {
             /** @description API-Key. */
@@ -3502,6 +3741,7 @@ export interface components {
             binding?: string | null;
             /** @description Anwendbare Bindungen (api-key > team > organization). */
             bindings: components["schemas"]["McpEffectiveBinding"][];
+            connection?: components["schemas"]["McpConnectionState"] | null;
             /**
              * @description Konfigurationsfehler (z. B. Profil fehlt) bzw. nutzergebundener Fehler – Aufrufe werden
              *     abgelehnt.
@@ -3509,6 +3749,8 @@ export interface components {
             error?: string | null;
             /** @description Code des Fehlers (`auth_misconfigured`, `obo_token_required` …; AIGW-156). */
             errorCode?: string | null;
+            /** @description Profil des `entra-obo`, von dem auf `oauth2-user` zurückgefallen wird (AIGW-155). */
+            fallbackFrom?: string | null;
             /** @description Upstream-Identität (Verbindung je Server und Profil). */
             identity: string;
             /** @description Verfahren (`none` ohne Anmeldung). */
@@ -3700,6 +3942,28 @@ export interface components {
             secret?: components["schemas"]["McpSecretRef"] | null;
         };
         /**
+         * @description `oauth2-user` (AIGW-155, Konzept 20 §5.3, §7.1): Der Nutzer verbindet sich im Browser
+         *     (Authorization Code + PKCE S256, `state`, RFC 9207 `iss`); das Gateway hält Access- und
+         *     Refresh-Token je (Nutzer, Server, Profil) verschlüsselt und erneuert sie automatisch.
+         */
+        McpOAuthUserAuth: {
+            /** @description Zuordenbar an (für Bindungen eingeschränkter Rollen). */
+            assignableTo?: components["schemas"]["Scope"][];
+            /** @description Authorization Server (Standard: Discovery `mcp`, RFC 9728 am Server). */
+            authorizationServer?: components["schemas"]["McpAuthorizationServer"];
+            /** @description OAuth-Client des Gateways (`registration`: `static`, `cimd` oder `dcr`). */
+            client?: components["schemas"]["McpOAuthClient"];
+            /** @description Header (Standard `authorization`). */
+            header?: string | null;
+            /** @description Refresh-Token nutzen (Standard `true`; ergänzt `offline_access`, falls angeboten). */
+            refresh?: boolean | null;
+            /** @description Resource Indicator (RFC 8707; Standard: URL des Servers). */
+            resource?: string | null;
+            scheme?: components["schemas"]["McpAuthScheme"] | null;
+            /** @description Scopes (leer: `scope` aus der Challenge bzw. `scopes_supported` des Servers). */
+            scopes?: string[];
+        };
+        /**
          * @description `entra-obo` (AIGW-156, Konzept 20 §5.3, §7.2): Das Gateway tauscht das **eingehende**
          *     Entra-Token des Nutzers (Aussteller `issuer` aus `auth.jwt.issuers`, `idtyp=user`,
          *     `aud` = Gateway-App) per On-Behalf-Of gegen ein Token für `scopes`. Das Eingangstoken wird
@@ -3717,8 +3981,8 @@ export interface components {
             /** @description App-Registrierung des Gateways (Middle-Tier) und ihre Anmeldung bei Entra. */
             entra: components["schemas"]["McpEntraClient"];
             /**
-             * @description Rückfall ohne Entra-Token: `none` (Standard, Fehler `obo_token_required`);
-             *     `oauth2-user:<profil>` folgt mit Stufe 4.
+             * @description Rückfall ohne Entra-Token: `none` (Standard, Fehler `obo_token_required`) oder
+             *     `oauth2-user:<profil>` (gespeicherte Verbindung des wirksamen Nutzers, AIGW-155).
              */
             fallback?: string | null;
             /** @description Header (Standard `authorization`). */
@@ -3825,6 +4089,25 @@ export interface components {
          */
         McpTransport: "streamable-http" | "sse" | "stdio" | "builtin";
         /**
+         * @description `user-token` (AIGW-155, Konzept 20 K4): Der Nutzer hinterlegt im Self-Service sein eigenes
+         *     Token (z. B. einen persönlichen Zugangsschlüssel); Admins können es nicht setzen. Gespeichert
+         *     wie `oauth2-user`, ohne Refresh.
+         */
+        McpUserTokenAuth: {
+            /** @description Zuordenbar an (für Bindungen eingeschränkter Rollen). */
+            assignableTo?: components["schemas"]["Scope"][];
+            /**
+             * Format: int32
+             * @description Gültigkeit eines hinterlegten Tokens in Tagen (danach `expired`; Standard: unbegrenzt).
+             */
+            expiresDays?: number | null;
+            /** @description Header (Standard `authorization`). */
+            header?: string | null;
+            /** @description Hinweis für den Nutzer (Text, optional mit Link), z. B. wo das Token angelegt wird. */
+            help?: string | null;
+            scheme?: components["schemas"]["McpAuthScheme"] | null;
+        };
+        /**
          * @description Kennzahl.
          * @enum {string}
          */
@@ -3876,6 +4159,38 @@ export interface components {
             routing?: components["schemas"]["RoutingStrategy"];
             /** @description Weitere Einstellungen (Timeouts, Retries …), Schema folgt mit dem Routing (AIGW-…). */
             settings?: Record<string, never>;
+        };
+        /** @description Eigene Verbindung (bzw. möglicher Server) – ohne Tokens. */
+        MyMcpConnection: {
+            /** @description Ablauf des Access-Tokens (RFC 3339). */
+            accessExpiresAt?: string | null;
+            /** @description Verbinden-Link (Browser). */
+            connectUrl: string;
+            /** @description Verbunden seit (RFC 3339). */
+            connectedAt?: string | null;
+            /** @description Hinweis des Profils (`user-token`). */
+            help?: string | null;
+            /** @description Issuer des Authorization Servers. */
+            issuer?: string | null;
+            /** @description Zuletzt genutzt (RFC 3339). */
+            lastUsedAt?: string | null;
+            /** @description Verfahren (`oauth2-user`, `user-token`). */
+            method: string;
+            /** @description Profil (`default` = `spec.auth`). */
+            profile: string;
+            /** @description Erteilte Scopes. */
+            scopes?: string | null;
+            /** @description MCP-Server. */
+            server: string;
+            /** @description Zustand. */
+            status: components["schemas"]["McpConnectionState"];
+        };
+        /** @description Liste der eigenen Verbindungen. */
+        MyMcpConnectionList: {
+            /** @description Verbindungen und verbindbare Server. */
+            items: components["schemas"]["MyMcpConnection"][];
+            /** @description Angemeldeter Nutzer. */
+            user: string;
         };
         /** @description Metadaten einer Ressource. */
         ObjectMeta: {
@@ -4638,6 +4953,7 @@ export interface components {
              * @description Gesamtdauer (ms).
              */
             latencyMs: number;
+            mcpAuth?: components["schemas"]["McpAuthRow"] | null;
             /** @description Modellgruppe. */
             modelGroup?: string | null;
             /** @description Angefordertes Modell. */
@@ -5724,6 +6040,14 @@ export interface components {
             oidcSubject?: string | null;
             /** @description Rollen. */
             roles?: components["schemas"]["RoleBinding"][];
+        };
+        /** @description Eigenes Token hinterlegen (`user-token`). */
+        UserTokenInput: {
+            /**
+             * Format: password
+             * @description Token (nur schreibbar).
+             */
+            token: string;
         };
         /**
          * @description Herkunft eines wirksamen Werts.
@@ -9449,6 +9773,90 @@ export interface operations {
             };
         };
     };
+    list_connections: {
+        parameters: {
+            query?: {
+                /** @description Server. */
+                server?: string;
+                /** @description Nutzer. */
+                user?: string;
+                /** @description Zustand (`connected`, `expired`, `revoked`, `needs-consent`). */
+                status?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verbindungen (ohne Tokens) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpConnectionList"];
+                };
+            };
+            /** @description Ungültiger Filter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nur globaler admin bzw. auditor */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revoke_connection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID der Verbindung */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Widerrufen */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nur globaler admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unbekannt */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     list_mcp_credential_bindings: {
         parameters: {
             query?: {
@@ -10537,6 +10945,61 @@ export interface operations {
             };
         };
     };
+    discover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Server */
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** @description Optional: Issuer */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpDiscoverInput"];
+            };
+        };
+        responses: {
+            /** @description Ergebnis der Discovery */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpDiscoveryPreview"];
+                };
+            };
+            /** @description Nur globaler admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Server unbekannt */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Discovery fehlgeschlagen (Code in detail) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     effective_mcp_server: {
         parameters: {
             query: {
@@ -10644,6 +11107,141 @@ export interface operations {
             };
             /** @description Keine Berechtigung */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    my_connections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Eigene Verbindungen (ohne Tokens) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyMcpConnectionList"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Browser-Session eines Nutzers */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_my_connection: {
+        parameters: {
+            query?: {
+                /** @description Profil (Standard `default`). */
+                profile?: string;
+            };
+            header?: never;
+            path: {
+                /** @description MCP-Server */
+                server: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Getrennt */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Keine Browser-Session eines Nutzers */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Verbindung */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_my_token: {
+        parameters: {
+            query?: {
+                /** @description Profil (Standard `default`). */
+                profile?: string;
+            };
+            header?: never;
+            path: {
+                /** @description MCP-Server */
+                server: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserTokenInput"];
+            };
+        };
+        responses: {
+            /** @description Gespeichert */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Keine Browser-Session eines Nutzers */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Server oder user-token-Profil unbekannt */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Token leer oder zu lang */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16778,6 +17376,66 @@ export interface operations {
                 };
             };
             /** @description CSRF-Prüfung fehlgeschlagen */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    callback: {
+        parameters: {
+            query?: {
+                /** @description Autorisierungscode. */
+                code?: string;
+                /** @description `state`. */
+                state?: string;
+                /** @description Issuer (RFC 9207). */
+                iss?: string;
+                /** @description Fehlercode des Authorization Servers. */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Verbunden (weiter zu `/admin/connections?connected=<server>`) bzw. Fehler (`?connect_error=<code>`) */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    connect: {
+        parameters: {
+            query?: {
+                /** @description Profil (Standard `default`). */
+                profile?: string;
+            };
+            header?: never;
+            path: {
+                /** @description MCP-Server */
+                server: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Weiter zum Login, zum Authorization Server (setzt das Cookie `__Host-aigw-mcp-connect`) bzw. zur Seite „Meine Verbindungen“ */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Keine Browser-Session eines Nutzers */
             403: {
                 headers: {
                     [name: string]: unknown;

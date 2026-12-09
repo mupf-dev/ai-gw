@@ -14,7 +14,7 @@
   import { DropdownMenu, Tabs } from 'bits-ui';
   import { untrack } from 'svelte';
   import { listPage } from '../lib/api/client';
-  import { credentials, mcpBindings, mcpEffective, mcpGrants, mcpServers, mcpStatus, NAME_HINT, NAME_RE, secrets, type McpBinding, type McpEffective, type McpGrant, type McpServer, type S } from '../lib/api/resources';
+  import { CONNECTION_STATE, credentials, mcpBindings, mcpEffective, mcpGrants, mcpServers, mcpStatus, NAME_HINT, NAME_RE, revokeUserConnection, secrets, userConnections, type McpBinding, type McpEffective, type McpGrant, type McpServer, type S, type UserConnection } from '../lib/api/resources';
   import McpAuthEditor from '../lib/admin/McpAuthEditor.svelte';
   import { authSummary, blankAuthForm, checkAuthForm, fromAuthForm, METHOD_SHORT, toAuthForm, type AuthForm, type AuthJson } from '../lib/mcpAuth';
   import AsyncState from '../lib/admin/AsyncState.svelte';
@@ -23,7 +23,7 @@
   import FormDialog from '../lib/admin/FormDialog.svelte';
   import { Paged } from '../lib/admin/paged.svelte';
   import { catalog, orgOfTeam } from '../lib/context.svelte';
-  import { canWrite, canWriteSomething } from '../lib/rbac.svelte';
+  import { canReadGlobal, canWrite, canWriteSomething, isGlobalAdmin } from '../lib/rbac.svelte';
   import { toast } from '../lib/toast.svelte';
   import Badge from '../lib/ui/Badge.svelte';
   import Button from '../lib/ui/Button.svelte';
@@ -576,7 +576,28 @@
   }
   $effect(() => {
     if (tab === 'effective') untrack(openEffective);
+    if (tab === 'connections') untrack(loadConns);
   });
+  // AIGW-155: Verbindungen je Nutzer (Admin-Sicht).
+  let conns = $state<UserConnection[]>([]);
+  let connError = $state<string | null>(null);
+  async function loadConns() {
+    try {
+      conns = (await userConnections()).items;
+      connError = null;
+    } catch (e) {
+      connError = formErrorOf(e, 'Verbindungen laden');
+    }
+  }
+  async function revokeConn(c: UserConnection) {
+    try {
+      await revokeUserConnection(c.id);
+      toast('success', 'Verbindung widerrufen', `${c.user} · ${c.server}`);
+      await loadConns();
+    } catch (e) {
+      handleError(e, { action: 'Widerrufen' });
+    }
+  }
   async function runEffective() {
     effError = null;
     if (!ef.server || !ef.apiKey.trim()) {
@@ -749,6 +770,7 @@
     <Tabs.Trigger value="grants" class={tabsTrigger} data-testid="tab-grants">Freigaben</Tabs.Trigger>
     <Tabs.Trigger value="bindings" class={tabsTrigger} data-testid="tab-bindings">Bindungen</Tabs.Trigger>
     <Tabs.Trigger value="effective" class={tabsTrigger} data-testid="tab-effective">Wirksam für …</Tabs.Trigger>
+    {#if canReadGlobal()}<Tabs.Trigger value="connections" class={tabsTrigger} data-testid="tab-connections">Verbindungen</Tabs.Trigger>{/if}
   </Tabs.List>
   <Tabs.Content value="servers">
     <Card flush>
@@ -859,7 +881,13 @@
                 {#if a.error}<Badge tone="danger">{a.errorCode ? `${a.errorCode}: ` : ''}{a.error}</Badge>{/if}
               </p>
               {#if a.userBound}
-                <p class="text-xs text-fg-muted" data-testid="mcp-effective-identity">Upstream-Identität <span class="font-mono">{a.identity}</span>{a.user ? '' : ' – ohne Nutzer: Aufruf nur mit API-Key, kein Entra-Token'}</p>
+                <p class="text-xs text-fg-muted" data-testid="mcp-effective-identity">Upstream-Identität <span class="font-mono">{a.identity}</span>{a.user ? '' : a.method === 'entra-obo' ? ' – ohne Nutzer: Aufruf nur mit API-Key, kein Entra-Token' : ' – ohne Nutzer'}</p>
+              {/if}
+              {#if a.fallbackFrom}
+                <p class="text-xs text-fg-muted">Rückfall von Profil <span class="font-mono">{a.fallbackFrom}</span> (entra-obo) – ohne Entra-Token gilt die gespeicherte Verbindung des Nutzers.</p>
+              {/if}
+              {#if a.connection}
+                <p class="flex items-center gap-2 text-xs text-fg-muted" data-testid="mcp-effective-connection">Verbindung des Nutzers <Badge tone={CONNECTION_STATE[a.connection].tone} dot>{CONNECTION_STATE[a.connection].label}</Badge></p>
               {/if}
               {#if a.bindings.length}
                 <ul class="flex flex-col gap-1 text-xs text-fg-muted" data-testid="mcp-effective-bindings">
@@ -891,6 +919,39 @@
         {/if}
       </div>
     {/if}
+  </Tabs.Content>
+  <Tabs.Content value="connections">
+    <!-- AIGW-155: Verbindungen je Nutzer (oauth2-user, user-token) – nur Metadaten, Widerruf nur globaler Admin. -->
+    <Card flush testid="mcp-connections">
+      {#if connError}
+        <p class="p-4 text-sm text-danger-fg" role="alert">{connError}</p>
+      {:else if !conns.length}
+        <EmptyState compact icon="user" title="Keine Verbindungen" text="Nutzer verbinden sich selbst unter „Meine Verbindungen“ (Verfahren oauth2-user bzw. user-token)." />
+      {:else}
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm" data-testid="mcp-connections-table">
+            <thead class="text-left text-xs text-fg-subtle">
+              <tr><th class="px-4 py-2 font-medium">Nutzer</th><th class="px-4 py-2 font-medium">Server · Profil</th><th class="px-4 py-2 font-medium">Verfahren</th><th class="px-4 py-2 font-medium">Status</th><th class="px-4 py-2 font-medium">Zuletzt genutzt</th><th class="px-4 py-2 font-medium">Fehler</th><th class="px-4 py-2"></th></tr>
+            </thead>
+            <tbody class="divide-y divide-line">
+              {#each conns as c (c.id)}
+                <tr>
+                  <td class="px-4 py-2 font-mono">{c.user}</td>
+                  <td class="px-4 py-2"><span class="font-mono">{c.server}</span>{c.profile === 'default' ? '' : ` · ${c.profile}`}</td>
+                  <td class="px-4 py-2"><Badge mono tone="info">{c.method}</Badge></td>
+                  <td class="px-4 py-2"><Badge tone={CONNECTION_STATE[c.status].tone} dot>{CONNECTION_STATE[c.status].label}</Badge></td>
+                  <td class="px-4 py-2 text-fg-muted">{c.lastUsedAt ? new Date(c.lastUsedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '–'}</td>
+                  <td class="px-4 py-2 font-mono text-xs text-fg-muted">{c.lastError ?? ''}</td>
+                  <td class="px-4 py-2 text-right">
+                    {#if isGlobalAdmin() && c.status !== 'revoked'}<Button size="sm" variant="ghost" icon="ban" onclick={() => revokeConn(c)} data-testid="mcp-connection-revoke">Widerrufen</Button>{/if}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+    </Card>
   </Tabs.Content>
 </Tabs.Root>
 

@@ -932,7 +932,7 @@ pub struct McpEffectiveAuth {
     /// Zustand der Verbindung des Nutzers (`oauth2-user`/`user-token`, AIGW-155):
     /// `connected`, `expired`, `revoked`, `needs-consent` bzw. `not-connected` – ohne Token.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub connection: Option<crate::mcp_connections::McpConnectionState>,
+    pub connection: Option<crate::mcp_connections::McpUserConnectionState>,
     /// Profil des `entra-obo`, von dem auf `oauth2-user` zurückgefallen wird (AIGW-155).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fallback_from: Option<String>,
@@ -1183,7 +1183,7 @@ pub(crate) async fn effective_mcp_server(
         auth.connection = Some(
             rows.iter()
                 .find(|r| r.profile == profile)
-                .map_or(crate::mcp_connections::McpConnectionState::NotConnected, |r| {
+                .map_or(crate::mcp_connections::McpUserConnectionState::NotConnected, |r| {
                     r.status.into()
                 }),
         );

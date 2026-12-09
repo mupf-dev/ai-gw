@@ -226,6 +226,34 @@ export const mcpEffective = (server: string, apiKey: string, tools?: string, use
     api.GET('/admin/api/v1/mcp-servers/{name}/effective', { params: { path: { name: server }, query: { apiKey, tools: tools || undefined, user: user || undefined } } }),
   );
 
+// ------------------------------------------------------------------ AIGW-155: Verbindungen je Nutzer (oauth2-user, user-token)
+
+export type MyConnection = S['MyMcpConnection'];
+export type UserConnection = S['McpUserConnection'];
+export type UserConnectionState = S['McpUserConnectionState'];
+/** Eigene Verbindungen (Self-Service, Recht `self`). */
+export const myConnections = () => unwrap<S['MyMcpConnectionList']>(api.GET('/admin/api/v1/me/mcp-connections'));
+/** Eigenes Token hinterlegen (`user-token`, nur schreibbar). */
+export const putMyToken = (server: string, profile: string, token: string) =>
+  unwrap<void>(
+    api.PUT('/admin/api/v1/me/mcp-connections/{server}/token', { params: { path: { server }, query: { profile } }, body: { token } }),
+  );
+/** Eigene Verbindung trennen (Widerruf beim Authorization Server, dann löschen). */
+export const deleteMyConnection = (server: string, profile: string) =>
+  unwrap<void>(api.DELETE('/admin/api/v1/me/mcp-connections/{server}', { params: { path: { server }, query: { profile } } }));
+/** Alle Verbindungen (globaler admin, auditor) – nur Metadaten. */
+export const userConnections = (q: { server?: string; user?: string; status?: string } = {}) =>
+  unwrap<S['McpUserConnectionList']>(api.GET('/admin/api/v1/mcp-connections', { params: { query: q } }));
+/** Verbindung widerrufen (globaler admin). */
+export const revokeUserConnection = (id: string) => unwrap<void>(api.DELETE('/admin/api/v1/mcp-connections/{id}', { params: { path: { id } } }));
+export const CONNECTION_STATE: Record<UserConnectionState, { label: string; tone: 'success' | 'warning' | 'danger' | 'neutral' | 'info' }> = {
+  connected: { label: 'verbunden', tone: 'success' },
+  expired: { label: 'abgelaufen', tone: 'warning' },
+  revoked: { label: 'widerrufen', tone: 'danger' },
+  'needs-consent': { label: 'Zustimmung nötig', tone: 'warning' },
+  'not-connected': { label: 'nicht verbunden', tone: 'neutral' },
+};
+
 // ------------------------------------------------------------------ Tools (AIGW-87)
 
 export type ToolItem = S['ToolItem'];

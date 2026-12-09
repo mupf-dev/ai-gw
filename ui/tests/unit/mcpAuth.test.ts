@@ -94,3 +94,59 @@ test('entra-obo (AIGW-156): Rundreise, Felderhalt und Prüfungen', () => {
     issuer: 'entra-prod',
   });
 });
+
+test('AIGW-155: oauth2-user – Rundreise, Registrierung, Felderhalt und Prüfungen', () => {
+  const base = {
+    method: 'oauth2-user',
+    authorizationServer: { discovery: 'mcp', issuer: 'https://github.com/login/oauth' },
+    client: { clientId: 'Iv1.abc', auth: 'client-secret', secret: { name: 'gh-app', field: 'clientSecret' } },
+    scopes: ['repo', 'read:org'],
+    zukunft: true,
+  };
+  const f = toAuthForm(base);
+  assert.equal(f.method, 'oauth2-user');
+  assert.equal(f.discovery, 'mcp');
+  assert.equal(f.registration, 'static');
+  assert.equal(f.refresh, true);
+  assert.deepEqual(fromAuthForm(f, base, false), base);
+  assert.deepEqual(checkAuthForm(f, false), {});
+  // Manuelle Endpunkte: Authorize und Token Pflicht.
+  f.discovery = 'none';
+  assert.ok(checkAuthForm(f, false).authorizationEndpoint);
+  f.authorizationEndpoint = 'https://as.example.org/authorize';
+  f.tokenEndpoint = 'https://as.example.org/token';
+  f.refresh = false;
+  const manual = fromAuthForm(f, base, false);
+  assert.deepEqual(manual?.authorizationServer, { discovery: 'none', issuer: 'https://github.com/login/oauth', authorizationEndpoint: 'https://as.example.org/authorize', tokenEndpoint: 'https://as.example.org/token' });
+  assert.equal(manual?.refresh, false);
+  // DCR: ohne Client-ID und Secret.
+  f.registration = 'dcr';
+  const dcr = fromAuthForm(f, base, false);
+  assert.deepEqual(dcr?.client, { auth: 'client-secret', registration: 'dcr' });
+  assert.deepEqual(checkAuthForm({ ...f, clientId: '' }, false).clientId, undefined);
+  assert.equal(authSummary(dcr), 'OAuth je Nutzer · dynamisch registriert');
+  assert.equal(authSummary(base), 'OAuth je Nutzer · Iv1.abc');
+});
+
+test('AIGW-155: user-token und Rückfall von entra-obo', () => {
+  const ut = { method: 'user-token', help: 'PAT anlegen', expiresDays: 90, header: 'x-api-key' };
+  const f = toAuthForm(ut);
+  assert.equal(f.help, 'PAT anlegen');
+  assert.equal(f.expiresDays, '90');
+  assert.deepEqual(fromAuthForm(f, ut, false), ut);
+  f.expiresDays = '0';
+  assert.ok(checkAuthForm(f, false).expiresDays);
+  f.expiresDays = '';
+  assert.equal(fromAuthForm(f, ut, false)?.expiresDays, undefined);
+  assert.equal(authSummary(ut), 'Token je Nutzer (Self-Service)');
+
+  const obo = { method: 'entra-obo', issuer: 'entra-prod', entra: { credential: 'clientSecret', tenantId: 't', clientId: 'gw', secret: { name: 's' } }, scopes: ['api://m365/.default'], fallback: 'oauth2-user:graph-user' };
+  const o = toAuthForm(obo);
+  assert.equal(o.oboFallback, 'graph-user');
+  assert.deepEqual(fromAuthForm(o, obo, false), obo);
+  o.oboFallback = '';
+  assert.equal(fromAuthForm(o, obo, false)?.fallback, undefined);
+  // `fallback: none` bleibt erhalten.
+  const none = { ...obo, fallback: 'none' };
+  assert.equal(fromAuthForm(toAuthForm(none), none, false)?.fallback, 'none');
+});

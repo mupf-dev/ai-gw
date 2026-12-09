@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: 2026 mupf-dev -->
 <!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
 <script lang="ts">
-  // Anmeldeprofil eines MCP-Servers (AIGW-154, Konzept 20 §5; AIGW-156: entra-obo): Formular je Verfahren. Geheimnisse nur als Verweis auf
+  // Anmeldeprofil eines MCP-Servers (AIGW-154, Konzept 20 §5; AIGW-156: entra-obo; AIGW-155: oauth2-user, user-token): Formular je Verfahren. Geheimnisse nur als Verweis auf
   // ein Secret (Name + Feld) – Werte sind nie lesbar. Hinweise zu den Schaltern der Startkonfiguration
   // (mcp.auth.token_targets, upstream.entra.ambient_identity), die die UI bewusst nicht ändern kann.
   import { AUTH_METHODS, type AuthForm } from '../mcpAuth';
@@ -128,6 +128,9 @@
     <Field label="Erlaubte Zielgruppen (aud)" optional hint="Standard: Client-ID und api://<Client-ID>">
       {#snippet children({ id })}<Input {id} bind:value={form.oboAudiences} placeholder="api://ai-gw" autocomplete="off" />{/snippet}
     </Field>
+    <Field label="Rückfall ohne Entra-Token" optional hint="Profil mit oauth2-user (gespeicherte Verbindung des Nutzers); leer = Fehler obo_token_required" class="sm:col-span-2">
+      {#snippet children({ id })}<Input {id} bind:value={form.oboFallback} placeholder="graph-user" autocomplete="off" />{/snippet}
+    </Field>
     <Field label="Anmeldung der Gateway-App bei Entra">
       {#snippet children({ id })}<Select {id} bind:value={form.entraCredential} items={[{ value: 'clientSecret', label: 'Client-Secret' }, { value: 'clientCertificate', label: 'Zertifikat (PEM)' }, { value: 'workloadIdentity', label: 'Workload Identity (AKS)' }, { value: 'federatedManagedIdentity', label: 'Managed Identity als Federated Credential' }]} />{/snippet}
     </Field>
@@ -156,6 +159,76 @@
     {/if}
     <Field label="Delegierte Scopes" required error={errors.scopes} hint="je Zeile, z. B. https://graph.microsoft.com/Mail.Read – alle aus mcp.auth.token_targets" class="sm:col-span-2">
       {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-10 font-mono']} bind:value={form.scopes} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false"></textarea>{/snippet}
+    </Field>
+  {:else if form.method === 'oauth2-user'}
+    <p class="rounded-md border border-line bg-surface-2 px-3 py-2 text-xs text-fg-muted sm:col-span-2" data-testid="mcp-auth-user-hint">
+      Je Nutzer: Jede Person verbindet sich einmal im Browser („Meine Verbindungen“, Authorization Code + PKCE). Das Gateway hält Access- und Refresh-Token verschlüsselt und erneuert sie selbst; ohne Verbindung erhält der Client <span class="font-mono">authorization_required</span> mit Verbinden-Link.
+    </p>
+    <Field label="Discovery">
+      {#snippet children({ id })}<Select {id} bind:value={form.discovery} items={[{ value: 'mcp', label: 'am MCP-Server (RFC 9728)' }, { value: 'issuer', label: 'Issuer (RFC 8414 / OIDC)' }, { value: 'none', label: 'keine – Endpunkte angeben' }]} />{/snippet}
+    </Field>
+    <Field label="Issuer" required={form.discovery === 'issuer'} optional={form.discovery !== 'issuer'} error={errors.issuer} hint={form.discovery === 'none' ? 'für die iss-Prüfung (RFC 9207)' : undefined}>
+      {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.issuer} aria-describedby={describedby} aria-invalid={invalid || undefined} placeholder="https://auth.example.org" autocomplete="off" />{/snippet}
+    </Field>
+    {#if form.discovery === 'none'}
+      <Field label="Authorization-Endpunkt" required error={errors.authorizationEndpoint}>
+        {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.authorizationEndpoint} aria-describedby={describedby} aria-invalid={invalid || undefined} placeholder="https://auth.example.org/authorize" autocomplete="off" />{/snippet}
+      </Field>
+      <Field label="Token-Endpunkt" required error={errors.tokenEndpoint}>
+        {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.tokenEndpoint} aria-describedby={describedby} aria-invalid={invalid || undefined} placeholder="https://auth.example.org/token" autocomplete="off" />{/snippet}
+      </Field>
+    {/if}
+    <Field label="Revocation-Endpunkt" optional hint="RFC 7009; Standard aus der Discovery">
+      {#snippet children({ id })}<Input {id} bind:value={form.revocationEndpoint} autocomplete="off" />{/snippet}
+    </Field>
+    <Field label="Client-Registrierung">
+      {#snippet children({ id })}<Select {id} bind:value={form.registration} items={[{ value: 'static', label: 'vorab registriert (Client-ID)' }, { value: 'cimd', label: 'Client ID Metadata Document' }, { value: 'dcr', label: 'dynamisch (RFC 7591, nur mit Opt-in)' }]} />{/snippet}
+    </Field>
+    {#if form.registration === 'static'}
+      <Field label="Client-ID" required error={errors.clientId}>
+        {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.clientId} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
+      </Field>
+      <Field label="Client-Anmeldung">
+        {#snippet children({ id })}<Select {id} bind:value={form.clientAuth} items={[{ value: 'client-secret', label: 'Client-Secret' }, { value: 'private-key-jwt', label: 'private_key_jwt (RS256/ES256)' }, { value: 'none', label: 'ohne (öffentlicher Client)' }]} />{/snippet}
+      </Field>
+      {#if form.clientAuth === 'client-secret'}
+        <Field label="Secret mit dem Client-Secret" required error={errors.clientSecret}>
+          {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={form.clientSecret} items={secretItems} {describedby} {invalid} />{/snippet}
+        </Field>
+        <Field label="Feld" optional hint="Standard value">
+          {#snippet children({ id })}<Input {id} bind:value={form.clientSecretField} placeholder="clientSecret" autocomplete="off" />{/snippet}
+        </Field>
+      {:else if form.clientAuth === 'private-key-jwt'}
+        <Field label="Secret mit dem Schlüssel (PEM)" required error={errors.clientKey}>
+          {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={form.clientKey} items={secretItems} {describedby} {invalid} />{/snippet}
+        </Field>
+        <Field label="Feld" optional hint="Standard value">
+          {#snippet children({ id })}<Input {id} bind:value={form.clientKeyField} placeholder="privateKey" autocomplete="off" />{/snippet}
+        </Field>
+      {/if}
+    {:else}
+      <p class="rounded-md border border-warning-fg/30 bg-warning-bg px-3 py-2 text-xs text-warning-fg sm:col-span-2" data-testid="mcp-auth-registration-hint">
+        {form.registration === 'dcr' ? 'Dynamische Registrierung nur mit mcp.auth.allow_dynamic_registration: true (Startkonfiguration); das Ergebnis bleibt verschlüsselt im Gateway.' : 'Die Client-ID ist <public_base_url>/.well-known/aigw/mcp-client.json – nur, wenn der Authorization Server Client ID Metadata Documents unterstützt.'}
+      </p>
+    {/if}
+    <Field label="Resource (RFC 8707)" optional hint="Standard: URL des Servers">
+      {#snippet children({ id })}<Input {id} bind:value={form.resource} autocomplete="off" />{/snippet}
+    </Field>
+    <Field label="Refresh-Token">
+      {#snippet children({ id })}<Select {id} value={form.refresh ? 'yes' : 'no'} onchange={(v: string) => (form.refresh = v === 'yes')} items={[{ value: 'yes', label: 'nutzen (offline_access, falls angeboten)' }, { value: 'no', label: 'nicht anfordern' }]} />{/snippet}
+    </Field>
+    <Field label="Scopes" optional hint="je Zeile; leer = aus der Challenge bzw. scopes_supported des Servers" class="sm:col-span-2">
+      {#snippet children({ id })}<textarea {id} class={[textarea, 'min-h-10 font-mono']} bind:value={form.scopes} spellcheck="false" placeholder={'repo\nread:org'}></textarea>{/snippet}
+    </Field>
+  {:else if form.method === 'user-token'}
+    <p class="rounded-md border border-line bg-surface-2 px-3 py-2 text-xs text-fg-muted sm:col-span-2" data-testid="mcp-auth-user-token-hint">
+      Je Nutzer: Jede Person hinterlegt ihr eigenes Token unter „Meine Verbindungen“. Admins können es weder setzen noch lesen.
+    </p>
+    <Field label="Hinweis für Nutzer" optional hint="z. B. wo das Token angelegt wird (Text oder Link)" class="sm:col-span-2">
+      {#snippet children({ id })}<Input {id} bind:value={form.help} placeholder="Persönliches Zugriffstoken mit Leserechten anlegen: https://…" autocomplete="off" />{/snippet}
+    </Field>
+    <Field label="Gültigkeit (Tage)" optional error={errors.expiresDays} hint="danach „abgelaufen“; leer = unbegrenzt">
+      {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.expiresDays} aria-describedby={describedby} aria-invalid={invalid || undefined} inputmode="numeric" autocomplete="off" />{/snippet}
     </Field>
   {:else if form.method === 'entra-managed-identity'}
     <Field label="Scope" required error={errors.scope} hint="muss in mcp.auth.token_targets für den Host des Servers stehen">

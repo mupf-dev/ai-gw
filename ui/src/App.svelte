@@ -11,7 +11,8 @@
   import { dataKey, isMock } from './lib/mode.svelte';
   import Banners from './lib/admin/Banners.svelte';
   import { detailForPath, pageForPath, PAGES, type DetailKind } from './lib/nav';
-  import { interceptLinks, route } from './lib/router.svelte';
+  import { interceptLinks, navigate, route } from './lib/router.svelte';
+  import { isSelfServiceOnly } from './lib/rbac.svelte';
   import { auth } from './lib/session.svelte';
   import CommandPalette from './lib/shell/CommandPalette.svelte';
   import SidebarNav from './lib/shell/SidebarNav.svelte';
@@ -47,6 +48,7 @@
     playground: () => import('./routes/Playground.svelte'),
     config: () => import('./routes/Config.svelte'),
     design: () => import('./routes/DesignSystem.svelte'),
+    connections: () => import('./routes/Connections.svelte'),
   };
   // Detailseiten (D8/F136) je Objektart.
   const DETAILS: Record<DetailKind, Loader> = {
@@ -62,6 +64,10 @@
   const gate: Loader = () => import('./routes/LoginRequired.svelte');
 
   const page = $derived(pageForPath(route.path));
+  // AIGW-155: Self-Service-Nutzer (ohne Rolle) sehen nur „Meine Verbindungen“.
+  $effect(() => {
+    if (auth.loaded && isSelfServiceOnly() && page?.id !== 'connections') navigate('/connections', true);
+  });
   const detail = $derived(detailForPath(route.path));
   // Verwaltungsseiten ohne Mock-Modus nur angemeldet – sonst würden ihre Abfragen 401 liefern.
   const gated = $derived(!!page?.needsAuth && !isMock() && !auth.session);

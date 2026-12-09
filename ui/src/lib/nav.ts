@@ -30,7 +30,8 @@ export type PageId =
   | 'audit'
   | 'settings'
   | 'config'
-  | 'design';
+  | 'design'
+  | 'connections';
 
 export interface Page {
   id: PageId;
@@ -43,6 +44,8 @@ export interface Page {
   adminOnly?: boolean;
   /** Seite mit echten Daten der Admin-API: ohne Mock-Modus nur angemeldet (sonst Anmelde-Hinweis). */
   needsAuth?: boolean;
+  /** Auch für Self-Service-Nutzer ohne Rolle (AIGW-155). */
+  selfService?: boolean;
 }
 
 export interface NavGroup {
@@ -74,6 +77,7 @@ export const PAGES: Record<PageId, Page> = {
   guardrails: { ...p('guardrails', '/guardrails', 'Guardrails & Plugins', 'shield', 'Plugin-Bindungen je Ebene (PII, Prompt-Filter, content-safety, Webhooks) mit Reihenfolge, Vererbung, Sperre und Fehlermodus.', true, 'pii moderation wasm webhook plugin bindung failmode'), needsAuth: true },
   tools: { ...p('tools', '/tools', 'Tools', 'puzzle', 'Inventar der Tools, die Anwendungen mitschicken (Herkunft, MCP-Server, Client, Nutzung, geänderte oder verdächtige Beschreibungen) mit Freigeben/Sperren je Ebene und Tool-Richtlinien.', true, 'tool function mcp freigabe sperre inventar richtlinie'), needsAuth: true },
   cache: p('cache', '/cache', 'Cache', 'database', 'Exakter und semantischer Cache: Trefferquote, Ersparnis, TTL-Regeln, Vektorindex und gezieltes Leeren.', false, 'semantic vector ttl'),
+  connections: { ...p('connections', '/connections', 'Meine Verbindungen', 'user', 'Eigene Anmeldungen bei MCP-Servern: mit OAuth verbinden, eigenes Token hinterlegen, Status (verbunden, abgelaufen, widerrufen) und Trennen – Tokens bleiben verschlüsselt im Gateway.', true, 'oauth verbinden token self-service github mcp anmeldung'), needsAuth: true, selfService: true },
   mcp: { ...p('mcp', '/mcp', 'MCP-Server', 'network', 'Angebundene MCP-Server mit Verbindungszustand (verbunden, gestört, unbenutzt, deaktiviert), Fehlern und Fehlversuchen.', true, 'tools model context protocol status'), needsAuth: true },
   approvals: { ...p('approvals', '/approvals', 'Freigaben', 'check-circle', 'Freigabeanträge für Tool-Aufrufe von Agenten (Lauf-Kontrolle): Lauf, Agent, Auslöser, Tool, Argumente mit SHA-256; freigeben oder ablehnen im Vier-Augen-Prinzip, genau einmal ausführbar.', true, 'approval freigabe genehmigung vier-augen agent tool lauf pförtner'), needsAuth: true },
   egress: { ...p('egress', '/egress', 'Egress', 'external', 'Zusätzliche Allow-/Denylisten des Egress-Proxys je Ebene (global, Organisation, Team, Key); wirken ohne Neustart zusätzlich zur Startkonfiguration, Sperren gewinnen.', true, 'egress proxy allowlist denylist domain ausgehend'), needsAuth: true },
@@ -90,7 +94,7 @@ export const PAGES: Record<PageId, Page> = {
 export const NAV: NavGroup[] = [
   { items: [PAGES.overview, PAGES.playground] },
   { label: 'Gateway', items: [PAGES.models, PAGES.providers, PAGES.secrets, PAGES.prices, PAGES.guardrails, PAGES.tools, PAGES.cache, PAGES.mcp, PAGES.egress, PAGES.runs, PAGES.approvals, PAGES.webhooks] },
-  { label: 'Zugriff', items: [PAGES.keys, PAGES.teams, PAGES.limits, PAGES['admin-keys']] },
+  { label: 'Zugriff', items: [PAGES.keys, PAGES.teams, PAGES.limits, PAGES['admin-keys'], PAGES.connections] },
   { label: 'Beobachten', items: [PAGES.costs, PAGES.logs, PAGES.audit] },
 ];
 

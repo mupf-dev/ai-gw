@@ -1225,7 +1225,7 @@ impl UserTokenProvider for McpConnections {
 /// Zustand einer Verbindung aus Sicht des Nutzers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
-pub enum McpConnectionState {
+pub enum McpUserConnectionState {
     /// Verbunden.
     Connected,
     /// Abgelaufen (neu verbinden).
@@ -1238,7 +1238,7 @@ pub enum McpConnectionState {
     NotConnected,
 }
 
-impl From<McpConnectionStatus> for McpConnectionState {
+impl From<McpConnectionStatus> for McpUserConnectionState {
     fn from(s: McpConnectionStatus) -> Self {
         match s {
             McpConnectionStatus::Connected => Self::Connected,
@@ -1260,7 +1260,7 @@ pub struct MyMcpConnection {
     /// Verfahren (`oauth2-user`, `user-token`).
     pub method: String,
     /// Zustand.
-    pub status: McpConnectionState,
+    pub status: McpUserConnectionState,
     /// Verbinden-Link (Browser).
     pub connect_url: String,
     /// Hinweis des Profils (`user-token`).
@@ -1286,7 +1286,7 @@ pub struct MyMcpConnection {
 /// Liste der eigenen Verbindungen.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct MyMcpConnectionList {
+pub struct MyMcpUserConnectionList {
     /// Angemeldeter Nutzer.
     pub user: String,
     /// Verbindungen und verbindbare Server.
@@ -1296,7 +1296,7 @@ pub struct MyMcpConnectionList {
 /// Verbindung aus Sicht eines Admins (Metadaten, nie Tokens).
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct McpConnectionInfo {
+pub struct McpUserConnection {
     /// ID.
     #[schema(value_type = String, format = Uuid)]
     pub id: Id,
@@ -1309,7 +1309,7 @@ pub struct McpConnectionInfo {
     /// Verfahren.
     pub method: String,
     /// Zustand.
-    pub status: McpConnectionState,
+    pub status: McpUserConnectionState,
     /// Issuer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issuer: Option<String>,
@@ -1337,7 +1337,7 @@ pub struct McpConnectionInfo {
     pub last_used_at: Option<String>,
 }
 
-impl From<McpUserTokenRow> for McpConnectionInfo {
+impl From<McpUserTokenRow> for McpUserConnection {
     fn from(r: McpUserTokenRow) -> Self {
         Self {
             id: r.id,
@@ -1362,9 +1362,9 @@ impl From<McpUserTokenRow> for McpConnectionInfo {
 /// Liste der Verbindungen (Admin).
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct McpConnectionList {
+pub struct McpUserConnectionList {
     /// Verbindungen.
-    pub items: Vec<McpConnectionInfo>,
+    pub items: Vec<McpUserConnection>,
 }
 
 /// Eigenes Token hinterlegen (`user-token`).
@@ -1631,7 +1631,7 @@ pub(crate) async fn callback(
 #[utoipa::path(
     get, path = "/admin/api/v1/me/mcp-connections", tag = "mcp-connections",
     responses(
-        (status = 200, description = "Eigene Verbindungen (ohne Tokens)", body = MyMcpConnectionList),
+        (status = 200, description = "Eigene Verbindungen (ohne Tokens)", body = MyMcpUserConnectionList),
         (status = 401, description = "Nicht angemeldet", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Keine Browser-Session eines Nutzers", body = Problem, content_type = "application/problem+json"),
     ),
@@ -1682,7 +1682,7 @@ pub(crate) async fn my_connections(
             items.push(MyMcpConnection {
                 server: name.clone(),
                 method: auth.method().to_owned(),
-                status: row.map_or(McpConnectionState::NotConnected, |r| r.status.into()),
+                status: row.map_or(McpUserConnectionState::NotConnected, |r| r.status.into()),
                 connect_url: svc.connect_url(name, &profile),
                 help,
                 issuer: row.and_then(|r| r.issuer.clone()),
@@ -1701,7 +1701,7 @@ pub(crate) async fn my_connections(
                 server: r.server.clone(),
                 profile: r.profile.clone(),
                 method: r.method.clone(),
-                status: McpConnectionState::NeedsConsent,
+                status: McpUserConnectionState::NeedsConsent,
                 connect_url: svc.connect_url(&r.server, &r.profile),
                 help: None,
                 issuer: r.issuer.clone(),
@@ -1712,7 +1712,7 @@ pub(crate) async fn my_connections(
             });
         }
     }
-    let mut res = Json(MyMcpConnectionList { user, items }).into_response();
+    let mut res = Json(MyMcpUserConnectionList { user, items }).into_response();
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(res)
@@ -1840,7 +1840,7 @@ pub(crate) async fn delete_my_connection(
 #[utoipa::path(
     get, path = "/admin/api/v1/mcp-connections", tag = "mcp-connections", params(ConnectionsQuery),
     responses(
-        (status = 200, description = "Verbindungen (ohne Tokens)", body = McpConnectionList),
+        (status = 200, description = "Verbindungen (ohne Tokens)", body = McpUserConnectionList),
         (status = 400, description = "Ungültiger Filter", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Nur globaler admin bzw. auditor", body = Problem, content_type = "application/problem+json"),
     ),
@@ -1868,7 +1868,7 @@ pub(crate) async fn list_connections(
             status,
         })
         .await?;
-    let mut res = Json(McpConnectionList {
+    let mut res = Json(McpUserConnectionList {
         items: rows.into_iter().map(Into::into).collect(),
     })
     .into_response();
@@ -2057,7 +2057,7 @@ mod tests {
     #[test]
     fn states_and_times() {
         assert_eq!(
-            serde_json::to_value(McpConnectionState::NeedsConsent).unwrap(),
+            serde_json::to_value(McpUserConnectionState::NeedsConsent).unwrap(),
             "needs-consent"
         );
         assert_eq!(

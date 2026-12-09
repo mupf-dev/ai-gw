@@ -873,6 +873,16 @@ export async function mockFetch(req: Request): Promise<Response> {
         return json(r.status, r.body ?? null, r.headers);
       }
     }
+    // AIGW-155: Verbindungen je Nutzer (Self-Service und Admin-Sicht).
+    if (parts[0] === 'me' || parts[0] === 'mcp-connections') {
+      const { connectionsMock } = await import('./connections');
+      const r = connectionsMock(req.method, parts, url.searchParams, text);
+      if (r) {
+        if (r.status >= 400) return new Response(JSON.stringify(r.body ?? {}), { status: r.status, headers: { 'Content-Type': 'application/problem+json' } });
+        if (r.status === 204) return new Response(null, { status: 204 });
+        return json(r.status, r.body ?? null, r.headers);
+      }
+    }
     if (['runs', 'runs:revoke-all', 'approvals', 'mcp-servers', 'mcp-servers:status', 'secrets', 'tool-policies', 'plugin-bindings', 'mcp-grants', 'mcp-credential-bindings'].includes(parts[0])) {
       const { approvalsMock, mcpMock, policyMock, runsMock } = await import('./runs');
       const r =
