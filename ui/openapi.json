@@ -10,7 +10,7 @@
       "name": "FSL-1.1-ALv2",
       "identifier": "FSL-1.1-ALv2"
     },
-    "version": "0.8.0"
+    "version": "0.9.0"
   },
   "paths": {
     "/admin/api/v1/admin-api-keys": {
