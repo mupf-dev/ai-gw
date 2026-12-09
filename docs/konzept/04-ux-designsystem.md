@@ -387,6 +387,18 @@ Profil … (Verfahren)“ und welche Bindungen verdeckt sind.
 |---|---|---|
 | ![](ux/echt-mcp-anmeldeprofile-hell-desktop.png) | ![](ux/echt-mcp-bindungen-hell-desktop.png) | ![](ux/echt-mcp-wirksam-anmeldung-hell-desktop.png) |
 
+AIGW-156 (Konzept 20 §14, Stufe 3): Das Verfahren `entra-obo` hat ein eigenes Formular – Hinweis „je Nutzer, nie
+weitergereicht“, Aussteller aus `auth.jwt.issuers`, optional erlaubte Zielgruppen, Anmeldung der Gateway-App bei Entra
+(Secret, Zertifikat, Workload Identity, Managed Identity als FIC) und delegierte Scopes (je Zeile, Prüfung auf
+`offline_access`). Felder, die das Formular nicht kennt (`fallback`, weitere Entra-Felder), bleiben beim Bearbeiten
+erhalten. *Wirksam für …* hat das Feld „Nutzer“: Ohne Nutzer zeigt ein nutzergebundenes Profil
+`obo_token_required`, mit Nutzer das Kennzeichen „je Nutzer · <name>“ und die Upstream-Identität
+`<profil>#obo:<nutzer>`.
+
+| Profil `entra-obo` | Wirksam für … (je Nutzer) |
+|---|---|
+| ![](ux/echt-mcp-obo-profil-hell-desktop.png) | ![](ux/echt-mcp-wirksam-obo-hell-desktop.png) |
+
 **Feldgenaue Fehler.** Die Admin-API stellt bei Validierungsfehlern das Feld der Meldung voran (`scope.target: …`,
 `url: …`, `settings.headers.x: …`, `tools: …`); `problemField` in `lib/admin/errors.svelte.ts` zerlegt das, und
 `handleError(…, { field })` zeigt die Meldung am betroffenen Feld statt im Formularkopf. Meldungen der Plugin-Registry
@@ -467,7 +479,7 @@ der Leerzustand nennt die Orte, an denen Budgets angelegt werden.
 | Guardrails & Plugins | `/guardrails` | Plugin-Bindungen je Ebene mit Steuerfeldern, wirksamem Fehlermodus, Formularen je Plugin, Testlauf und Kettenvorschau; Standard-Profile mit Diff und Anwenden | **echt** (AIGW-52, AIGW-86) |
 | Tools | `/tools` | Tool-Inventar (Name, Art, Herkunft/MCP-Server, Gateway-MCP, Client, Team/Key, Anfragen/Aufrufe/blockiert, zuletzt gesehen) mit Filtern (Status inkl. geändert/verdächtig, Herkunft, Client, Team), Badges „geändert“/„verdächtig“, Aktionen Freigeben/Sperren je Ebene (global, Organisation, Team, Key; entfernen oder ablehnen), Änderung bestätigen; Detail-Sheet mit Beschreibung, Schema, Hash-Verlauf, passenden Richtlinien; Reiter „Richtlinien“ (CRUD `ToolPolicy`) | **echt** (AIGW-87) |
 | Cache | `/cache` | Exakt/semantisch, Trefferquote, Ersparnis, TTL-Regeln, Vektorindex, gezieltes Leeren | geplant |
-| MCP-Server | `/mcp` | MCP-Server registrieren/bearbeiten (Anmeldeprofile static/OAuth/Entra/Managed Identity, Altweg per Secret-Verweis), Verbindungszustand, Freigaben je Ebene (global/Organisation/Team/Key, erteilt/Obergrenze) mit Tool-Mustern, Bindungen (Organisation/Team/Key → Profil), „Wirksam für …“ mit Anmeldung | **echt** (AIGW-52, AIGW-153, AIGW-154) |
+| MCP-Server | `/mcp` | MCP-Server registrieren/bearbeiten (Anmeldeprofile static/OAuth/Entra/Managed Identity, Altweg per Secret-Verweis), Verbindungszustand, Freigaben je Ebene (global/Organisation/Team/Key, erteilt/Obergrenze) mit Tool-Mustern, Bindungen (Organisation/Team/Key → Profil), „Wirksam für …“ mit Anmeldung und Nutzer, Profil `entra-obo` | **echt** (AIGW-52, AIGW-153, AIGW-154, AIGW-156) |
 | Logs | `/logs` | Request-Explorer mit Filtern, Detail-Sheet (Versuche, Guardrails, Trace-Link, Payload) | **echt** (AIGW-77) |
 | Läufe | `/runs`, `/runs/{id}` | Agentenläufe: Suche (Auslöser-Bezug, Agent, Subjekt, Key), Filter Zustand/Flags/Zeitraum, Flags als Badges, Sperren und Not-Aus mit Bestätigung; Detail mit Zeitleiste (farbig nach Art, Filter, Sprung zum Log-Detail, Taint-Quellen, Export NDJSON/JSON) – Mock-Daten in `lib/mock/runs.ts` | **echt** (AIGW-139) |
 | Audit | `/audit` | Änderungsprotokoll mit Diff, Filter, NDJSON-Export, Kettenprüfung | **echt** (AIGW-77) |

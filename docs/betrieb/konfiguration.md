@@ -255,8 +255,32 @@ mcp:
 
 `token_targets` gilt für `entra-managed-identity` und Entra-Client-Credentials mit
 `workloadIdentity`/`federatedManagedIdentity` (zusätzlich `upstream.entra.ambient_identity:
-true`). Profile außerhalb der Liste lehnen Admin-API und GitOps mit `422` ab, die Datenebene mit
-`token_target_not_allowed`. Umgebung z. B. `AIGW_MCP__AUTH__REFRESH_SKEW_SECS=60`.
+true`) sowie für **alle** Scopes von `entra-obo` (AIGW-156). Profile außerhalb der Liste lehnen
+Admin-API und GitOps mit `422` ab, die Datenebene mit `token_target_not_allowed`. Umgebung z. B.
+`AIGW_MCP__AUTH__REFRESH_SKEW_SECS=60`.
+
+**Je Nutzer per Entra On-Behalf-Of (`entra-obo`, AIGW-156):**
+
+```yaml
+mcp:
+  auth:
+    claims_challenge: http-401      # http-401 (Standard): 401 + WWW-Authenticate insufficient_claims | tool-error
+  upstream:
+    max_identity_connections: 2000          # Upstream-Verbindungen je Nutzer, je Instanz
+    max_identity_connections_per_server: 500
+    identity_idle_secs: 300                 # Abbau nach Leerlauf (10–86400)
+  max_sessions_per_user: 100                # Client-Sessions je wirksamem Nutzer
+auth:
+  jwt:
+    issuers:
+      - name: entra-prod
+        profile: entra
+        # user_issuer: https://login.microsoftonline.com/<tid>/v2.0   # Standard bei entra: wirksamer Nutzer
+```
+
+`user_issuer` ist der OIDC-Issuer, unter dem der Nutzer-Claim (`oid`) als
+`User.spec.oidcSubject` gesucht wird (wirksamer Nutzer, kein Auto-Provisioning). Ablauf,
+Fehlerbilder, Rezept M365/Graph und Abnahme-Checkliste: [mcp-anmeldung.md §7](mcp-anmeldung.md).
 
 ### Eingebautes web_fetch (`mcp.builtin.web_fetch`, AIGW-133)
 
@@ -495,7 +519,8 @@ auth:
         # jwks_uri: ...                  # entra: Standard <authority>/<tid>/discovery/v2.0/keys
         # algorithms: [RS256, ES256]     # Teilmenge; none/HS* nie
         # identity_claims: [azp, appid]  # Kennung für die Zuordnung (generic: [sub])
-        # user_claim: oid                # nur Attribution delegierter Tokens
+        # user_claim: oid                # Nutzer delegierter Tokens (Attribution, wirksamer Nutzer)
+        # user_issuer: <authority>/<tid>/v2.0   # entra-Standard; OIDC-Issuer der verknüpften User (AIGW-156)
         required_roles: [Gateway.Invoke] # optional, App-only (roles)
         # required_scopes: [access_as_user]   # optional, OBO/Agent-User (scp)
         # require_agent: true            # nur Agent-Identitäten (xms_act_fct enthält 11)

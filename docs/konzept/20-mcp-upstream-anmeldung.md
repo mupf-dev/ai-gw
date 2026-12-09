@@ -6,8 +6,10 @@ Erst nach der Freigabe beginnt die Umsetzung in den Ausbaustufen aus §16.
 
 **Umsetzungsstand:** Stufe 1 (Freigaben `global`/`organization`, `mode: limit`, Rechte §4,
 Migration 0022, „Wirksam für …“ nur Tools) ist mit AIGW-153 umgesetzt, Stufe 2 (Profile,
-geteilte Verfahren, `McpCredentialBinding`, Crate `aigw-oauth`, Migration 0023) mit AIGW-154 –
-Details und Abweichungen in §16 („Umsetzung Stufe 1“, „Umsetzung Stufe 2“). Betrieb:
+geteilte Verfahren, `McpCredentialBinding`, Crate `aigw-oauth`, Migration 0023) mit AIGW-154,
+Stufe 3 (`entra-obo`, wirksamer Nutzer, Sessions und Verbindungen je Nutzer, ohne Migration) mit
+AIGW-156 – Details und Abweichungen in §16 („Umsetzung Stufe 1/2/3“). Stufe 3 ist **nur gegen
+Mock-IdP geprüft**, nicht gegen einen echten Entra-Tenant (§16, „Umsetzung Stufe 3“). Betrieb:
 [docs/betrieb/mcp-anmeldung.md](../betrieb/mcp-anmeldung.md).
 
 Es geht um zwei Fragen. Erstens: **Wer** darf einen Upstream-MCP-Server nutzen? Das regeln die
@@ -1112,6 +1114,61 @@ Reihenfolge nach Empfehlung K7. Die Nummern der Aufgabe stehen in Klammern.
     stille Umwandlung, da `ProviderCredential` kein Gegenstück in der neuen Form hat).
   - `mcp-servers:status` fasst mehrere Verbindungen eines Servers (Profile) zu einem Eintrag
     zusammen (verbunden, sobald eine steht).
+
+**Umsetzung Stufe 3 (AIGW-156):**
+
+- `McpAuth::EntraObo` (`entra`, `scopes`, `issuer`, optional `audiences`, `fallback`, `header`,
+  `scheme`, `assignableTo`); Prüfung in `aigw_core::mcp_auth` (Admin-API und GitOps gleich):
+  `scopes` 1–32 ohne `offline_access`/`openid`, **alle** Scopes in `mcp.auth.token_targets`
+  (`target_scopes`), `entra.clientId` Pflicht, `fallback` nur `none`.
+- `aigw-oauth`: `EntraFetcher::on_behalf_of` mit denselben Client-Nachweisen wie Client
+  Credentials (Secret, Zertifikat, Workload Identity, Managed Identity als FIC);
+  Fehlerantworten tragen `claims` (≤ 4 KiB, gültiges JSON) und `suberror`.
+- Wirksamer Nutzer (§6.1): `auth.jwt.issuers[].user_issuer` (Entra-Standard
+  `<authority>/<tid>/v2.0`), Index (OIDC-Issuer, Kennung) → `User` im Snapshot (Nutzer gehören
+  jetzt zum Snapshot, inkrementell über das Journal). `WorkloadPrincipal` merkt sich die passenden
+  `aud` (nicht protokolliert).
+- `aigw-mcp`: Upstream-Identität `<profil>#obo:<tid>/<oid>`, OBO-Cache in einer eigenen LRU je
+  (Server, Profil, Nutzer, SHA-256 der Assertion); Pool mit nutzergebundenen Verbindungen
+  (`mcp.upstream.max_identity_connections[_per_server]`, `identity_idle_secs`, Abbau mit
+  `DELETE`), Fehler der Nutzeranmeldung ohne Backoff und ohne Einfluss auf den Serverstatus;
+  Client-Sessions an (Key, Nutzer, Workload-Identität) gebunden, `mcp.max_sessions_per_user`.
+- Fehler nach §11: `obo_token_required`/`obo_audience_mismatch` (`-32003`), `consent_required`
+  und `obo_invalid_grant` (`-32007`, neu `UPSTREAM_AUTH`), Claims-Challenge als HTTP 401 mit
+  `WWW-Authenticate` und `-32001`; `tools/call` als Tool-Ergebnis `isError` mit
+  `_meta.aigw.code`, aggregiertes `tools/list` mit `_meta.aigw.unavailable`. Vor dem Antwortstrom
+  eines `tools/call` wird das Token geholt (`prepare_call`), damit auch bei SSE eine
+  Claims-Challenge als 401 ankommt.
+- Request-Log (`McpCall.auth`: Verfahren, Profil, Bindung, `shared`/`obo`, Nutzer), Metriken
+  `kind="identity"` und `status="auth_required"`, OTel-Attribut `aigw.mcp.auth.method`.
+- Admin-API: `…/effective?apiKey=&user=` mit `userBound`, `user`, `errorCode`; UI-Formular für
+  `entra-obo` mit Felderhalt, Feld „Nutzer“ in „Wirksam für …“.
+- **Abweichungen bzw. Präzisierungen:**
+  - Cache-Schlüssel: Konzept „Assertion-Hash + Scopes“ (E43), umgesetzt als (Server, Profil inkl.
+    Client/Scopes/Geheimnisse, Nutzer `tid`/`oid`, SHA-256 der Assertion) – strenger, ein neues
+    Eingangstoken führt immer zu einem neuen Tausch.
+  - Neues optionales Feld `audiences` (erlaubte `aud` des Eingangstokens, Standard `clientId` und
+    `api://<clientId>`): Das Gateway prüft die Zielgruppe vor dem Tausch (`obo_audience_mismatch`),
+    statt sich nur auf Entra zu verlassen.
+  - `fallback: oauth2-user:<profil>` wird bis Stufe 4 mit `422` abgelehnt; ohne Entra-Token gilt
+    `obo_token_required` (auch dort, wo §6.3 Zeilen 2/3/8 den Rückfall zeigen).
+  - Ob `issuer` in `auth.jwt.issuers` existiert, prüft nur die Laufzeit (Admin-API und GitOps
+    kennen die Startkonfiguration der Datenebene nicht); Ergebnis `obo_token_required`.
+  - Mehrere gleichzeitige Eingangstokens desselben Nutzers teilen sich die Verbindung; das zuletzt
+    gesehene Token dient als Assertion für Hintergrundanfragen (z. B. Session-Ende).
+  - `invalid_grant` beim OBO (ohne `suberror: consent_required`) erhält den eigenen Code
+    `obo_invalid_grant` (`-32007`); §11 nennt den Fall nicht.
+  - `list_changed` einer Nutzerverbindung geht weiter an alle Sessions des Servers (nur ein
+    erneutes Listen, kein Datenabfluss); die Filterung je Identität folgt mit Stufe 4.
+  - Das persistierte Request-Log (`request_log`) trägt wie bisher `workload` (mit `oid`); die
+    Anmeldung des MCP-Aufrufs steht im Eintrag (`McpCall.auth`) für Beobachter, Metriken und Log,
+    eine eigene Spalte folgt mit der Migration der Stufe 4.
+- **Nicht gegen einen echten Entra-Tenant geprüft** (Entscheidung des Users, nur Mock-IdP):
+  Managed Identity/FIC als Client-Nachweis beim OBO (F3a), das genaue Claims-Challenge-Verhalten
+  (Inhalt von `claims`, `suberror`-Werte, Verhalten realer Clients auf `401`), der
+  `resource`-Parameter bei Entra (SymphonAI sendet nur `scope`, K15) und Agent-Tokens als
+  Assertion (K6). Checkliste für den manuellen Abnahmetest:
+  [Betriebshandbuch §7.8](../betrieb/mcp-anmeldung.md).
 
 **Doku je Stufe:**
 

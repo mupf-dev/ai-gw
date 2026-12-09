@@ -7,6 +7,31 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **MCP-Upstream-Anmeldung je Nutzer per Entra On-Behalf-Of** (AIGW-156, Stufe 3 aus Konzept 20):
+  Verfahren `entra-obo` – das eingehende Entra-Token des Nutzers (Aussteller aus
+  `auth.jwt.issuers`, `idtyp=user`, `aud` = Gateway-App, prüfbar über `audiences`) wird per OBO
+  gegen ein Token für die Scopes des Profils getauscht, nie weitergereicht. Client-Nachweis der
+  Gateway-App per Secret, Zertifikat, Workload Identity oder Managed Identity als FIC. Alle
+  Scopes nur aus `mcp.auth.token_targets` (E47). OBO-Tokens nur im RAM (LRU je Server, Profil,
+  Nutzer und Assertion-Hash, Ablauf beachtet). **Wirksamer Nutzer** (delegiertes Token →
+  `User` über `auth.jwt.issuers[].user_issuer` + `oid`, sonst `ApiKey.spec.user`; Nutzer gehören
+  jetzt zum Snapshot). Upstream-Verbindungen je (Server, Profil, Nutzer) mit
+  `mcp.upstream.max_identity_connections[_per_server]` und Leerlauf-Abbau
+  (`identity_idle_secs`); Client-Sessions an Key, Nutzer und Workload-Identität gebunden,
+  `mcp.max_sessions_per_user`. Fehler nach §11: `obo_token_required`/`obo_audience_mismatch`
+  (`-32003`), `consent_required`/`obo_invalid_grant` (`-32007`), Claims-Challenge als HTTP 401 mit
+  `WWW-Authenticate: Bearer … error="insufficient_claims", claims="…"` (`-32001`;
+  `mcp.auth.claims_challenge: tool-error` als Alternative); `tools/call` meldet nutzergebundene
+  Fehler als Tool-Ergebnis mit `_meta.aigw.code`, aggregiertes `tools/list` mit
+  `_meta.aigw.unavailable`. Request-Log-Eintrag mit Anmeldung und Nutzer, Metriken
+  `aigw_mcp_upstream_connections{kind="identity"}`, `aigw_mcp_calls_total{status="auth_required"}`.
+  Admin-API „Wirksam für …“ mit `?user=` (`userBound`, `errorCode`), Admin-UI-Formular für
+  `entra-obo`. Betriebshandbuch: Rezept M365/Graph per OBO und Checkliste für den manuellen
+  Abnahmetest – **nicht gegen einen echten Entra-Tenant geprüft** (FIC/Managed Identity beim OBO,
+  Claims-Challenge-Details, `resource` bei Entra).
+
 ## [0.7.0] – 2026-12-09
 
 ### Hinzugefügt

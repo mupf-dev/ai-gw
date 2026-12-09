@@ -181,9 +181,13 @@ enthalten (`authorization`, `cookie`, `mcp-session-id` … werden abgelehnt).
 (`McpCredentialBinding`) ordnen Organisation, Team oder Key ein Profil zu. Header werden je
 Anfrage berechnet, Tokens vor Ablauf erneuert, nach `401` einmal erneuert und wiederholt;
 Verbindungen gibt es je (Server, Profil). Betrieb: [mcp-anmeldung.md](../betrieb/mcp-anmeldung.md).
-Nutzergebundene Verfahren (`entra-obo`, `oauth2-user`, `user-token`) und `entra-agent-id`
-folgen mit den Stufen 3 bis 5 aus [20-mcp-upstream-anmeldung.md](20-mcp-upstream-anmeldung.md).
-Grundsatz bleibt: Eingehende Tokens erreichen nie einen Upstream.
+Stufe 3 (AIGW-156) ergänzt `entra-obo`: Das eingehende Entra-Token des Nutzers wird per
+On-Behalf-Of getauscht (nie weitergereicht), Upstream-Verbindungen gibt es dafür je (Server,
+Profil, Nutzer) mit Grenzen und Leerlauf-Abbau, Client-Sessions sind an Key, wirksamen Nutzer und
+Workload-Identität gebunden (fremdes Token mit derselben Session-ID → `404`). `oauth2-user`,
+`user-token` und `entra-agent-id` folgen mit den Stufen 4 und 5 aus
+[20-mcp-upstream-anmeldung.md](20-mcp-upstream-anmeldung.md). Grundsatz bleibt: Eingehende Tokens
+erreichen nie einen Upstream.
 
 **Eingebauter Server (`transport: builtin`, AIGW-133):** Name `aigw`, URL `builtin:aigw`;
 das Gateway führt seine Werkzeuge (`web_fetch`) selbst aus – ohne Verbindung und Pool, aber mit

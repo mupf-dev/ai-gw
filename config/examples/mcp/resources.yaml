@@ -62,7 +62,7 @@ spec:
   tools: ["get_*", "search_*", "create_issue"]
 ---
 # AIGW-154: Anmeldeprofile am Server und Bindungen (docs/betrieb/mcp-anmeldung.md).
-# Benötigt AIGW_SECRET_DOCS_MCP_TOKEN und AIGW_SECRET_DOCS_CI_TOKEN.
+# Benötigt AIGW_SECRET_DOCS_MCP_TOKEN, AIGW_SECRET_DOCS_CI_TOKEN und (AIGW-156) AIGW_SECRET_GATEWAY_APP.
 apiVersion: aigw/v1alpha1
 kind: Secret
 metadata: {name: docs-mcp}
@@ -70,6 +70,7 @@ spec:
   data:
     value: {valueFrom: {env: AIGW_SECRET_DOCS_MCP_TOKEN}}
     ci: {valueFrom: {env: AIGW_SECRET_DOCS_CI_TOKEN}}
+    gatewayApp: {valueFrom: {env: AIGW_SECRET_GATEWAY_APP}}   # Client-Secret der Gateway-App (entra-obo)
 ---
 apiVersion: aigw/v1alpha1
 kind: McpServer
@@ -87,6 +88,15 @@ spec:
     gateway:                              # Managed Identity des Gateways (token_targets in aigw.yaml)
       method: entra-managed-identity
       scope: api://11111111-2222-3333-4444-555555555555/.default
+    user:                                 # AIGW-156: je Nutzer per Entra On-Behalf-Of
+      method: entra-obo
+      issuer: entra-prod                  # auth.jwt.issuers in aigw.yaml
+      entra:
+        credential: clientSecret
+        tenantId: 72f988bf-86f1-41af-91ab-2d7cd011db47
+        clientId: 0c2f7a51-6b3e-4d1a-9f2e-7d8c6b5a4e31
+        secret: {name: docs-mcp, field: gatewayApp}
+      scopes: [api://11111111-2222-3333-4444-555555555555/Mail.Read]
 ---
 apiVersion: aigw/v1alpha1
 kind: McpCredentialBinding
