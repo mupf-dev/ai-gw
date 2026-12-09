@@ -6,6 +6,7 @@
   // - Bootstrap-Token aktiv (F56, auth/info `bootstrap`) – Notfallzugang abschalten
   // - Nur-YAML-Modus (F56, auth/info `readOnly`) – Schreibaktionen sind ausgeblendet
   import { isMock } from '../mode.svelte';
+  import { isSelfServiceOnly } from '../rbac.svelte';
   import { href } from '../router.svelte';
   import { auth } from '../session.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -31,7 +32,7 @@
     </span>
   </div>
 {/if}
-{#if auth.bootstrap && !isMock()}
+{#if auth.bootstrap && !isMock() && !isSelfServiceOnly()}
   <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-warning-fg/30 bg-warning-bg px-4 py-2 text-sm text-warning-fg sm:px-6 lg:px-8" role="status" data-testid="bootstrap-banner">
     <Icon name="lock" size={14} />
     <span class="min-w-0 flex-1">

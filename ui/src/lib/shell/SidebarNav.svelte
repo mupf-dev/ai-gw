@@ -34,7 +34,7 @@
     <a href={href('/')} onclick={onnavigate} class="rounded-md" aria-label="SymphonAI – Übersicht"><Logo /></a>
   </div>
   <nav class="scrollbar-thin flex flex-1 flex-col gap-4 overflow-y-auto px-3 py-2" aria-label="Hauptnavigation">
-    {#each NAV as group, gi (gi)}
+    {#each NAV.filter((g) => !isSelfServiceOnly() || g.items.some((p) => p.selfService)) as group, gi (gi)}
       <div class="flex flex-col gap-0.5">
         {#if group.label}<div class="label-caps px-2.5 pb-1 text-fg-subtle">{group.label}</div>{/if}
         {#each group.items.filter((p) => (isSelfServiceOnly() ? p.selfService : !p.adminOnly || isGlobalAdmin())) as p (p.id)}{@render link(p)}{/each}
@@ -42,6 +42,6 @@
     {/each}
   </nav>
   <div class="flex flex-col gap-0.5 border-t border-sidebar-line px-3 py-3">
-    {#each NAV_FOOTER as p (p.id)}{@render link(p)}{/each}
+    {#each NAV_FOOTER.filter(() => !isSelfServiceOnly()) as p (p.id)}{@render link(p)}{/each}
   </div>
 </div>

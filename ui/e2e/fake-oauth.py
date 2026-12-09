@@ -65,7 +65,7 @@ E = 65537
 while True:
     P, Q = prime(1024), prime(1024)
     PHI = (P - 1) * (Q - 1)
-    if P != Q and PHI % E:
+    if P != Q and PHI % E and (P * Q).bit_length() == 2048:
         break
 N = P * Q
 D = pow(E, -1, PHI)

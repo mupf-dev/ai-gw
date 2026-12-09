@@ -29,6 +29,15 @@
   const secretItems = $derived(secrets.map((s) => ({ value: s, label: s })));
   const methods = $derived(allowNone ? [{ value: '', label: 'ohne Anmeldung' }, ...AUTH_METHODS] : AUTH_METHODS);
   const ambient = $derived(form.entraCredential === 'workloadIdentity' || form.entraCredential === 'federatedManagedIdentity');
+  // AIGW-155: Beim Wechsel auf oauth2-user ist Discovery am MCP-Server (RFC 9728) der Standard.
+  let prevMethod = form.method;
+  $effect(() => {
+    const m = form.method;
+    if (m !== prevMethod) {
+      if (m === 'oauth2-user' && !form.tokenEndpoint && !form.authorizationEndpoint) form.discovery = 'mcp';
+      prevMethod = m;
+    }
+  });
 </script>
 
 <div class="grid gap-3 sm:grid-cols-2" data-testid={testid}>

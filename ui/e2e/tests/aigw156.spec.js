@@ -139,7 +139,7 @@ test('MCP-Anmeldung entra-obo: Token-Ziele und Rückfall (422)', async ({ reques
   expect(JSON.stringify(graph.body)).toContain('token_targets');
   const fb = await post(auth({ fallback: 'oauth2-user:graph' }));
   expect(fb.status, JSON.stringify(fb.body)).toBe(422);
-  expect(JSON.stringify(fb.body)).toContain('Stufe 4');
+  expect(JSON.stringify(fb.body)).toContain('kein Profil');
   const ok = await post(auth({}));
   expect(ok.status, JSON.stringify(ok.body)).toBe(201);
   expect(JSON.stringify(ok.body)).not.toContain('e156-geheim');

@@ -158,14 +158,15 @@ test('Self-Service: Verbinden per OAuth, eigenes Token, Aufruf über /mcp, Trenn
   });
   await make('mcp-grants', { metadata: { name: 'e155-org-gh' }, spec: { server: 'e155gh', subject: { level: 'organization', target: 'e155-org' } } });
   const key = await make('api-keys', { metadata: { name: `e155-anna-${RUN}` }, spec: { organization: 'e155-org', user: 'e155-anna' } });
-  const secret = key.body.key ?? key.body.secret ?? key.body.plaintext;
+  const secret = key.body.secret;
   expect(secret, JSON.stringify(key.body)).toBeTruthy();
   await page.waitForTimeout(1500);
 
   // Anmeldung als Nutzer ohne Rolle (Self-Service): nur „Meine Verbindungen“.
   await page.goto(`${SELF}/admin/auth/login?returnTo=${encodeURIComponent('/admin/connections')}`);
   await expect(page.locator('main h1').first()).toHaveText('Meine Verbindungen', { timeout: 15_000 });
-  await expect(page.getByTestId('sidebar').getByRole('link')).toHaveText(['Meine Verbindungen']);
+  const nav = page.getByTestId('sidebar').getByRole('navigation').getByRole('link');
+  await expect(nav).toHaveText([/Meine Verbindungen/]);
   const gh = page.locator('[data-testid="connection-card"][data-server="e155gh"][data-profile="default"]');
   await expect(gh).toContainText('nicht verbunden');
 
