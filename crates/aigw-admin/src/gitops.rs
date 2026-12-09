@@ -71,6 +71,8 @@ pub struct GitopsState {
     /// `gitops.manage_users` (S-05): Rolle `gitops` darf `User` mit Rollen bzw.
     /// OIDC-Verknüpfung schreiben. Ein globaler `admin` darf es immer.
     pub manage_users: bool,
+    /// `mcp.auth.token_targets` (AIGW-154/E47): erlaubte Token-Ziele der Gateway-Identität.
+    pub mcp_token_targets: Vec<aigw_core::config::McpTokenTarget>,
 }
 
 impl fmt::Debug for GitopsState {
@@ -248,6 +250,7 @@ pub(crate) async fn apply_config(
         plugin_bindings: Some(crate::plugin_bindings::check),
         // S-05: Nutzer mit Rollen/OIDC nur als globaler admin oder mit gitops.manage_users.
         manage_users: st.manage_users || p.can(Permission::Write, &Target::Global),
+        mcp_token_targets: st.mcp_token_targets.clone(),
     };
     let report = gitops::apply(&st.store, &st.keyring, &docs, &opts, &ProcessSecrets)
         .await

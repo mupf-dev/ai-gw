@@ -215,6 +215,7 @@ fn serve(
     // AIGW-135: Rollen der Instanz; AIGW-133: eingebaute MCP-Werkzeuge.
     config.server.roles.validate()?;
     config.mcp.builtin.validate()?;
+    config.mcp.auth.validate()?;
     // AIGW-129/131: Lauf-Kontrolle.
     config.runs.validate()?;
 
@@ -488,6 +489,7 @@ fn serve(
                 .with_price_suggester(price_suggester)
                 .with_keyring(std::sync::Arc::clone(&runtime_state.keyring))
                 .with_upstream_policy(upstreams.clone())
+                .with_mcp_token_targets(config.mcp.auth.token_targets.clone())
                 .with_wasm_max_module_bytes(config.wasm.max_module_bytes)
                 .with_wasm_trust(std::sync::Arc::new(
                     aigw_core::wasm::TrustPolicy::from_config(&config.wasm)?,
@@ -543,6 +545,7 @@ fn serve(
                 // F52: valueFrom.file über die Admin-API nur innerhalb von gitops.secret_dir.
                 secret_dir: config.gitops.secret_dir.clone(),
                 manage_users: config.gitops.manage_users,
+                mcp_token_targets: config.mcp.auth.token_targets.clone(),
             },
         ))
         .merge(aigw_admin::usage::router(aigw_admin::usage::UsageState {
@@ -602,6 +605,7 @@ fn serve(
             roles: Some(config.server.roles.clone()),
             runs: run_service.as_ref().map(|r| r.metrics()),
             mcp_guard: Some(mcp_guard.metrics()),
+            mcp_gateway: gateway.clone(),
             startup: Some(startup.clone()),
             #[cfg(feature = "wasm")]
             wasm: wasm_rt.as_ref().map(|r| std::sync::Arc::clone(r.metrics())),

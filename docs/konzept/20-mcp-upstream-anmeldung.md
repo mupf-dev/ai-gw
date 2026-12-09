@@ -5,8 +5,10 @@
 Erst nach der Freigabe beginnt die Umsetzung in den Ausbaustufen aus §16.
 
 **Umsetzungsstand:** Stufe 1 (Freigaben `global`/`organization`, `mode: limit`, Rechte §4,
-Migration 0022, „Wirksam für …“ nur Tools) ist mit AIGW-153 umgesetzt – Details und
-Abweichungen in §16 („Umsetzung Stufe 1“).
+Migration 0022, „Wirksam für …“ nur Tools) ist mit AIGW-153 umgesetzt, Stufe 2 (Profile,
+geteilte Verfahren, `McpCredentialBinding`, Crate `aigw-oauth`, Migration 0023) mit AIGW-154 –
+Details und Abweichungen in §16 („Umsetzung Stufe 1“, „Umsetzung Stufe 2“). Betrieb:
+[docs/betrieb/mcp-anmeldung.md](../betrieb/mcp-anmeldung.md).
 
 Es geht um zwei Fragen. Erstens: **Wer** darf einen Upstream-MCP-Server nutzen? Das regeln die
 Freigaben auf den Ebenen global, Organisation, Team und Key. Zweitens: **Mit welcher Identität**
@@ -1071,6 +1073,45 @@ Reihenfolge nach Empfehlung K7. Die Nummern der Aufgabe stehen in Klammern.
   Stand (eine Org-Grenze lässt sich also nicht durch Umstellen auf `allow` entfernen).
 - Die Freigabeliste zeigt eingeschränkten Rollen globale Freigaben, Freigaben ihrer
   Organisation und – wie bei den Keys (F193) – Freigaben teamloser Keys der Organisation.
+
+**Umsetzung Stufe 2 (AIGW-154):**
+
+- Typen `aigw_core::resource::McpAuth` (`#[serde(tag = "method")]`, `deny_unknown_fields` je
+  Verfahren) und `McpCredentialBindingSpec`; Prüfung in `aigw_core::mcp_auth` (Admin-API und
+  GitOps gleich): Verfahren und Felder, Endpunkte gegen die SSRF-Regeln, Secret und Feld
+  existieren, `mcp.auth.token_targets` (`check_token_target`), Bindung gegen den Server.
+- Crate `aigw-oauth`: `entra` (umgezogen, Anbieter unverändert über Konstruktoren und
+  Wiederexport in `aigw-providers::entra`), `client_credentials`, `jwt`, `discovery`, `cache`
+  (`TokenCell` mit gemeinsamem Abruf, Invalidierung nach Generation, `TokenRegistry` als LRU,
+  `RefreshLimiter`), `token` (Fehler mit Ergebnisklasse für Metriken).
+- `aigw-mcp`: `auth::resolve` (§6.2 ohne `agent`) und `UpstreamAuth` (Header je Anfrage, `401` →
+  einmal erneuern und wiederholen, auch beim älteren SSE-Transport); Pool je (Server,
+  Upstream-Identität = Profil bzw. `@bindung` für eine eigene Anmeldung).
+- **Abweichungen bzw. Präzisierungen:**
+  - Profile gibt es nur für HTTP-Transporte; stdio-Server behalten den Altweg
+    (`settings.credentialEnv`), weil ein Token in der Prozessumgebung nicht erneuert werden kann.
+  - `client.auth: entra-federated` im **generischen** Client wird abgelehnt (`422`): Das Token der
+    Managed Identity für `api://AzureADTokenExchange` ginge sonst an einen frei gewählten
+    Token-Endpunkt. Die Föderation gibt es nur als `entra.credential: federatedManagedIdentity`
+    mit Entra-Authority aus der Prozessumgebung (wie `workloadIdentity`).
+  - `token_targets` gelten neben `entra-managed-identity` auch für Entra-Client-Credentials mit
+    `workloadIdentity`/`federatedManagedIdentity` (beides ist die Identität des Gateways); für
+    `clientSecret`/`clientCertificate` (Geheimnis des Admins) nicht.
+  - `client_secret_basic` ist Standard; `client_secret_post` nur, wenn die Metadaten des
+    Authorization Servers es als einziges Secret-Verfahren nennen.
+  - `discovery: mcp` liest in Stufe 2 nur das Protected-Resource-Dokument per well-known-URL;
+    der Weg über `WWW-Authenticate: … resource_metadata` (401 ohne Token) und
+    `POST …/auth:discover` folgen mit Stufe 4 (dort wird Discovery für den Browser-Flow nötig).
+  - Request-Log und OTel tragen die Anmeldung noch nicht (`RequestRecord.mcp.auth`); sichtbar
+    sind Verfahren und Profil in Metriken, Logs und „Wirksam für …“. Neuer Ergebniswert
+    `aigw_mcp_calls_total{status="auth_failed"}` statt `auth_required` (nutzergebundene Fehler
+    folgen mit Stufe 3/4).
+  - Secret-Verweise in Profilen sind keine Fremdschlüssel: Ein gelöschtes Secret wird erst zur
+    Laufzeit bemerkt (`auth_misconfigured`, Aufruf abgelehnt) – wie bei Plugin-Bindungen.
+  - Die Admin-UI behält den Altweg, bis im Server-Formular „Anmeldeprofil“ gewählt wird (keine
+    stille Umwandlung, da `ProviderCredential` kein Gegenstück in der neuen Form hat).
+  - `mcp-servers:status` fasst mehrere Verbindungen eines Servers (Profile) zu einem Eintrag
+    zusammen (verbunden, sobald eine steht).
 
 **Doku je Stufe:**
 

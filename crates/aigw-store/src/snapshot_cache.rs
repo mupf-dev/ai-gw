@@ -141,6 +141,9 @@ struct Body {
     plugin_bindings: Vec<PluginBinding>,
     mcp_servers: Vec<McpServer>,
     mcp_grants: Vec<McpGrant>,
+    /// Anmelde-Bindungen (AIGW-154; ältere Caches ohne Feld lesbar).
+    #[serde(default)]
+    mcp_credential_bindings: Vec<aigw_core::resource::McpCredentialBinding>,
     /// Tool-Richtlinien (AIGW-87; ältere Caches ohne Feld lesbar).
     #[serde(default)]
     tool_policies: Vec<aigw_core::tools::ToolPolicy>,
@@ -224,6 +227,7 @@ impl Body {
             plugin_bindings: p.plugin_bindings,
             mcp_servers: p.mcp_servers,
             mcp_grants: p.mcp_grants,
+            mcp_credential_bindings: p.mcp_credential_bindings,
             tool_policies: p.tool_policies,
             gateway_settings: p.runtime.gateway_settings,
             egress_policies: p.runtime.egress_policies,
@@ -289,6 +293,7 @@ impl Body {
             plugin_bindings: self.plugin_bindings,
             mcp_servers: self.mcp_servers,
             mcp_grants: self.mcp_grants,
+            mcp_credential_bindings: self.mcp_credential_bindings,
             tool_policies: self.tool_policies,
             runtime: aigw_core::runtime_settings::RuntimeResources {
                 gateway_settings: self.gateway_settings,

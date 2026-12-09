@@ -126,6 +126,14 @@ async fn load_once(store: &Store, keyring: Option<&Keyring>) -> Result<State, St
             ResourceKind::McpGrant => {
                 plain::<McpGrantSpec>(store, out, ResourceSpec::McpGrant).await?;
             }
+            ResourceKind::McpCredentialBinding => {
+                plain::<aigw_core::resource::McpCredentialBindingSpec>(
+                    store,
+                    out,
+                    ResourceSpec::McpCredentialBinding,
+                )
+                .await?;
+            }
             ResourceKind::ToolPolicy => {
                 plain::<aigw_core::tools::ToolPolicySpec>(store, out, ResourceSpec::ToolPolicy)
                     .await?;
@@ -391,6 +399,7 @@ impl ScopeSet {
             ResourceSpec::ApiKey(_) => self.keys.contains(name),
             ResourceSpec::PluginBinding(b) => self.covers(&b.scope),
             ResourceSpec::McpGrant(g) => self.covers(&g.subject),
+            ResourceSpec::McpCredentialBinding(b) => self.covers(&b.subject),
             ResourceSpec::ToolPolicy(t) => self.covers(&t.scope),
             ResourceSpec::EgressPolicy(e) => self.covers(&e.scope),
             _ => false,

@@ -59,6 +59,8 @@ pub struct SnapshotParts {
     pub mcp_servers: Vec<McpServer>,
     /// MCP-Freigaben.
     pub mcp_grants: Vec<McpGrant>,
+    /// Anmelde-Bindungen (AIGW-154).
+    pub mcp_credential_bindings: Vec<crate::resource::McpCredentialBinding>,
     /// Tool-Richtlinien (AIGW-87).
     pub tool_policies: Vec<ToolPolicy>,
     /// WASM-Module (AIGW-63).
@@ -109,6 +111,10 @@ pub struct SnapshotPatch {
     pub mcp_grants: Vec<Change<McpGrant>>,
     /// Alle MCP-Freigaben neu (wie `replace_plugin_bindings`).
     pub replace_mcp_grants: Option<Vec<McpGrant>>,
+    /// Anmelde-Bindungen (einzelne Änderungen, AIGW-154).
+    pub mcp_credential_bindings: Vec<Change<crate::resource::McpCredentialBinding>>,
+    /// Alle Anmelde-Bindungen neu (wie `replace_mcp_grants`).
+    pub replace_mcp_credential_bindings: Option<Vec<crate::resource::McpCredentialBinding>>,
     /// Tool-Richtlinien (einzelne Änderungen, AIGW-87).
     pub tool_policies: Vec<Change<ToolPolicy>>,
     /// Alle Tool-Richtlinien neu (wie `replace_plugin_bindings`).
@@ -133,6 +139,7 @@ impl SnapshotPatch {
             + self.plugin_bindings.len()
             + self.mcp_servers.len()
             + self.mcp_grants.len()
+            + self.mcp_credential_bindings.len()
             + self.tool_policies.len()
             + self.wasm_modules.len()
     }
@@ -142,6 +149,7 @@ impl SnapshotPatch {
         self.len() == 0
             && self.replace_plugin_bindings.is_none()
             && self.replace_mcp_grants.is_none()
+            && self.replace_mcp_credential_bindings.is_none()
             && self.replace_tool_policies.is_none()
             && self.runtime.is_none()
     }
@@ -174,6 +182,10 @@ fn sort_bindings(b: &mut [Arc<PluginBinding>]) {
 
 fn sort_grants(g: &mut [Arc<McpGrant>]) {
     g.sort_by(|a, b| a.metadata.name.cmp(&b.metadata.name));
+}
+
+fn sort_credential_bindings(b: &mut [Arc<crate::resource::McpCredentialBinding>]) {
+    b.sort_by(|a, b| a.metadata.name.cmp(&b.metadata.name));
 }
 
 /// Tool-Richtlinien sortieren und den Index neu bauen (AIGW-87).
@@ -364,6 +376,12 @@ impl Snapshot {
         }
         snap.mcp_grants = parts.mcp_grants.into_iter().map(Arc::new).collect();
         sort_grants(&mut snap.mcp_grants);
+        snap.mcp_credential_bindings = parts
+            .mcp_credential_bindings
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        sort_credential_bindings(&mut snap.mcp_credential_bindings);
         let tools = parts
             .tool_policies
             .into_iter()
@@ -433,6 +451,10 @@ impl Snapshot {
                 s.id
             }),
             mcp_grants: sorted(self.mcp_grants.iter().map(|g| (**g).clone()), |g| g.id),
+            mcp_credential_bindings: sorted(
+                self.mcp_credential_bindings.iter().map(|b| (**b).clone()),
+                |b| b.id,
+            ),
             tool_policies: sorted(self.tool_policies.iter().map(|p| (**p).clone()), |p| p.id),
             wasm_modules: sorted(self.wasm_modules.values().map(|m| (**m).clone()), |m| m.id),
             runtime: (*self.runtime).clone(),
@@ -753,6 +775,16 @@ impl Snapshot {
             |_| true,
         );
         sort_grants(&mut s.mcp_grants);
+
+        // Anmelde-Bindungen (AIGW-154).
+        s.mcp_credential_bindings = apply_list(
+            &self.mcp_credential_bindings,
+            patch.replace_mcp_credential_bindings,
+            patch.mcp_credential_bindings,
+            |b| b.id,
+            |_| true,
+        );
+        sort_credential_bindings(&mut s.mcp_credential_bindings);
 
         // Tool-Richtlinien (AIGW-87): Index nur bei Änderungen neu bauen.
         if patch.replace_tool_policies.is_none() && patch.tool_policies.is_empty() {

@@ -135,6 +135,8 @@ pub struct AdminState {
     pub(crate) webhook_tester: Option<Arc<dyn runtime_settings::WebhookTester>>,
     /// Startkonfiguration dieser Instanz und Startup-Overrides (AIGW-145).
     pub(crate) startup: Arc<startup_config::StartupAdmin>,
+    /// Erlaubte Token-Ziele der Gateway-Identität (`mcp.auth.token_targets`, AIGW-154/E47).
+    pub(crate) mcp_token_targets: Arc<[aigw_core::config::McpTokenTarget]>,
 }
 
 /// Empfänger von Ereignissen (Webhook): Ereignisname, Daten.
@@ -208,7 +210,19 @@ impl AdminState {
             config_webhooks: Arc::from(Vec::new()),
             webhook_tester: None,
             startup: Arc::default(),
+            mcp_token_targets: Arc::from(Vec::new()),
         }
+    }
+
+    /// Erlaubte Token-Ziele für MCP-Profile mit der Identität des Gateways
+    /// (`mcp.auth.token_targets`, AIGW-154): Profile außerhalb der Liste → `422`.
+    #[must_use]
+    pub fn with_mcp_token_targets(
+        mut self,
+        targets: Vec<aigw_core::config::McpTokenTarget>,
+    ) -> Self {
+        self.mcp_token_targets = Arc::from(targets);
+        self
     }
 
     /// Namen der JWT-Aussteller der Datenebene (`auth.jwt.issuers`, AIGW-115) – für
@@ -391,6 +405,7 @@ impl AdminState {
             config_webhooks: Arc::from(Vec::new()),
             webhook_tester: None,
             startup: Arc::default(),
+            mcp_token_targets: Arc::from(Vec::new()),
         })
     }
 

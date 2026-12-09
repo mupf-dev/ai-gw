@@ -184,6 +184,8 @@ fn snapshot() -> Snapshot {
                     enabled: true,
                     settings: Default::default(),
                     classification: None,
+                    auth: None,
+                    auth_profiles: Default::default(),
                 },
             ),
             credential: None,

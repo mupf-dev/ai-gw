@@ -96,6 +96,7 @@ impl Env {
             upstreams,
             secret_dir: Some(dir.join("secrets")),
             manage_users: false,
+            mcp_token_targets: Vec::new(),
         }));
         Self { app, dir }
     }

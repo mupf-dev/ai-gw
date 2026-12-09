@@ -396,6 +396,8 @@ async fn random_change(store: &Store, keyring: &Keyring, rng: &mut Rng) {
                     enabled: rng.chance(80),
                     settings: Default::default(),
                     classification: None,
+                    auth: None,
+                    auth_profiles: Default::default(),
                 };
                 if store
                     .create(ACTOR, meta.clone(), spec.clone())

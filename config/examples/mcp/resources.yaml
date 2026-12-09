@@ -60,3 +60,38 @@ spec:
   subject: {level: organization, target: acme}
   mode: limit
   tools: ["get_*", "search_*", "create_issue"]
+---
+# AIGW-154: Anmeldeprofile am Server und Bindungen (docs/betrieb/mcp-anmeldung.md).
+# Benötigt AIGW_SECRET_DOCS_MCP_TOKEN und AIGW_SECRET_DOCS_CI_TOKEN.
+apiVersion: aigw/v1alpha1
+kind: Secret
+metadata: {name: docs-mcp}
+spec:
+  data:
+    value: {valueFrom: {env: AIGW_SECRET_DOCS_MCP_TOKEN}}
+    ci: {valueFrom: {env: AIGW_SECRET_DOCS_CI_TOKEN}}
+---
+apiVersion: aigw/v1alpha1
+kind: McpServer
+metadata: {name: docs}
+spec:
+  url: https://m365-mcp.example.org/mcp
+  auth:                                   # Profil "default"
+    method: static
+    secret: {name: docs-mcp}
+  authProfiles:
+    ci:                                   # für Bindungen, Team-Admins von platform dürfen es zuordnen
+      method: static
+      secret: {name: docs-mcp, field: ci}
+      assignableTo: [{level: team, target: platform}]
+    gateway:                              # Managed Identity des Gateways (token_targets in aigw.yaml)
+      method: entra-managed-identity
+      scope: api://11111111-2222-3333-4444-555555555555/.default
+---
+apiVersion: aigw/v1alpha1
+kind: McpCredentialBinding
+metadata: {name: docs-platform}
+spec:
+  server: docs
+  subject: {level: team, target: platform}
+  profile: ci

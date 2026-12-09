@@ -5427,6 +5427,555 @@
         ]
       }
     },
+    "/admin/api/v1/mcp-credential-bindings": {
+      "get": {
+        "tags": [
+          "mcp-credential-bindings"
+        ],
+        "summary": "Listet Anmelde-Bindungen (nur im lesbaren Geltungsbereich).",
+        "operationId": "list_mcp_credential_bindings",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Seitengröße (1–500, Standard 50).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Fortsetzung (`nextCursor` der vorigen Seite).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Teilstring im Namen.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "description": "Label-Selektor `k=v,k2`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "server",
+            "in": "query",
+            "description": "Nur Bindungen dieses Servers.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "description": "Nur diese Ebene (`organization`, `team`, `api-key`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "description": "Nur Bindungen für dieses Ziel (Name auf jeder Ebene).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "profile",
+            "in": "query",
+            "description": "Nur Bindungen auf dieses Profil.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Seite",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpCredentialBindingList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ungültige Parameter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Keine Berechtigung",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "mcp-credential-bindings"
+        ],
+        "summary": "Legt eine Anmelde-Bindung an.",
+        "operationId": "create_mcp_credential_binding",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpCredentialBindingInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Angelegt",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Version"
+              },
+              "Location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Pfad"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpCredentialBinding"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ungültige Anfrage",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Keine Berechtigung (Ebene, assignableTo, eigene Anmeldung)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Name vergeben oder Ebene schon gebunden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ungültige Eingabe oder Verweis",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/mcp-credential-bindings/{name}": {
+      "get": {
+        "tags": [
+          "mcp-credential-bindings"
+        ],
+        "summary": "Liest eine Anmelde-Bindung.",
+        "operationId": "get_mcp_credential_binding",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gefunden",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Version für If-Match"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpCredentialBinding"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Keine Berechtigung",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "mcp-credential-bindings"
+        ],
+        "summary": "Ersetzt Labels und Spezifikation einer Anmelde-Bindung.",
+        "operationId": "put_mcp_credential_binding",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "ETag aus dem letzten Lesen oder `*` (Pflicht, F38; fehlt er: 428)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpCredentialBindingInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Geändert",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Neue Version"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpCredentialBinding"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ungültige Anfrage",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Keine Berechtigung",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ebene schon gebunden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "ETag passt nicht",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ungültige Eingabe oder Verweis",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match fehlt (F38)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "mcp-credential-bindings"
+        ],
+        "summary": "Löscht eine Anmelde-Bindung.",
+        "operationId": "delete_mcp_credential_binding",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "ETag aus dem letzten Lesen oder `*` (Pflicht, F38; fehlt er: 428)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Gelöscht"
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Keine Berechtigung",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Nicht gefunden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "ETag passt nicht",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match fehlt (F38)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/admin/api/v1/mcp-grants": {
       "get": {
         "tags": [
@@ -19485,6 +20034,235 @@
           }
         }
       },
+      "McpAuth": {
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/McpStaticAuth",
+                "description": "Geteiltes Geheimnis."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "method"
+                ],
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "static"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "Geteiltes Geheimnis."
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/McpClientCredentialsAuth",
+                "description": "OAuth 2.0 Client Credentials (generisch oder Entra)."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "method"
+                ],
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "oauth2-client-credentials"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "OAuth 2.0 Client Credentials (generisch oder Entra)."
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/McpManagedIdentityAuth",
+                "description": "Managed bzw. Workload Identity des Gateways."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "method"
+                ],
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "entra-managed-identity"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "Managed bzw. Workload Identity des Gateways."
+          }
+        ],
+        "description": "Anmeldeprofil: Verfahren (`method`) und seine Felder."
+      },
+      "McpAuthOrigin": {
+        "type": "string",
+        "description": "Herkunft der gewählten Anmeldung.",
+        "enum": [
+          "binding",
+          "server-default",
+          "legacy",
+          "none"
+        ]
+      },
+      "McpAuthScheme": {
+        "type": "string",
+        "description": "Schema des Header-Werts.",
+        "enum": [
+          "Bearer",
+          "none"
+        ]
+      },
+      "McpAuthorizationServer": {
+        "type": "object",
+        "description": "Generischer OAuth-Authorization-Server.",
+        "properties": {
+          "authorizationEndpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Authorization-Endpunkt (nur nutzergebundene Verfahren, ab Stufe 4)."
+          },
+          "discovery": {
+            "$ref": "#/components/schemas/McpDiscovery",
+            "description": "Art der Discovery."
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Issuer (Pflicht bei `discovery: issuer`; bei `mcp` optional zur Auswahl aus\n`authorization_servers`)."
+          },
+          "revocationEndpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Revocation-Endpunkt (RFC 7009, optional)."
+          },
+          "tokenEndpoint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Token-Endpunkt (Pflicht bei `discovery: none`)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpClientAuthMethod": {
+        "type": "string",
+        "description": "Client-Authentifizierung am Token-Endpunkt.",
+        "enum": [
+          "none",
+          "client-secret",
+          "private-key-jwt",
+          "entra-federated"
+        ]
+      },
+      "McpClientCredentialsAuth": {
+        "type": "object",
+        "description": "`oauth2-client-credentials`: Dienstidentität des Gateways (generisch oder Entra).",
+        "properties": {
+          "assignableTo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "description": "Zuordenbar an (für Bindungen eingeschränkter Rollen)."
+          },
+          "authorizationServer": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpAuthorizationServer",
+                "description": "Generischer Authorization Server (mit `client`; nicht zusammen mit `entra`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "client": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpOAuthClient",
+                "description": "Generischer OAuth-Client (mit `authorizationServer`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entra": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpEntraClient",
+                "description": "Entra ID statt `authorizationServer`/`client`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "header": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Header (Standard `authorization`)."
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Resource Indicator (RFC 8707; nur generisch, Standard: URL des Servers)."
+          },
+          "scheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpAuthScheme",
+                "description": "Schema (Standard `Bearer` beim Header `authorization`, sonst `none`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Scopes (bei Entra genau einer, z. B. `api://…/.default`)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpClientRegistration": {
+        "type": "string",
+        "description": "Registrierung des OAuth-Clients.",
+        "enum": [
+          "static",
+          "cimd",
+          "dcr"
+        ]
+      },
       "McpConnectionState": {
         "type": "string",
         "description": "Verbindungszustand eines Servers.",
@@ -19493,6 +20271,118 @@
           "down",
           "idle",
           "disabled"
+        ]
+      },
+      "McpCredentialBinding": {
+        "type": "object",
+        "description": "Anmelde-Bindung (gelesen).",
+        "required": [
+          "id",
+          "metadata",
+          "spec"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "ID (UUIDv7)."
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/ObjectMeta",
+            "description": "Metadaten."
+          },
+          "spec": {
+            "$ref": "#/components/schemas/McpCredentialBindingSpec",
+            "description": "Spezifikation."
+          }
+        }
+      },
+      "McpCredentialBindingInput": {
+        "type": "object",
+        "description": "Anmelde-Bindung (Eingabe für Anlegen und Ersetzen).",
+        "required": [
+          "metadata",
+          "spec"
+        ],
+        "properties": {
+          "metadata": {
+            "$ref": "#/components/schemas/ObjectMeta",
+            "description": "Metadaten (`name`, `labels`)."
+          },
+          "spec": {
+            "$ref": "#/components/schemas/McpCredentialBindingSpec",
+            "description": "Spezifikation."
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpCredentialBindingList": {
+        "type": "object",
+        "description": "Seite einer Liste: Anmelde-Bindungen.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpCredentialBinding"
+            },
+            "description": "Einträge (nach Name sortiert)."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Cursor der nächsten Seite."
+          }
+        }
+      },
+      "McpCredentialBindingSpec": {
+        "type": "object",
+        "description": "Zuordnung eines Anmeldeprofils zu einer Ebene (Konzept 20 §8.1): `organization`, `team`\noder `api-key`. Je (Server, Ebene, Ziel) höchstens eine Bindung.",
+        "required": [
+          "server",
+          "subject"
+        ],
+        "properties": {
+          "auth": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpAuth",
+                "description": "Eigene Anmeldung (schreibt nur der globale `admin`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Profil des Servers (`default` = `spec.auth`); genau eines von `profile`/`auth`."
+          },
+          "server": {
+            "type": "string",
+            "description": "MCP-Server (Name)."
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Scope",
+            "description": "Ebene und Ziel (`organization`, `team`, `api-key`)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpDiscovery": {
+        "type": "string",
+        "description": "Discovery des Authorization Servers.",
+        "enum": [
+          "mcp",
+          "issuer",
+          "none"
         ]
       },
       "McpEffective": {
@@ -19505,12 +20395,17 @@
           "serverAllowed",
           "requireRun",
           "grants",
-          "tools"
+          "tools",
+          "auth"
         ],
         "properties": {
           "apiKey": {
             "type": "string",
             "description": "API-Key."
+          },
+          "auth": {
+            "$ref": "#/components/schemas/McpEffectiveAuth",
+            "description": "Upstream-Anmeldung für diesen Key (AIGW-154)."
           },
           "grants": {
             "type": "array",
@@ -19548,6 +20443,93 @@
               "$ref": "#/components/schemas/McpEffectiveTool"
             },
             "description": "Entscheidung je angefragtem Tool (`?tools=`)."
+          }
+        }
+      },
+      "McpEffectiveAuth": {
+        "type": "object",
+        "description": "„Wirksam für …“: Anmeldung beim Upstream.",
+        "required": [
+          "origin",
+          "method",
+          "identity",
+          "bindings"
+        ],
+        "properties": {
+          "binding": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Gewählte Bindung."
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpEffectiveBinding"
+            },
+            "description": "Anwendbare Bindungen (api-key > team > organization)."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Konfigurationsfehler (z. B. Profil fehlt) – Aufrufe werden abgelehnt."
+          },
+          "identity": {
+            "type": "string",
+            "description": "Upstream-Identität (Verbindung je Server und Profil)."
+          },
+          "method": {
+            "type": "string",
+            "description": "Verfahren (`none` ohne Anmeldung)."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/McpAuthOrigin",
+            "description": "Herkunft."
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Profil (`default` = `spec.auth`; fehlt bei eigener Anmeldung, Altweg, ohne Anmeldung)."
+          }
+        }
+      },
+      "McpEffectiveBinding": {
+        "type": "object",
+        "description": "Anwendbare Bindung in der Reihenfolge der Auflösung (api-key > team > organization).",
+        "required": [
+          "name",
+          "subject",
+          "method",
+          "chosen"
+        ],
+        "properties": {
+          "chosen": {
+            "type": "boolean",
+            "description": "Gewählt (die erste anwendbare Bindung gewinnt)."
+          },
+          "method": {
+            "type": "string",
+            "description": "Verfahren (`static`, `oauth2-client-credentials`, `entra-managed-identity`)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name der Bindung."
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Profil (fehlt bei eigener Anmeldung)."
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Scope",
+            "description": "Ebene und Ziel."
           }
         }
       },
@@ -19649,6 +20631,87 @@
             "description": "Key-Freigaben (Einschränkung), die das Tool umfassen."
           }
         }
+      },
+      "McpEntraClient": {
+        "type": "object",
+        "description": "Entra-Einstellungen (Felder wie `ProviderCredential.spec.entra`).",
+        "required": [
+          "credential"
+        ],
+        "properties": {
+          "authority": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Authority (nur `https://host`, Sovereign Clouds; Standard\n`https://login.microsoftonline.com`; nicht bei den Verfahren mit Prozessidentität)."
+          },
+          "clientId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Client-ID der App-Registrierung (bei `workloadIdentity` Standard `AZURE_CLIENT_ID`)."
+          },
+          "credential": {
+            "$ref": "#/components/schemas/McpEntraCredential",
+            "description": "Art der Anmeldung."
+          },
+          "managedIdentityClientId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Client-ID der benutzerzugewiesenen Managed Identity (nur `federatedManagedIdentity`)."
+          },
+          "password": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpSecretRef",
+                "description": "Passwort eines verschlüsselten Zertifikatsschlüssels (nur `clientCertificate`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secret": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpSecretRef",
+                "description": "Client-Secret bzw. Zertifikat (PEM)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sendX5c": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Zertifikatskette als `x5c` mitsenden (nur `clientCertificate`)."
+          },
+          "tenantId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Tenant-ID (bei `workloadIdentity` Standard `AZURE_TENANT_ID`)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpEntraCredential": {
+        "type": "string",
+        "description": "Anmeldung des Gateways bei Entra ID.",
+        "enum": [
+          "clientSecret",
+          "clientCertificate",
+          "workloadIdentity",
+          "federatedManagedIdentity"
+        ]
       },
       "McpGrant": {
         "type": "object",
@@ -19791,6 +20854,140 @@
         },
         "additionalProperties": false
       },
+      "McpIdentityKind": {
+        "type": "string",
+        "description": "Art der Prozessidentität bei `entra-managed-identity`.",
+        "enum": [
+          "managed",
+          "workload"
+        ]
+      },
+      "McpManagedIdentityAuth": {
+        "type": "object",
+        "description": "`entra-managed-identity`: Managed bzw. Workload Identity des Gateway-Prozesses.",
+        "required": [
+          "scope"
+        ],
+        "properties": {
+          "assignableTo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "description": "Zuordenbar an (für Bindungen eingeschränkter Rollen)."
+          },
+          "clientId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Client-ID (benutzerzugewiesene Identität; bei `workload` Standard `AZURE_CLIENT_ID`)."
+          },
+          "header": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Header (Standard `authorization`)."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/McpIdentityKind",
+            "description": "`managed` (Standard) oder `workload`."
+          },
+          "scheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpAuthScheme",
+                "description": "Schema (Standard `Bearer` beim Header `authorization`, sonst `none`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "description": "Scope (muss in `mcp.auth.token_targets` für den Host des Servers stehen, E47)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpOAuthClient": {
+        "type": "object",
+        "description": "OAuth-Client des Gateways.",
+        "properties": {
+          "auth": {
+            "$ref": "#/components/schemas/McpClientAuthMethod",
+            "description": "Client-Authentifizierung (Standard `client-secret`)."
+          },
+          "clientId": {
+            "type": "string",
+            "description": "Client-ID."
+          },
+          "key": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpSecretRef",
+                "description": "Privater Schlüssel als PEM (PKCS#8 RSA oder EC P-256; bei `private-key-jwt`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kid": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Schlüssel-ID für den JWT-Header (`kid`, optional)."
+          },
+          "managedIdentityClientId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Client-ID der benutzerzugewiesenen Managed Identity (nur `entra-federated`)."
+          },
+          "registration": {
+            "$ref": "#/components/schemas/McpClientRegistration",
+            "description": "Registrierung (Stufe 2: nur `static`)."
+          },
+          "secret": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpSecretRef",
+                "description": "Client-Secret (bei `client-secret`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpSecretRef": {
+        "type": "object",
+        "description": "Verweis auf ein Feld eines `Secret`.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Feld (Standard `value`)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name des `Secret`."
+          }
+        },
+        "additionalProperties": false
+      },
       "McpServer": {
         "type": "object",
         "required": [
@@ -19861,6 +21058,27 @@
           "url"
         ],
         "properties": {
+          "auth": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpAuth",
+                "description": "Upstream-Anmeldung, Profil `default` (AIGW-154); schließt `credential`/`secret` aus."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authProfiles": {
+            "type": "object",
+            "description": "Weitere benannte Anmeldeprofile für Bindungen (höchstens 16, nicht `default`).",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/McpAuth"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "classification": {
             "oneOf": [
               {
@@ -19941,6 +21159,45 @@
             "description": "Transport."
           }
         }
+      },
+      "McpStaticAuth": {
+        "type": "object",
+        "description": "`static`: geteiltes Geheimnis aus einem `Secret`.",
+        "required": [
+          "secret"
+        ],
+        "properties": {
+          "assignableTo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "description": "Zuordenbar an (für Bindungen eingeschränkter Rollen)."
+          },
+          "header": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Header (Standard `authorization`)."
+          },
+          "scheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpAuthScheme",
+                "description": "Schema (Standard `Bearer` beim Header `authorization`, sonst `none`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secret": {
+            "$ref": "#/components/schemas/McpSecretRef",
+            "description": "Geheimnis (Feld Standard `value`)."
+          }
+        },
+        "additionalProperties": false
       },
       "McpStatusList": {
         "type": "object",
@@ -22315,6 +23572,7 @@
           "PluginBinding",
           "McpServer",
           "McpGrant",
+          "McpCredentialBinding",
           "ToolPolicy",
           "GatewaySettings",
           "EgressPolicy",
@@ -25660,6 +26918,10 @@
     {
       "name": "mcp-grants",
       "description": "Freigaben von MCP-Servern und -Tools auf den Ebenen global, Organisation, Team und API-Key; mode allow (erteilt) oder limit (Obergrenze, E37)"
+    },
+    {
+      "name": "mcp-credential-bindings",
+      "description": "Anmelde-Bindungen: ordnen einer Organisation, einem Team oder API-Key ein Anmeldeprofil des MCP-Servers zu (AIGW-154)"
     },
     {
       "name": "plugin-bindings",

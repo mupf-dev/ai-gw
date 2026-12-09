@@ -7,6 +7,36 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **MCP-Upstream-Anmeldung mit Profilen und Bindungen** (AIGW-154, Stufe 2 aus Konzept 20):
+  `McpServer.spec.auth` (Profil `default`) und `spec.authProfiles` (bis 16 benannte Profile mit
+  `assignableTo`) mit den Verfahren `static`, `oauth2-client-credentials` (generisch mit
+  Discovery `none|issuer|mcp` nach RFC 9728/8414, Resource Indicator RFC 8707,
+  `client_secret_basic|post` oder `private_key_jwt` RS256/ES256; oder Entra mit
+  `clientSecret|clientCertificate|workloadIdentity|federatedManagedIdentity`) und
+  `entra-managed-identity` (IMDS, `IDENTITY_ENDPOINT`, Azure Arc, Workload Identity). Neue
+  Ressource `McpCredentialBinding` (Ebenen `organization`, `team`, `api-key`; Auflösung
+  api-key > team > organization > Standardprofil > Altweg), Admin-API
+  `/admin/api/v1/mcp-credential-bindings` (Rechte nach Ebene und `assignableTo`, eigene Anmeldung
+  nur globaler `admin`, eine Bindung je Ebene), GitOps/Export, „Wirksam für …“ zeigt Bindung →
+  Profil → Verfahren. Header werden je Anfrage berechnet, Tokens vor Ablauf erneuert, nach `401`
+  des Upstreams genau einmal erneuert und wiederholt; Verbindungen je (Server, Profil).
+  Startkonfiguration `mcp.auth` (`token_targets` nur YAML, E47; Cache-, Discovery- und
+  Abrufgrenzen). Metriken `aigw_mcp_auth_token_requests_total`,
+  `aigw_mcp_auth_token_duration_seconds`, `aigw_mcp_auth_refresh_total`,
+  `aigw_mcp_upstream_connections`, `aigw_mcp_calls_total{status="auth_failed"}`. Admin-UI:
+  Anmeldeprofile im Server-Formular (Felderhalt), Reiter „Bindungen“, Anmeldung in „Wirksam
+  für …“. Betriebshandbuch `docs/betrieb/mcp-anmeldung.md`.
+- Crate `aigw-oauth`: gemeinsamer OAuth-Baustein (Entra, Client Credentials, Discovery,
+  JWT-Client-Assertion, Token-Cache); `aigw-providers::entra` nutzt ihn ohne Verhaltensänderung.
+
+### Geändert
+
+- Migration 0023 (SQLite und Postgres): `mcp_server.auth`, `mcp_server.auth_profiles`, Tabelle
+  `mcp_credential_binding`. Bestehende Server mit `credential`/`secret` funktionieren unverändert
+  als `static` und werden unverändert exportiert.
+
 ## [0.6.0] – 2026-12-09
 
 ### Hinzugefügt

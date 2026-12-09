@@ -686,6 +686,7 @@ async fn scenario(store: Store) {
     env.wait_tools(&key_solo, &[]).await;
 
     levels_and_modes(&env, &key_solo, &key_team, &ta).await;
+    credential_bindings(&env, &key_team, &ta).await;
     env.admin(Method::DELETE, "/mcp-servers/fake", None)
         .await
         .expect(StatusCode::NO_CONTENT);
@@ -698,6 +699,208 @@ async fn scenario(store: Store) {
 
     gitops_rules(&env).await;
     env.reloader.shutdown().await;
+}
+
+/// AIGW-154 (Konzept 20 §4/§5/§8, Stufe 2): Anmeldeprofile am Server (Secret-Feld, Token-Ziele),
+/// Bindungen mit Rechten (`assignableTo`, eigene Anmeldung nur globaler admin, eine je Ebene),
+/// Datenebene nutzt die Team-Bindung (Header beim Upstream), „Wirksam für …“ und `409` beim
+/// Entfernen eines gebundenen Profils.
+async fn credential_bindings(env: &Env, key_team: &str, ta: &str) {
+    let url = format!("http://{}/mcp", env.fake);
+    env.admin(
+        Method::POST,
+        "/secrets",
+        Some(json!({"metadata": {"name": "bind-ci"}, "spec": {"data": {"value": {"value": "ci-token-154"}}}})),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    let profiles = json!({
+        "ci": {"method": "static", "secret": {"name": "bind-ci"},
+            "assignableTo": [{"level": "team", "target": "t1"}]},
+        "other": {"method": "static", "secret": {"name": "bind-ci"},
+            "assignableTo": [{"level": "organization", "target": "o1"}]}
+    });
+    // E47: Managed Identity ohne mcp.auth.token_targets → 422; fehlendes Secret-Feld → 422.
+    for (auth, needle) in [
+        (
+            json!({"method": "entra-managed-identity", "scope": "api://x/.default"}),
+            "token_targets",
+        ),
+        (
+            json!({"method": "static", "secret": {"name": "bind-ci", "field": "fehlt"}}),
+            "fehlt",
+        ),
+        (
+            json!({"method": "static", "secret": {"name": "gibt-es-nicht"}}),
+            "existiert nicht",
+        ),
+    ] {
+        let d = env
+            .admin(
+                Method::POST,
+                "/mcp-servers",
+                Some(json!({"metadata": {"name": "auth-srv"}, "spec": {"url": url, "auth": auth}})),
+            )
+            .await
+            .detail(StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(d.contains(needle), "{d}");
+    }
+    // Altweg und Profil schließen sich aus.
+    env.admin(
+        Method::POST,
+        "/mcp-servers",
+        Some(
+            json!({"metadata": {"name": "auth-srv"}, "spec": {"url": url, "secret": "bind-ci",
+            "auth": {"method": "static", "secret": {"name": "bind-ci"}}}}),
+        ),
+    )
+    .await
+    .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    // Profile schreibt nur der globale admin (Katalog).
+    let server =
+        json!({"metadata": {"name": "auth-srv"}, "spec": {"url": url, "authProfiles": profiles}});
+    env.as_(ta, Method::POST, "/mcp-servers", Some(server.clone()))
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    let created = env
+        .admin(Method::POST, "/mcp-servers", Some(server))
+        .await
+        .expect(StatusCode::CREATED)
+        .json();
+    assert_eq!(created["spec"]["authProfiles"], profiles);
+    env.admin(
+        Method::POST,
+        "/mcp-grants",
+        Some(json!({"metadata": {"name": "auth-srv-t1"}, "spec": {"server": "auth-srv", "subject": {"level": "team", "target": "t1"}}})),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+
+    let binding = |name: &str, profile: &str| json!({"metadata": {"name": name}, "spec": {"server": "auth-srv", "subject": {"level": "team", "target": "t1"}, "profile": profile}});
+    // Team-Admin: nicht zuordenbares Profil → 403; eigene Anmeldung → 403; zuordenbares → 201.
+    env.as_(
+        ta,
+        Method::POST,
+        "/mcp-credential-bindings",
+        Some(binding("b-other", "other")),
+    )
+    .await
+    .expect(StatusCode::FORBIDDEN);
+    env.as_(
+        ta,
+        Method::POST,
+        "/mcp-credential-bindings",
+        Some(json!({"metadata": {"name": "b-inline"}, "spec": {"server": "auth-srv", "subject": {"level": "team", "target": "t1"}, "auth": {"method": "static", "secret": {"name": "bind-ci"}}}})),
+    )
+    .await
+    .expect(StatusCode::FORBIDDEN);
+    env.as_(
+        ta,
+        Method::POST,
+        "/mcp-credential-bindings",
+        Some(binding("b-unknown", "nope")),
+    )
+    .await
+    .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    let b = env
+        .as_(
+            ta,
+            Method::POST,
+            "/mcp-credential-bindings",
+            Some(binding("b-ci", "ci")),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .json();
+    assert_eq!(b["spec"]["profile"], "ci");
+    // Je (Server, Ebene, Ziel) eine Bindung.
+    env.admin(
+        Method::POST,
+        "/mcp-credential-bindings",
+        Some(binding("b-ci-2", "other")),
+    )
+    .await
+    .expect(StatusCode::CONFLICT);
+    let l = env
+        .as_(
+            ta,
+            Method::GET,
+            "/mcp-credential-bindings?server=auth-srv&profile=ci",
+            None,
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(l["items"].as_array().unwrap().len(), 1, "{l}");
+
+    // Datenebene: der Team-Key meldet sich beim Upstream mit dem Profil ci an.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let init = env
+            .mcp(key_team, None, "/mcp/auth-srv", json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}))
+            .await;
+        if init.status == StatusCode::OK {
+            let sid = init.header("mcp-session-id");
+            let r = env
+                .mcp(
+                    key_team,
+                    Some(&sid),
+                    "/mcp/auth-srv",
+                    json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+                )
+                .await;
+            if r.text().contains("echo")
+                && env
+                    .fake_auth
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|a| a == "Bearer ci-token-154")
+            {
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Profil-Token beim Upstream erwartet"
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    // „Wirksam für …“: Bindung → Profil → Verfahren.
+    let e = env
+        .admin(
+            Method::GET,
+            "/mcp-servers/auth-srv/effective?apiKey=member",
+            None,
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(e["auth"]["origin"], "binding", "{e}");
+    assert_eq!(e["auth"]["binding"], "b-ci");
+    assert_eq!(e["auth"]["profile"], "ci");
+    assert_eq!(e["auth"]["method"], "static");
+    assert_eq!(e["auth"]["bindings"][0]["chosen"], true);
+    // Gebundenes Profil entfernen → 409.
+    let d = env
+        .admin(
+            Method::PUT,
+            "/mcp-servers/auth-srv",
+            Some(json!({"metadata": {"name": "auth-srv"}, "spec": {"url": url, "authProfiles": {"other": profiles["other"]}}})),
+        )
+        .await
+        .detail(StatusCode::CONFLICT);
+    assert!(d.contains("b-ci"), "{d}");
+    // Server löschen nimmt Bindungen mit.
+    env.admin(Method::DELETE, "/mcp-servers/auth-srv", None)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    let l = env
+        .admin(Method::GET, "/mcp-credential-bindings", None)
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert!(l["items"].as_array().unwrap().is_empty(), "{l}");
 }
 
 /// AIGW-153 (E37, Konzept 20 §3/§4): Ebenen `global`/`organization`, `mode: limit`, Rechte je

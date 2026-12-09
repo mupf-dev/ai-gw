@@ -269,6 +269,11 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_grant_levels",
         include_str!("../migrations/sqlite/0022_mcp_grant_levels.sql"),
     ),
+    (
+        23,
+        "mcp_auth",
+        include_str!("../migrations/sqlite/0023_mcp_auth.sql"),
+    ),
 ];
 
 /// Migrationssatz für Postgres (`migrations/postgres/`), gleiche Versionen wie SQLite.
@@ -382,6 +387,11 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         22,
         "mcp_grant_levels",
         include_str!("../migrations/postgres/0022_mcp_grant_levels.sql"),
+    ),
+    (
+        23,
+        "mcp_auth",
+        include_str!("../migrations/postgres/0023_mcp_auth.sql"),
     ),
 ];
 

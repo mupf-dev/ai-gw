@@ -251,6 +251,8 @@ fn authenticate(
         // Ohne Schlüsselprüfung (AllowAll, Tests): alle Server des Snapshots.
         None => Access::all(&snap),
     };
+    // AIGW-154: Aufrufer für die Auflösung der Upstream-Anmeldung (Bindungen).
+    let mcp_caller = auth.key.as_deref().map(aigw_mcp::AuthCaller::of);
     let scope = match server {
         Some(s) => {
             View::check_scope(&snap, &access, s).map_err(|e| http_error(status_of(&e), None, e))?;
@@ -261,6 +263,7 @@ fn authenticate(
     Ok(Caller {
         auth,
         view: View {
+            caller: mcp_caller,
             snap,
             access,
             scope,
@@ -804,6 +807,9 @@ async fn tool_call(
                 let err = e.to_rpc(&target.server);
                 let (o, status, kind) = match &e {
                     ClientError::Timeout => (McpOutcome::Timeout, 504, ErrorKind::Timeout),
+                    ClientError::Auth { .. } => {
+                        (McpOutcome::AuthFailed, 502, ErrorKind::BadGateway)
+                    }
                     _ => (McpOutcome::UpstreamError, 502, ErrorKind::BadGateway),
                 };
                 rec.set_mcp_outcome(o, status, Some(kind));

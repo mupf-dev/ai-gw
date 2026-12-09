@@ -174,15 +174,16 @@ Verweis existieren und dieses Feld enthalten, sonst `422` mit `issues` (AIGW-90,
 `aigw_core::mcp::check_reference_fields`). Statische Header dürfen keine Geheimnisse und keine Protokoll-Header
 enthalten (`authorization`, `cookie`, `mcp-session-id` … werden abgelehnt).
 
-**Anmeldung am Upstream (Konzept AIGW-152, vorgeschlagen, nicht gebaut):** Heute gibt es
-einen Zugang je Server (`credential`/`secret`). Das Konzept in
-[20-mcp-upstream-anmeldung.md](20-mcp-upstream-anmeldung.md) erweitert das um ein typisiertes
-`spec.auth` mit benannten Profilen. Vorgesehene Verfahren: `static`,
-`oauth2-client-credentials`, `entra-managed-identity`, `oauth2-user` (OAuth je Nutzer mit
-Token-Speicher), `user-token`, `entra-obo` und `entra-agent-id`. Dazu kommen Bindungen je
-Ebene (`McpCredentialBinding`), Upstream-Sessions je Identität und Freigaben auf den Ebenen
-global und Organisation (§3). Grundsatz bleibt: Eingehende Tokens erreichen nie einen
-Upstream; OBO tauscht sie gegen ein Token für die Audience des Upstreams.
+**Anmeldung am Upstream (Konzept 20, Stufe 2 umgesetzt mit AIGW-154):** Neben dem Altweg
+(`credential`/`secret`, gelesen als `static`) gibt es ein typisiertes `spec.auth` (Profil
+`default`) mit benannten Profilen (`spec.authProfiles`) und den geteilten Verfahren `static`,
+`oauth2-client-credentials` (generisch oder Entra) und `entra-managed-identity`; Bindungen
+(`McpCredentialBinding`) ordnen Organisation, Team oder Key ein Profil zu. Header werden je
+Anfrage berechnet, Tokens vor Ablauf erneuert, nach `401` einmal erneuert und wiederholt;
+Verbindungen gibt es je (Server, Profil). Betrieb: [mcp-anmeldung.md](../betrieb/mcp-anmeldung.md).
+Nutzergebundene Verfahren (`entra-obo`, `oauth2-user`, `user-token`) und `entra-agent-id`
+folgen mit den Stufen 3 bis 5 aus [20-mcp-upstream-anmeldung.md](20-mcp-upstream-anmeldung.md).
+Grundsatz bleibt: Eingehende Tokens erreichen nie einen Upstream.
 
 **Eingebauter Server (`transport: builtin`, AIGW-133):** Name `aigw`, URL `builtin:aigw`;
 das Gateway führt seine Werkzeuge (`web_fetch`) selbst aus – ohne Verbindung und Pool, aber mit

@@ -215,6 +215,11 @@ export const mcpGrants = resource<McpGrant, S['McpGrantInput'], { q?: string; se
   'mcp-grants',
 );
 export type McpEffective = S['McpEffective'];
+/** Anmelde-Bindungen (AIGW-154): Organisation/Team/Key → Anmeldeprofil des Servers. */
+export type McpBinding = S['McpCredentialBinding'];
+export const mcpBindings = resource<McpBinding, S['McpCredentialBindingInput'], { q?: string; server?: string; level?: string; target?: string; profile?: string }>(
+  'mcp-credential-bindings',
+);
 /** „Wirksam für …“ (AIGW-153): anwendbare Freigaben eines Servers für einen API-Key, Entscheidung je Tool. */
 export const mcpEffective = (server: string, apiKey: string, tools?: string) =>
   unwrap<McpEffective>(api.GET('/admin/api/v1/mcp-servers/{name}/effective', { params: { path: { name: server }, query: { apiKey, tools: tools || undefined } } }));

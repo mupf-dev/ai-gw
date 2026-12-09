@@ -618,6 +618,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/mcp-credential-bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Listet Anmelde-Bindungen (nur im lesbaren Geltungsbereich). */
+        get: operations["list_mcp_credential_bindings"];
+        put?: never;
+        /** Legt eine Anmelde-Bindung an. */
+        post: operations["create_mcp_credential_binding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/mcp-credential-bindings/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Liest eine Anmelde-Bindung. */
+        get: operations["get_mcp_credential_binding"];
+        /** Ersetzt Labels und Spezifikation einer Anmelde-Bindung. */
+        put: operations["put_mcp_credential_binding"];
+        post?: never;
+        /** Löscht eine Anmelde-Bindung. */
+        delete: operations["delete_mcp_credential_binding"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/mcp-grants": {
         parameters: {
             query?: never;
@@ -3324,15 +3361,123 @@ export interface components {
             /** @description Ebene und Ziel. */
             scope: components["schemas"]["Scope"];
         };
+        /** @description Anmeldeprofil: Verfahren (`method`) und seine Felder. */
+        McpAuth: (components["schemas"]["McpStaticAuth"] & {
+            /** @enum {string} */
+            method: "static";
+        }) | (components["schemas"]["McpClientCredentialsAuth"] & {
+            /** @enum {string} */
+            method: "oauth2-client-credentials";
+        }) | (components["schemas"]["McpManagedIdentityAuth"] & {
+            /** @enum {string} */
+            method: "entra-managed-identity";
+        });
+        /**
+         * @description Herkunft der gewählten Anmeldung.
+         * @enum {string}
+         */
+        McpAuthOrigin: "binding" | "server-default" | "legacy" | "none";
+        /**
+         * @description Schema des Header-Werts.
+         * @enum {string}
+         */
+        McpAuthScheme: "Bearer" | "none";
+        /** @description Generischer OAuth-Authorization-Server. */
+        McpAuthorizationServer: {
+            /** @description Authorization-Endpunkt (nur nutzergebundene Verfahren, ab Stufe 4). */
+            authorizationEndpoint?: string | null;
+            /** @description Art der Discovery. */
+            discovery?: components["schemas"]["McpDiscovery"];
+            /**
+             * @description Issuer (Pflicht bei `discovery: issuer`; bei `mcp` optional zur Auswahl aus
+             *     `authorization_servers`).
+             */
+            issuer?: string | null;
+            /** @description Revocation-Endpunkt (RFC 7009, optional). */
+            revocationEndpoint?: string | null;
+            /** @description Token-Endpunkt (Pflicht bei `discovery: none`). */
+            tokenEndpoint?: string | null;
+        };
+        /**
+         * @description Client-Authentifizierung am Token-Endpunkt.
+         * @enum {string}
+         */
+        McpClientAuthMethod: "none" | "client-secret" | "private-key-jwt" | "entra-federated";
+        /** @description `oauth2-client-credentials`: Dienstidentität des Gateways (generisch oder Entra). */
+        McpClientCredentialsAuth: {
+            /** @description Zuordenbar an (für Bindungen eingeschränkter Rollen). */
+            assignableTo?: components["schemas"]["Scope"][];
+            authorizationServer?: components["schemas"]["McpAuthorizationServer"] | null;
+            client?: components["schemas"]["McpOAuthClient"] | null;
+            entra?: components["schemas"]["McpEntraClient"] | null;
+            /** @description Header (Standard `authorization`). */
+            header?: string | null;
+            /** @description Resource Indicator (RFC 8707; nur generisch, Standard: URL des Servers). */
+            resource?: string | null;
+            scheme?: components["schemas"]["McpAuthScheme"] | null;
+            /** @description Scopes (bei Entra genau einer, z. B. `api://…/.default`). */
+            scopes?: string[];
+        };
+        /**
+         * @description Registrierung des OAuth-Clients.
+         * @enum {string}
+         */
+        McpClientRegistration: "static" | "cimd" | "dcr";
         /**
          * @description Verbindungszustand eines Servers.
          * @enum {string}
          */
         McpConnectionState: "up" | "down" | "idle" | "disabled";
+        /** @description Anmelde-Bindung (gelesen). */
+        McpCredentialBinding: {
+            /**
+             * Format: uuid
+             * @description ID (UUIDv7).
+             */
+            id: string;
+            /** @description Metadaten. */
+            metadata: components["schemas"]["ObjectMeta"];
+            /** @description Spezifikation. */
+            spec: components["schemas"]["McpCredentialBindingSpec"];
+        };
+        /** @description Anmelde-Bindung (Eingabe für Anlegen und Ersetzen). */
+        McpCredentialBindingInput: {
+            /** @description Metadaten (`name`, `labels`). */
+            metadata: components["schemas"]["ObjectMeta"];
+            /** @description Spezifikation. */
+            spec: components["schemas"]["McpCredentialBindingSpec"];
+        };
+        /** @description Seite einer Liste: Anmelde-Bindungen. */
+        McpCredentialBindingList: {
+            /** @description Einträge (nach Name sortiert). */
+            items: components["schemas"]["McpCredentialBinding"][];
+            /** @description Cursor der nächsten Seite. */
+            nextCursor?: string | null;
+        };
+        /**
+         * @description Zuordnung eines Anmeldeprofils zu einer Ebene (Konzept 20 §8.1): `organization`, `team`
+         *     oder `api-key`. Je (Server, Ebene, Ziel) höchstens eine Bindung.
+         */
+        McpCredentialBindingSpec: {
+            auth?: components["schemas"]["McpAuth"] | null;
+            /** @description Profil des Servers (`default` = `spec.auth`); genau eines von `profile`/`auth`. */
+            profile?: string | null;
+            /** @description MCP-Server (Name). */
+            server: string;
+            /** @description Ebene und Ziel (`organization`, `team`, `api-key`). */
+            subject: components["schemas"]["Scope"];
+        };
+        /**
+         * @description Discovery des Authorization Servers.
+         * @enum {string}
+         */
+        McpDiscovery: "mcp" | "issuer" | "none";
         /** @description „Wirksam für …“: Freigaben eines Servers für einen API-Key. */
         McpEffective: {
             /** @description API-Key. */
             apiKey: string;
+            /** @description Upstream-Anmeldung für diesen Key (AIGW-154). */
+            auth: components["schemas"]["McpEffectiveAuth"];
             /** @description Anwendbare Freigaben, geordnet global → Organisation → Team → Key, je Ebene nach Name. */
             grants: components["schemas"]["McpEffectiveGrant"][];
             /** @description Organisation des Keys. */
@@ -3347,6 +3492,36 @@ export interface components {
             team?: string | null;
             /** @description Entscheidung je angefragtem Tool (`?tools=`). */
             tools: components["schemas"]["McpEffectiveTool"][];
+        };
+        /** @description „Wirksam für …“: Anmeldung beim Upstream. */
+        McpEffectiveAuth: {
+            /** @description Gewählte Bindung. */
+            binding?: string | null;
+            /** @description Anwendbare Bindungen (api-key > team > organization). */
+            bindings: components["schemas"]["McpEffectiveBinding"][];
+            /** @description Konfigurationsfehler (z. B. Profil fehlt) – Aufrufe werden abgelehnt. */
+            error?: string | null;
+            /** @description Upstream-Identität (Verbindung je Server und Profil). */
+            identity: string;
+            /** @description Verfahren (`none` ohne Anmeldung). */
+            method: string;
+            /** @description Herkunft. */
+            origin: components["schemas"]["McpAuthOrigin"];
+            /** @description Profil (`default` = `spec.auth`; fehlt bei eigener Anmeldung, Altweg, ohne Anmeldung). */
+            profile?: string | null;
+        };
+        /** @description Anwendbare Bindung in der Reihenfolge der Auflösung (api-key > team > organization). */
+        McpEffectiveBinding: {
+            /** @description Gewählt (die erste anwendbare Bindung gewinnt). */
+            chosen: boolean;
+            /** @description Verfahren (`static`, `oauth2-client-credentials`, `entra-managed-identity`). */
+            method: string;
+            /** @description Name der Bindung. */
+            name: string;
+            /** @description Profil (fehlt bei eigener Anmeldung). */
+            profile?: string | null;
+            /** @description Ebene und Ziel. */
+            subject: components["schemas"]["Scope"];
         };
         /** @description Eine anwendbare Freigabe mit ihrer Herkunft. */
         McpEffectiveGrant: {
@@ -3383,6 +3558,31 @@ export interface components {
             /** @description Key-Freigaben (Einschränkung), die das Tool umfassen. */
             restrictedBy: string[];
         };
+        /** @description Entra-Einstellungen (Felder wie `ProviderCredential.spec.entra`). */
+        McpEntraClient: {
+            /**
+             * @description Authority (nur `https://host`, Sovereign Clouds; Standard
+             *     `https://login.microsoftonline.com`; nicht bei den Verfahren mit Prozessidentität).
+             */
+            authority?: string | null;
+            /** @description Client-ID der App-Registrierung (bei `workloadIdentity` Standard `AZURE_CLIENT_ID`). */
+            clientId?: string | null;
+            /** @description Art der Anmeldung. */
+            credential: components["schemas"]["McpEntraCredential"];
+            /** @description Client-ID der benutzerzugewiesenen Managed Identity (nur `federatedManagedIdentity`). */
+            managedIdentityClientId?: string | null;
+            password?: components["schemas"]["McpSecretRef"] | null;
+            secret?: components["schemas"]["McpSecretRef"] | null;
+            /** @description Zertifikatskette als `x5c` mitsenden (nur `clientCertificate`). */
+            sendX5c?: boolean | null;
+            /** @description Tenant-ID (bei `workloadIdentity` Standard `AZURE_TENANT_ID`). */
+            tenantId?: string | null;
+        };
+        /**
+         * @description Anmeldung des Gateways bei Entra ID.
+         * @enum {string}
+         */
+        McpEntraCredential: "clientSecret" | "clientCertificate" | "workloadIdentity" | "federatedManagedIdentity";
         /** @description MCP-Freigabe (gelesen). */
         McpGrant: {
             /**
@@ -3453,6 +3653,47 @@ export interface components {
              */
             sensitivePii: components["schemas"]["SensitivePiiOverrides"];
         };
+        /**
+         * @description Art der Prozessidentität bei `entra-managed-identity`.
+         * @enum {string}
+         */
+        McpIdentityKind: "managed" | "workload";
+        /** @description `entra-managed-identity`: Managed bzw. Workload Identity des Gateway-Prozesses. */
+        McpManagedIdentityAuth: {
+            /** @description Zuordenbar an (für Bindungen eingeschränkter Rollen). */
+            assignableTo?: components["schemas"]["Scope"][];
+            /** @description Client-ID (benutzerzugewiesene Identität; bei `workload` Standard `AZURE_CLIENT_ID`). */
+            clientId?: string | null;
+            /** @description Header (Standard `authorization`). */
+            header?: string | null;
+            /** @description `managed` (Standard) oder `workload`. */
+            kind?: components["schemas"]["McpIdentityKind"];
+            scheme?: components["schemas"]["McpAuthScheme"] | null;
+            /** @description Scope (muss in `mcp.auth.token_targets` für den Host des Servers stehen, E47). */
+            scope: string;
+        };
+        /** @description OAuth-Client des Gateways. */
+        McpOAuthClient: {
+            /** @description Client-Authentifizierung (Standard `client-secret`). */
+            auth?: components["schemas"]["McpClientAuthMethod"];
+            /** @description Client-ID. */
+            clientId?: string;
+            key?: components["schemas"]["McpSecretRef"] | null;
+            /** @description Schlüssel-ID für den JWT-Header (`kid`, optional). */
+            kid?: string | null;
+            /** @description Client-ID der benutzerzugewiesenen Managed Identity (nur `entra-federated`). */
+            managedIdentityClientId?: string | null;
+            /** @description Registrierung (Stufe 2: nur `static`). */
+            registration?: components["schemas"]["McpClientRegistration"];
+            secret?: components["schemas"]["McpSecretRef"] | null;
+        };
+        /** @description Verweis auf ein Feld eines `Secret`. */
+        McpSecretRef: {
+            /** @description Feld (Standard `value`). */
+            field?: string | null;
+            /** @description Name des `Secret`. */
+            name: string;
+        };
         McpServer: {
             /**
              * Format: uuid
@@ -3478,6 +3719,11 @@ export interface components {
         };
         /** @description Upstream-MCP-Server. */
         McpServerSpec: {
+            auth?: components["schemas"]["McpAuth"] | null;
+            /** @description Weitere benannte Anmeldeprofile für Bindungen (höchstens 16, nicht `default`). */
+            authProfiles?: {
+                [key: string]: components["schemas"]["McpAuth"];
+            };
             classification?: components["schemas"]["ToolClassification"] | null;
             /** @description Zugangsdaten (Name einer `ProviderCredential`; älterer Weg, bevorzugt `secret`). */
             credential?: string | null;
@@ -3507,6 +3753,16 @@ export interface components {
             state: components["schemas"]["McpConnectionState"];
             /** @description Transport. */
             transport: components["schemas"]["McpTransport"];
+        };
+        /** @description `static`: geteiltes Geheimnis aus einem `Secret`. */
+        McpStaticAuth: {
+            /** @description Zuordenbar an (für Bindungen eingeschränkter Rollen). */
+            assignableTo?: components["schemas"]["Scope"][];
+            /** @description Header (Standard `authorization`). */
+            header?: string | null;
+            scheme?: components["schemas"]["McpAuthScheme"] | null;
+            /** @description Geheimnis (Feld Standard `value`). */
+            secret: components["schemas"]["McpSecretRef"];
         };
         /** @description Antwort von `GET /mcp-servers:status`. */
         McpStatusList: {
@@ -4402,7 +4658,7 @@ export interface components {
          * @description Art einer Ressource (`kind` in YAML).
          * @enum {string}
          */
-        ResourceKind: "Organization" | "Team" | "User" | "ApiKey" | "ProviderCredential" | "Secret" | "ModelGroup" | "Deployment" | "Price" | "PluginBinding" | "McpServer" | "McpGrant" | "ToolPolicy" | "GatewaySettings" | "EgressPolicy" | "Webhook";
+        ResourceKind: "Organization" | "Team" | "User" | "ApiKey" | "ProviderCredential" | "Secret" | "ModelGroup" | "Deployment" | "Price" | "PluginBinding" | "McpServer" | "McpGrant" | "McpCredentialBinding" | "ToolPolicy" | "GatewaySettings" | "EgressPolicy" | "Webhook";
         /** @description Ergebnis des Not-Aus. */
         RevokeAllResult: {
             /** @description Anzahl gesperrter Läufe. */
@@ -9136,6 +9392,368 @@ export interface operations {
             };
             /** @description Ungültiger Scope oder ungültige Bindung */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_mcp_credential_bindings: {
+        parameters: {
+            query?: {
+                /** @description Seitengröße (1–500, Standard 50). */
+                limit?: number;
+                /** @description Fortsetzung (`nextCursor` der vorigen Seite). */
+                cursor?: string;
+                /** @description Teilstring im Namen. */
+                q?: string;
+                /** @description Label-Selektor `k=v,k2`. */
+                label?: string;
+                /** @description Nur Bindungen dieses Servers. */
+                server?: string;
+                /** @description Nur diese Ebene (`organization`, `team`, `api-key`). */
+                level?: string;
+                /** @description Nur Bindungen für dieses Ziel (Name auf jeder Ebene). */
+                target?: string;
+                /** @description Nur Bindungen auf dieses Profil. */
+                profile?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Seite */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpCredentialBindingList"];
+                };
+            };
+            /** @description Ungültige Parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_mcp_credential_binding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpCredentialBindingInput"];
+            };
+        };
+        responses: {
+            /** @description Angelegt */
+            201: {
+                headers: {
+                    /** @description Version */
+                    ETag?: string;
+                    /** @description Pfad */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpCredentialBinding"];
+                };
+            };
+            /** @description Ungültige Anfrage */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung (Ebene, assignableTo, eigene Anmeldung) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Name vergeben oder Ebene schon gebunden */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Ungültige Eingabe oder Verweis */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_mcp_credential_binding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gefunden */
+            200: {
+                headers: {
+                    /** @description Version für If-Match */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpCredentialBinding"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_mcp_credential_binding: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description ETag aus dem letzten Lesen oder `*` (Pflicht, F38; fehlt er: 428) */
+                "If-Match": string;
+            };
+            path: {
+                /** @description Name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpCredentialBindingInput"];
+            };
+        };
+        responses: {
+            /** @description Geändert */
+            200: {
+                headers: {
+                    /** @description Neue Version */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpCredentialBinding"];
+                };
+            };
+            /** @description Ungültige Anfrage */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Ebene schon gebunden */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description ETag passt nicht */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Ungültige Eingabe oder Verweis */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match fehlt (F38) */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    delete_mcp_credential_binding: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description ETag aus dem letzten Lesen oder `*` (Pflicht, F38; fehlt er: 428) */
+                "If-Match": string;
+            };
+            path: {
+                /** @description Name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gelöscht */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description ETag passt nicht */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description If-Match fehlt (F38) */
+            428: {
                 headers: {
                     [name: string]: unknown;
                 };

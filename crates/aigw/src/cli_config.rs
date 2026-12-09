@@ -209,6 +209,8 @@ fn options(
         group_settings: Some(aigw_admin::resources::group_settings),
         // Plugin-Bindungen mit der Registry der Plugin-Kette (F118/F165).
         plugin_bindings: Some(aigw_admin::plugin_bindings::check),
+        // AIGW-154: Token-Ziele der Gateway-Identität (E47).
+        mcp_token_targets: cfg.mcp.auth.token_targets.clone(),
         ..ApplyOptions::default()
     })
 }

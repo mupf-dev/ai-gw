@@ -143,7 +143,7 @@ impl McpServerSettings {
     }
 }
 
-fn header_name(h: &str) -> Result<(), String> {
+pub(crate) fn header_name(h: &str) -> Result<(), String> {
     let ok = !h.is_empty()
         && h.len() <= 128
         && h.bytes()
@@ -196,8 +196,12 @@ pub fn validate_server(
                  {BUILTIN_URL:?} (eingebauter Server des Gateways)"
             ));
         }
-        if spec.credential.is_some() || spec.secret.is_some() {
-            return Err("transport builtin: credential/secret nicht erlaubt".into());
+        if spec.credential.is_some()
+            || spec.secret.is_some()
+            || spec.auth.is_some()
+            || !spec.auth_profiles.is_empty()
+        {
+            return Err("transport builtin: credential/secret/auth nicht erlaubt".into());
         }
         let settings = McpServerSettings::from_json(&spec.settings)?;
         if settings
@@ -254,7 +258,8 @@ pub fn validate_server(
     if let Some(c) = &spec.classification {
         c.check()?;
     }
-    Ok(())
+    // AIGW-154: Anmeldeprofile (Verfahren, Felder, Endpunkte gegen die SSRF-Regeln).
+    crate::mcp_auth::validate_server_auth(upstreams, spec)
 }
 
 /// Prüft, ob der Verweis eines MCP-Servers (`spec.credential` bzw. `spec.secret`) auflösbar
@@ -430,6 +435,8 @@ mod tests {
                 enabled: true,
                 settings: settings.as_object().cloned().unwrap_or_default(),
                 classification: None,
+                auth: None,
+                auth_profiles: Default::default(),
             };
         let none = serde_json::json!({});
         assert!(check_reference_fields(&spec(None, None, none.clone()), []).is_ok());
@@ -476,6 +483,8 @@ mod tests {
             enabled: true,
             settings: settings.as_object().cloned().unwrap_or_default(),
             classification: None,
+            auth: None,
+            auth_profiles: Default::default(),
         }
     }
 

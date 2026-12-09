@@ -29,8 +29,8 @@
 use std::collections::{HashMap, HashSet};
 
 use aigw_core::resource::{
-    ApiKeySpec, DeploymentSpec, Id, McpGrantSpec, McpServerSpec, ModelGroupSpec, Object,
-    OrganizationSpec, PluginBindingSpec, PriceSpec, ResourceKind, TeamSpec,
+    ApiKeySpec, DeploymentSpec, Id, McpCredentialBindingSpec, McpGrantSpec, McpServerSpec,
+    ModelGroupSpec, Object, OrganizationSpec, PluginBindingSpec, PriceSpec, ResourceKind, TeamSpec,
 };
 use aigw_core::runtime_settings::{
     EgressPolicySpec, GatewaySettingsSpec, RuntimeResources, WebhookSpec,
@@ -112,6 +112,7 @@ async fn read_all(
         plugin_bindings: store.list::<PluginBindingSpec>().await?,
         mcp_servers: store.list::<McpServerSpec>().await?,
         mcp_grants: store.list::<McpGrantSpec>().await?,
+        mcp_credential_bindings: store.list::<McpCredentialBindingSpec>().await?,
         tool_policies: store.list::<ToolPolicySpec>().await?,
         wasm_modules: store.all_wasm_modules().await?,
         runtime: runtime_resources(store).await?,
@@ -297,6 +298,7 @@ fn snapshot_kind(s: &str) -> Option<ResourceKind> {
         | ResourceKind::PluginBinding
         | ResourceKind::McpServer
         | ResourceKind::McpGrant
+        | ResourceKind::McpCredentialBinding
         | ResourceKind::ToolPolicy
         | ResourceKind::GatewaySettings
         | ResourceKind::EgressPolicy
@@ -362,6 +364,7 @@ async fn fetch_patch(
         plugin_bindings: changes_of::<PluginBindingSpec>(store, changed).await?,
         mcp_servers: changes_of::<McpServerSpec>(store, changed).await?,
         mcp_grants: changes_of::<McpGrantSpec>(store, changed).await?,
+        mcp_credential_bindings: changes_of::<McpCredentialBindingSpec>(store, changed).await?,
         tool_policies: changes_of::<ToolPolicySpec>(store, changed).await?,
         ..SnapshotPatch::default()
     };
@@ -486,6 +489,8 @@ async fn fetch_patch(
     if target_deleted {
         patch.replace_plugin_bindings = Some(store.list::<PluginBindingSpec>().await?);
         patch.replace_mcp_grants = Some(store.list::<McpGrantSpec>().await?);
+        patch.replace_mcp_credential_bindings =
+            Some(store.list::<McpCredentialBindingSpec>().await?);
         patch.replace_tool_policies = Some(store.list::<ToolPolicySpec>().await?);
     }
     // Laufzeit-Ressourcen (AIGW-144): bei jeder Änderung (auch gelöschten Zielen von

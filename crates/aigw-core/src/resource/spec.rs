@@ -1397,6 +1397,32 @@ pub struct McpServerSpec {
     /// konservativ `untrusted` + `write`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub classification: Option<crate::runs::ToolClassification>,
+    /// Upstream-Anmeldung, Profil `default` (AIGW-154); schließt `credential`/`secret` aus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<super::McpAuth>,
+    /// Weitere benannte Anmeldeprofile für Bindungen (höchstens 16, nicht `default`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub auth_profiles: BTreeMap<String, super::McpAuth>,
+}
+
+impl McpServerSpec {
+    /// Profil nach Name (`default` = `spec.auth`).
+    pub fn profile(&self, name: &str) -> Option<&super::McpAuth> {
+        if name == super::DEFAULT_PROFILE {
+            self.auth.as_ref()
+        } else {
+            self.auth_profiles.get(name)
+        }
+    }
+
+    /// Namen aller Profile (`default` zuerst, falls gesetzt).
+    pub fn profile_names(&self) -> impl Iterator<Item = &str> {
+        self.auth
+            .as_ref()
+            .map(|_| super::DEFAULT_PROFILE)
+            .into_iter()
+            .chain(self.auth_profiles.keys().map(String::as_str))
+    }
 }
 
 /// Wirkung einer MCP-Freigabe (E37, `docs/konzept/20-mcp-upstream-anmeldung.md` §3).

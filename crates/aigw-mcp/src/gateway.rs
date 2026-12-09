@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 
 use aigw_core::resource::McpTransport;
 
+use crate::auth::{AuthCaller, AuthChoice, AuthMetrics, AuthRuntime};
 use crate::builtin::{Builtins, CallCtx};
 use crate::client::{ClientEnv, ClientError, NoteSink, Pool, ServerEvent, ServerStatus, Upstream};
 use crate::grants::Access;
@@ -34,6 +35,9 @@ pub struct View {
     pub access: Access,
     /// Endpunkt.
     pub scope: Scope,
+    /// Aufrufer für die Auflösung der Upstream-Anmeldung (AIGW-154; `None` ohne Key, z. B.
+    /// Tests mit `AllowAll`: Standardprofil des Servers).
+    pub caller: Option<AuthCaller>,
 }
 
 /// Ziel eines Tool-Aufrufs nach Auflösung und Rechteprüfung.
@@ -43,6 +47,8 @@ pub struct ToolTarget {
     pub server: String,
     /// Tool-Name beim Upstream.
     pub tool: String,
+    /// Gewählte Upstream-Anmeldung (AIGW-154).
+    pub auth: AuthChoice,
     ctx: Arc<McpServerCtx>,
 }
 
@@ -77,6 +83,11 @@ fn forbidden(kind: &str, msg: String) -> RpcError {
 }
 
 impl View {
+    /// Upstream-Anmeldung für einen Server dieser Sicht (Konzept 20 §6.2).
+    pub fn auth_for(&self, ctx: &McpServerCtx) -> AuthChoice {
+        crate::auth::resolve(&self.snap, ctx, self.caller.as_ref())
+    }
+
     /// Prüft den Endpunkt `/mcp/{server}`: unbekannt → `404`, nicht freigegeben → `403`.
     pub fn check_scope(snap: &Snapshot, access: &Access, server: &str) -> Result<(), RpcError> {
         if !snap.mcp_servers.contains_key(server) {
@@ -176,6 +187,11 @@ fn mcp_fingerprint(snap: &Snapshot) -> String {
         .mcp_grants
         .iter()
         .map(|g| serde_json::to_string(&g.spec).unwrap_or_default())
+        .chain(
+            snap.mcp_credential_bindings
+                .iter()
+                .map(|b| serde_json::to_string(&b.spec).unwrap_or_default()),
+        )
         .collect();
     grants.sort();
     format!("{servers:?}{grants:?}")
@@ -192,6 +208,7 @@ impl McpGateway {
             connect_timeout,
             max_message_bytes: cfg.max_message_bytes.max(1024),
             list_ttl: Duration::from_secs(cfg.list_cache_secs),
+            auth: Arc::new(AuthRuntime::new(&cfg.auth)),
         };
         if !cfg.allow_stdio_commands.is_empty() {
             tracing::warn!(
@@ -236,6 +253,34 @@ impl McpGateway {
         let mut out = self.pool.status();
         out.push(self.builtin.load().status());
         out
+    }
+
+    /// Metriken der Upstream-Anmeldung (AIGW-154).
+    pub fn auth_metrics(&self) -> Arc<AuthMetrics> {
+        Arc::clone(&self.pool.env().auth.metrics)
+    }
+
+    /// Prozessumgebung für Entra-Verfahren setzen (Tests; sonst aus der Umgebung und
+    /// `upstream.entra.ambient_identity`).
+    pub fn set_entra_env(&self, env: aigw_oauth::entra::EntraEnv) {
+        self.pool.env().auth.set_entra_env(env);
+    }
+
+    /// Metriken der Upstream-Anmeldung und Verbindungen je Server (Prometheus-Text, §15).
+    pub fn render_auth_prometheus(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        self.pool.env().auth.metrics.render_prometheus(out);
+        out.push_str(
+            "# HELP aigw_mcp_upstream_connections Initialisierte Upstream-Verbindungen je Server.\n\
+             # TYPE aigw_mcp_upstream_connections gauge\n",
+        );
+        for (server, n) in self.pool.connections() {
+            let _ = writeln!(
+                out,
+                "aigw_mcp_upstream_connections{{server=\"{}\",kind=\"shared\"}} {n}",
+                server.replace('\\', "\\\\").replace('"', "\\\"")
+            );
+        }
     }
 
     /// Eingebaute Werkzeuge (AIGW-133).
@@ -290,18 +335,23 @@ impl McpGateway {
         }))
     }
 
-    async fn upstream(&self, ctx: &McpServerCtx) -> Result<Arc<Upstream>, ClientError> {
+    async fn upstream(
+        &self,
+        ctx: &McpServerCtx,
+        auth: &AuthChoice,
+    ) -> Result<Arc<Upstream>, ClientError> {
         if is_builtin(ctx) {
             // Keine Verbindung (und kein Pool-Eintrag) für den eingebauten Server.
             return Err(ClientError::Blocked("eingebauter Server".into()));
         }
-        self.pool.get(ctx).await
+        self.pool.get(ctx, auth).await
     }
 
     /// Anfrage mit einmaliger Wiederholung, falls die Verbindung (Session) abgelaufen war –
     /// nur für Methoden ohne Nebenwirkung bzw. wenn der Upstream sie nicht verarbeitet hat.
     async fn request(
         &self,
+        view: &View,
         ctx: &McpServerCtx,
         method: &str,
         params: Option<Value>,
@@ -311,10 +361,11 @@ impl McpGateway {
             // Der eingebaute Server bietet weder Ressourcen noch Prompts.
             return Err(ClientError::Rpc(RpcError::method_not_found(method)));
         }
-        let up = self.upstream(ctx).await?;
+        let auth = view.auth_for(ctx);
+        let up = self.upstream(ctx, &auth).await?;
         match up.request(method, params.clone(), sink).await {
             Err(ClientError::SessionExpired | ClientError::Closed) => {
-                let up = self.upstream(ctx).await?;
+                let up = self.upstream(ctx, &auth).await?;
                 up.request(method, params, sink).await
             }
             other => other,
@@ -323,6 +374,7 @@ impl McpGateway {
 
     async fn list(
         &self,
+        view: &View,
         ctx: &McpServerCtx,
         kind: ListKind,
         method: &'static str,
@@ -330,13 +382,14 @@ impl McpGateway {
         if is_builtin(ctx) {
             return Ok(Arc::new(self.builtin.load().list(kind)));
         }
-        let mut up = self.upstream(ctx).await?;
+        let auth = view.auth_for(ctx);
+        let mut up = self.upstream(ctx, &auth).await?;
         if !up.supports(kind) {
             return Ok(Arc::new(Vec::new()));
         }
         match up.list(method).await {
             Err(ClientError::SessionExpired | ClientError::Closed) => {
-                up = self.upstream(ctx).await?;
+                up = self.upstream(ctx, &auth).await?;
                 up.list(method).await
             }
             other => other,
@@ -350,7 +403,10 @@ impl McpGateway {
         let mut out = Vec::new();
         for ctx in view.servers() {
             let server = ctx.server.metadata.name.clone();
-            let tools = match self.list(&ctx, ListKind::Tools, method::TOOLS_LIST).await {
+            let tools = match self
+                .list(view, &ctx, ListKind::Tools, method::TOOLS_LIST)
+                .await
+            {
                 Ok(t) => t,
                 Err(e) if view.aggregate() => {
                     tracing::warn!(server = %server, error = %e, "MCP: tools/list fehlgeschlagen, Server ausgelassen");
@@ -411,7 +467,7 @@ impl McpGateway {
             ));
         }
         let tools = self
-            .list(&ctx, ListKind::Tools, method::TOOLS_LIST)
+            .list(view, &ctx, ListKind::Tools, method::TOOLS_LIST)
             .await
             .map_err(|e| fail(e.to_rpc(&server), Some(server.clone()), &tool))?;
         if !tools
@@ -434,7 +490,13 @@ impl McpGateway {
                 &tool,
             ));
         }
-        Ok(ToolTarget { server, tool, ctx })
+        let auth = view.auth_for(&ctx);
+        Ok(ToolTarget {
+            server,
+            tool,
+            auth,
+            ctx,
+        })
     }
 
     /// `tools/call` an den Upstream. `params` sind die Parameter des Clients; Name und
@@ -492,7 +554,7 @@ impl McpGateway {
             token = Some((up.clone(), std::mem::replace(t, up)));
         }
         let sink = notes.map(|tx| NoteSink::new(tx, token));
-        let up = self.upstream(&target.ctx).await?;
+        let up = self.upstream(&target.ctx, &target.auth).await?;
         match up
             .request(
                 method::TOOLS_CALL,
@@ -503,7 +565,7 @@ impl McpGateway {
         {
             // Session abgelaufen: der Upstream hat die Anfrage nicht verarbeitet.
             Err(ClientError::SessionExpired) => {
-                let up = self.upstream(&target.ctx).await?;
+                let up = self.upstream(&target.ctx, &target.auth).await?;
                 up.request(
                     method::TOOLS_CALL,
                     Some(Value::Object(params)),
@@ -532,7 +594,7 @@ impl McpGateway {
         let mut routes = Vec::new();
         for ctx in view.servers() {
             let server = ctx.server.metadata.name.clone();
-            let items = match self.list(&ctx, ListKind::Resources, m).await {
+            let items = match self.list(view, &ctx, ListKind::Resources, m).await {
                 Ok(i) => i,
                 Err(e) if view.aggregate() => {
                     tracing::warn!(server = %server, error = %e, "MCP: {m} fehlgeschlagen, Server ausgelassen");
@@ -573,7 +635,7 @@ impl McpGateway {
                     // Einziger freigegebener Server mit Ressourcen?
                     let mut candidates = Vec::new();
                     for ctx in view.servers() {
-                        if let Ok(up) = self.upstream(&ctx).await
+                        if let Ok(up) = self.upstream(&ctx, &view.auth_for(&ctx)).await
                             && up.supports(ListKind::Resources)
                         {
                             candidates.push(ctx.server.metadata.name.clone());
@@ -597,7 +659,7 @@ impl McpGateway {
             },
         };
         let ctx = self.allowed_server(view, &server)?;
-        self.request(&ctx, method::RESOURCES_READ, Some(params), None)
+        self.request(view, &ctx, method::RESOURCES_READ, Some(params), None)
             .await
             .map_err(|e| e.to_rpc(&server))
     }
@@ -618,7 +680,7 @@ impl McpGateway {
         for ctx in view.servers() {
             let server = ctx.server.metadata.name.clone();
             let items = match self
-                .list(&ctx, ListKind::Prompts, method::PROMPTS_LIST)
+                .list(view, &ctx, ListKind::Prompts, method::PROMPTS_LIST)
                 .await
             {
                 Ok(i) => i,
@@ -657,7 +719,7 @@ impl McpGateway {
         let ctx = self.allowed_server(view, &server)?;
         let mut params = params;
         params["name"] = Value::String(prompt);
-        self.request(&ctx, method::PROMPTS_GET, Some(params), None)
+        self.request(view, &ctx, method::PROMPTS_GET, Some(params), None)
             .await
             .map_err(|e| e.to_rpc(&server))
     }

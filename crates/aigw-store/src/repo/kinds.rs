@@ -509,6 +509,8 @@ impl Resource for McpServerSpec {
                 "classification",
                 Col::opt_json(self.classification.as_ref())?,
             ),
+            ("auth", Col::opt_json(self.auth.as_ref())?),
+            ("auth_profiles", Col::json(&self.auth_profiles)?),
         ])
     }
 
@@ -521,10 +523,50 @@ impl Resource for McpServerSpec {
             enabled: row.bool("enabled")?,
             settings: row.json("settings")?,
             classification: row.opt_json("classification")?,
+            auth: row.opt_json("auth")?,
+            auth_profiles: row.json("auth_profiles")?,
         })
     }
 }
 impl PlainResource for McpServerSpec {}
+
+impl Resource for aigw_core::resource::McpCredentialBindingSpec {
+    const KIND: ResourceKind = ResourceKind::McpCredentialBinding;
+    const REFS: &'static [RefCol] = &[
+        RefCol::Fixed("mcp_server_id", ResourceKind::McpServer),
+        RefCol::ByLevel("subject_id", "subject_level"),
+    ];
+
+    fn to_columns(&self) -> Result<Vec<(&'static str, Col)>, StoreError> {
+        Ok(vec![
+            (
+                "mcp_server_id",
+                Col::reference(ResourceKind::McpServer, Some(&self.server)),
+            ),
+            ("subject_level", Col::text(self.subject.level.as_str())),
+            ("subject_id", scope_ref(&self.subject)?),
+            ("profile", Col::opt_text(self.profile.clone())),
+            ("auth", Col::opt_json(self.auth.as_ref())?),
+        ])
+    }
+
+    fn from_row(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            server: row.ref_name("mcp_server_id")?.unwrap_or_default(),
+            subject: scope_from_row(row, "subject_level", "subject_id")?,
+            profile: row.opt_text("profile")?,
+            auth: row.opt_json("auth")?,
+        })
+    }
+
+    fn validate(&self) -> Result<(), StoreError> {
+        // Ebenen organization/team/api-key (agent folgt mit Stufe 5), genau eines von
+        // profile/auth; Profil und Anmeldung gegen den Server prüfen Admin-API und GitOps.
+        aigw_core::mcp_auth::validate_binding(self).map_err(StoreError::Invalid)?;
+        scope_ref(&self.subject).map(drop)
+    }
+}
+impl PlainResource for aigw_core::resource::McpCredentialBindingSpec {}
 
 impl Resource for McpGrantSpec {
     const KIND: ResourceKind = ResourceKind::McpGrant;

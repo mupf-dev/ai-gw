@@ -8,10 +8,15 @@
   // Schreiben: Server = globaler Admin (Katalog), Freigaben im Bereich des Teams (Server prüft, 403).
   // AIGW-153 (E37): Freigaben auf den Ebenen global/Organisation/Team/Key mit Modus allow (erteilt) bzw. limit
   // (Obergrenze); Tabelle mit Herkunft (Ebene, Ziel, Modus) und Filtern, Reiter „Wirksam für …“ (Erklärkette je Tool).
+  // AIGW-154 (Konzept 20 §5/§14): Anmeldeprofile am Server (spec.auth = Profil default, spec.authProfiles), Reiter
+  // „Bindungen“ (Organisation/Team/Key → Profil) und Anmeldung in „Wirksam für …“. Felderhalt: unbekannte Felder der
+  // Profile und Bindungen bleiben beim Speichern erhalten; der Altweg (secret/credential) bleibt, bis ein Profil gewählt wird.
   import { DropdownMenu, Tabs } from 'bits-ui';
   import { untrack } from 'svelte';
   import { listPage } from '../lib/api/client';
-  import { credentials, mcpEffective, mcpGrants, mcpServers, mcpStatus, NAME_HINT, NAME_RE, secrets, type McpEffective, type McpGrant, type McpServer, type S } from '../lib/api/resources';
+  import { credentials, mcpBindings, mcpEffective, mcpGrants, mcpServers, mcpStatus, NAME_HINT, NAME_RE, secrets, type McpBinding, type McpEffective, type McpGrant, type McpServer, type S } from '../lib/api/resources';
+  import McpAuthEditor from '../lib/admin/McpAuthEditor.svelte';
+  import { authSummary, blankAuthForm, checkAuthForm, fromAuthForm, METHOD_SHORT, toAuthForm, type AuthForm, type AuthJson } from '../lib/mcpAuth';
   import AsyncState from '../lib/admin/AsyncState.svelte';
   import ConfirmDialog from '../lib/admin/ConfirmDialog.svelte';
   import { formErrorOf, handleError, Loader, splitList } from '../lib/admin/errors.svelte';
@@ -51,6 +56,7 @@
     }
     untrack(() => void grants.first());
   });
+  const bindings = new Paged<McpBinding>((q, l, c) => listPage(mcpBindings.path, q, l, c));
   const status = new Loader(() => mcpStatus());
   const stateOf = (n: string) => status.data?.items.find((s) => s.name === n);
   const TONE: Record<S['McpConnectionState'], 'success' | 'danger' | 'neutral' | 'info'> = { up: 'success', down: 'danger', idle: 'info', disabled: 'neutral' };
@@ -83,6 +89,7 @@
     if (!sEdit) sf.name = 'aigw';
     sf.url = 'builtin:aigw';
     sf.auth = '';
+    sProfiles = [];
   }
   const canServers = () => canWrite({ kind: 'catalog' });
 
@@ -90,6 +97,7 @@
     void list.reload();
     void status.reload();
     void grants.reload();
+    void bindings.reload();
   }
 
   // Verweise (nur Namen – Werte sind nie lesbar).
@@ -128,7 +136,7 @@
     transport: 'streamable-http' as S['McpTransport'],
     url: '',
     enabled: true,
-    auth: '' as '' | 'secret' | 'credential',
+    auth: '' as '' | 'secret' | 'credential' | 'profile',
     secret: '',
     credential: '',
     headers: '',
@@ -143,6 +151,12 @@
     cRules: [] as RuleRow[],
   });
   let sf = $state(blankServer());
+  // AIGW-154: Profil default (spec.auth) und benannte Profile (spec.authProfiles) mit geladenem Stand (Felderhalt).
+  let sDefault = $state<AuthForm>(blankAuthForm('static'));
+  type ProfileRow = { name: string; form: AuthForm; base: AuthJson | null };
+  let sProfiles = $state<ProfileRow[]>([]);
+  let sAuthErr = $state<Record<string, string>>({});
+  let sProfErr = $state<Record<string, string>[]>([]);
   let sOpen = $state(false);
   let sEdit = $state<string | null>(null);
   let sEtag = $state<string | null>(null);
@@ -159,6 +173,10 @@
     sError = null;
     sErr = {};
     sf = blankServer();
+    sDefault = blankAuthForm('static');
+    sProfiles = [];
+    sAuthErr = {};
+    sProfErr = [];
     sOpen = true;
     void loadRefs();
     if (!name) return;
@@ -174,7 +192,7 @@
         transport: s.transport ?? 'streamable-http',
         url: s.url,
         enabled: s.enabled !== false,
-        auth: s.secret ? 'secret' : s.credential ? 'credential' : '',
+        auth: s.auth ? 'profile' : s.secret ? 'secret' : s.credential ? 'credential' : '',
         secret: s.secret ?? '',
         credential: s.credential ?? '',
         headers: toPairs(st.headers as Record<string, string>, ': '),
@@ -188,6 +206,10 @@
         cEffect: s.classification?.effect ?? '',
         cRules: (s.classification?.rules ?? []).map((r) => ({ tools: r.tools.join('\n'), source: r.source ?? '', effect: r.effect ?? '' })),
       };
+      const auth = (s as { auth?: AuthJson | null }).auth;
+      if (auth) sDefault = toAuthForm(auth);
+      const profiles = ((s as { authProfiles?: Record<string, AuthJson> }).authProfiles ?? {}) as Record<string, AuthJson>;
+      sProfiles = Object.entries(profiles).map(([n, a]) => ({ name: n, form: toAuthForm(a), base: a }));
     } catch (e) {
       handleError(e, { action: 'MCP-Server laden' });
       sOpen = false;
@@ -198,7 +220,7 @@
 
   const SERVER_FIELDS: Record<string, string> = { 'metadata.name': 'name', url: 'url', transport: 'transport', secret: 'secret', credential: 'credential', classification: 'classification' };
   function serverField(field: string, message: string): boolean {
-    const k = SERVER_FIELDS[field] ?? (field.startsWith('classification') ? 'classification' : field.startsWith('settings.headers') ? 'headers' : field.startsWith('settings.') ? field.slice(9) : field === 'settings' ? 'settings' : null);
+    const k = SERVER_FIELDS[field] ?? (field.startsWith('classification') ? 'classification' : field.startsWith('spec.auth') || field.startsWith('auth') ? 'auth' : field.startsWith('settings.headers') ? 'headers' : field.startsWith('settings.') ? field.slice(9) : field === 'settings' ? 'settings' : null);
     if (!k) return false;
     sErr = { ...sErr, [k in sf || k === 'classification' ? k : 'headers']: message };
     return true;
@@ -221,6 +243,17 @@
     else if (sf.transport !== 'stdio' && !/^https?:\/\//.test(sf.url.trim())) e.url = 'http(s)-URL angeben.';
     if (sf.auth === 'secret' && !sf.secret) e.secret = 'Secret wählen.';
     if (sf.auth === 'credential' && !sf.credential) e.credential = 'Zugangsdaten wählen.';
+    // AIGW-154: Profile prüfen (Name, Pflichtfelder je Verfahren; der Server prüft vollständig).
+    sAuthErr = sf.auth === 'profile' ? checkAuthForm(sDefault, false) : {};
+    sProfErr = sProfiles.map((p, i) => {
+      const pe = checkAuthForm(p.form, true);
+      if (!NAME_RE.test(p.name)) pe.name = 'Ungültiger Name.';
+      else if (p.name === 'default') pe.name = '„default“ ist das Standardprofil.';
+      else if (sProfiles.findIndex((x) => x.name === p.name) !== i) pe.name = 'Name doppelt.';
+      if (!p.form.method) pe.method = 'Verfahren wählen.';
+      return pe;
+    });
+    if (Object.keys(sAuthErr).length || sProfErr.some((x) => Object.keys(x).length)) e.auth = 'Anmeldeprofile prüfen.';
     const timeout = sf.timeoutMs.trim() ? Number(sf.timeoutMs) : null;
     if (timeout !== null && (!Number.isInteger(timeout) || timeout < 1)) e.timeoutMs = 'Ganze Zahl ≥ 1.';
     const headers = fromPairs(sf.headers, ':');
@@ -250,16 +283,21 @@
     put('env', stdio ? env : undefined);
     put('credentialEnv', stdio ? sf.credentialEnv.trim() : undefined);
     const name = sEdit ?? sf.name;
-    const spec: S['McpServerSpec'] = {
+    const loadedAuth = (sLoaded?.spec as { auth?: AuthJson | null } | undefined)?.auth ?? null;
+    const authProfiles = Object.fromEntries(sProfiles.map((p) => [p.name, fromAuthForm(p.form, p.base, true)]));
+    const spec = {
       ...(sLoaded?.spec ?? {}),
       url: sf.url.trim(),
       transport: sf.transport,
       enabled: sf.enabled,
       secret: sf.auth === 'secret' ? sf.secret : null,
       credential: sf.auth === 'credential' ? sf.credential : null,
+      // Neue Form (§15): spec.auth ersetzt den Altweg, sobald ein Profil gewählt ist.
+      auth: sf.auth === 'profile' && !builtin ? fromAuthForm(sDefault, loadedAuth, false) : null,
+      authProfiles: builtin || stdio ? {} : authProfiles,
       settings: settings as Record<string, never>,
       classification,
-    };
+    } as S['McpServerSpec'];
     sBusy = true;
     try {
       if (sEdit) await mcpServers.update(name, { metadata: { name, labels: sLoaded?.metadata.labels ?? {} }, spec }, sEtag);
@@ -378,20 +416,138 @@
     }
   }
 
+  // ------------------------------------------------------------ Bindungen (AIGW-154)
+  type BindLevel = 'organization' | 'team' | 'api-key';
+  const BIND_LEVELS: { value: BindLevel; label: string }[] = [
+    { value: 'api-key', label: 'API-Key' },
+    { value: 'team', label: 'Team' },
+    { value: 'organization', label: 'Organisation' },
+  ];
+  const blankBinding = () => ({ name: '', server: '', level: 'team' as BindLevel, target: '', profile: '' });
+  let bf = $state(blankBinding());
+  let bOpen = $state(false);
+  let bEdit = $state<string | null>(null);
+  let bEtag = $state<string | null>(null);
+  let bLoaded = $state<McpBinding | null>(null);
+  let bBusy = $state(false);
+  let bLoading = $state(false);
+  let bError = $state<string | null>(null);
+  let bErr = $state<Record<string, string>>({});
+  // Profile des gewählten Servers (Name, Verfahren, assignableTo).
+  let bProfiles = $state<{ name: string; auth: AuthJson }[]>([]);
+  async function loadProfiles(server: string) {
+    bProfiles = [];
+    if (!server) return;
+    try {
+      const r = await mcpServers.get(server);
+      const sp = r.data.spec as { auth?: AuthJson | null; authProfiles?: Record<string, AuthJson> };
+      bProfiles = [...(sp.auth ? [{ name: 'default', auth: sp.auth }] : []), ...Object.entries(sp.authProfiles ?? {}).map(([name, auth]) => ({ name, auth }))];
+    } catch {
+      bProfiles = [];
+    }
+  }
+  const profileItems = $derived(
+    bProfiles.map((p) => {
+      const to = (p.auth.assignableTo as { level: string; target?: string }[] | undefined) ?? [];
+      return { value: p.name, label: `${p.name} – ${METHOD_SHORT[p.auth.method ?? ''] ?? p.auth.method}`, hint: to.length ? `zuordenbar an ${to.map((x) => `${x.level}:${x.target}`).join(', ')}` : undefined };
+    }),
+  );
+  async function openBinding(name: string | null, server?: string) {
+    bEdit = name;
+    bEtag = null;
+    bLoaded = null;
+    bError = null;
+    bErr = {};
+    bf = { ...blankBinding(), server: server ?? '' };
+    bOpen = true;
+    void loadRefs();
+    mcpServers
+      .list()
+      .then((l) => (serverNames = l.filter((s) => s.spec.transport !== 'builtin').map((s) => s.metadata.name)))
+      .catch(() => {});
+    if (server) void loadProfiles(server);
+    if (!name) return;
+    bLoading = true;
+    try {
+      const r = await mcpBindings.get(name);
+      const sp = r.data.spec;
+      bEtag = r.etag;
+      bLoaded = r.data;
+      bf = { name, server: sp.server, level: (sp.subject.level as BindLevel) ?? 'team', target: sp.subject.target ?? '', profile: sp.profile ?? '' };
+      void loadProfiles(sp.server);
+    } catch (e) {
+      handleError(e, { action: 'Bindung laden' });
+      bOpen = false;
+    } finally {
+      bLoading = false;
+    }
+  }
+  const BIND_FIELDS: Record<string, string> = { 'metadata.name': 'name', server: 'server', profile: 'profile', 'subject.target': 'target', 'subject.level': 'target', subject: 'target' };
+  async function submitBinding() {
+    const e: Record<string, string> = {};
+    const inline = !!bLoaded?.spec.auth;
+    if (!bEdit && !NAME_RE.test(bf.name)) e.name = 'Ungültiger Name.';
+    if (!bf.server) e.server = 'Server wählen.';
+    if (!bf.target.trim()) e.target = 'Ziel angeben.';
+    if (!inline && !bf.profile) e.profile = 'Profil wählen.';
+    bErr = e;
+    bError = null;
+    if (Object.keys(e).length) return;
+    const name = bEdit ?? bf.name;
+    // Felderhalt: geladene Spec übernehmen; eine eigene Anmeldung (nur API/GitOps) bleibt unverändert.
+    const spec = {
+      ...(bLoaded?.spec ?? {}),
+      server: bf.server,
+      subject: { level: bf.level, target: bf.target.trim() },
+      ...(inline ? {} : { profile: bf.profile, auth: null }),
+    } as S['McpCredentialBindingSpec'];
+    bBusy = true;
+    try {
+      if (bEdit) await mcpBindings.update(name, { metadata: { name, labels: bLoaded?.metadata.labels ?? {} }, spec }, bEtag);
+      else await mcpBindings.create({ metadata: { name }, spec });
+      bOpen = false;
+      toast('success', 'Bindung gespeichert', name);
+      void bindings.reload();
+    } catch (err) {
+      handleError(err, {
+        action: 'Bindung speichern',
+        form: (m) => (bError = m),
+        reload: () => bEdit && openBinding(bEdit),
+        field: (f, m) => {
+          const k = BIND_FIELDS[f];
+          if (!k) return false;
+          bErr = { ...bErr, [k]: m };
+          return true;
+        },
+      });
+    } finally {
+      bBusy = false;
+    }
+  }
+  // Rechte (§4): Organisation = Org-Admin, Team = auch Team-Admin, Key wie der Key; eigene Anmeldung nur globaler Admin.
+  const bindingWritable = (b: McpBinding) => {
+    const s = b.spec.subject;
+    if (b.spec.auth) return canWrite({ kind: 'global' });
+    if (s.level === 'organization') return canWrite({ kind: 'in-organization', organization: s.target ?? '' });
+    if (s.level === 'team') return canWrite({ kind: 'in-team', organization: orgOfTeam(s.target) ?? '', team: s.target ?? '' });
+    return canWriteSomething();
+  };
+
   // ------------------------------------------------------------ Löschen
-  let del = $state<{ kind: 'server' | 'grant'; name: string } | null>(null);
+  let del = $state<{ kind: 'server' | 'grant' | 'binding'; name: string } | null>(null);
   let delOpen = $state(false);
+  const DEL_LABEL = { server: 'MCP-Server', grant: 'Freigabe', binding: 'Bindung' } as const;
   async function runDelete(): Promise<string | null> {
     if (!del) return null;
-    const res = del.kind === 'server' ? mcpServers : mcpGrants;
+    const res = del.kind === 'server' ? mcpServers : del.kind === 'grant' ? mcpGrants : mcpBindings;
     try {
       const { etag } = await res.get(del.name);
       await res.remove(del.name, etag);
-      toast('success', del.kind === 'server' ? 'MCP-Server gelöscht' : 'Freigabe gelöscht', del.name);
+      toast('success', `${DEL_LABEL[del.kind]} gelöscht`, del.name);
       reload();
       return null;
     } catch (e) {
-      return formErrorOf(e, del.kind === 'server' ? 'MCP-Server löschen' : 'Freigabe löschen');
+      return formErrorOf(e, `${DEL_LABEL[del.kind]} löschen`);
     }
   }
 
@@ -447,6 +603,13 @@
     { id: 'class', label: 'Einstufung', cell: classCell, from: 'xl' },
     { id: 'actions', label: 'Aktionen', cell: serverActions, srOnlyLabel: true, align: 'right', class: 'w-10' },
   ];
+  const bindingColumns: Column<McpBinding>[] = [
+    { id: 'name', label: 'Bindung', cell: bindingNameCell },
+    { id: 'subject', label: 'Für', cell: bindingSubjectCell },
+    { id: 'profile', label: 'Anmeldung', cell: bindingProfileCell },
+    { id: 'actions', label: 'Aktionen', cell: bindingActions, srOnlyLabel: true, align: 'right', class: 'w-10' },
+  ];
+  const ORIGIN_LABEL: Record<string, string> = { binding: 'Bindung', 'server-default': 'Standardprofil des Servers', legacy: 'Altweg (secret/credential = static)', none: 'ohne Anmeldung' };
   const grantColumns: Column<McpGrant>[] = [
     { id: 'name', label: 'Freigabe', cell: grantNameCell },
     { id: 'subject', label: 'Für', cell: subjectCell },
@@ -479,7 +642,14 @@
     </span>
   {/if}
 {/snippet}
-{#snippet authCell(m: McpServer)}<span class="font-mono text-xs text-fg-muted">{m.spec.secret ? `Secret ${m.spec.secret}` : m.spec.credential ? `Zugangsdaten ${m.spec.credential}` : 'ohne'}</span>{/snippet}
+{#snippet authCell(m: McpServer)}
+  {@const sp = m.spec as { auth?: AuthJson | null; authProfiles?: Record<string, AuthJson> }}
+  {@const n = Object.keys(sp.authProfiles ?? {}).length}
+  <span class="flex flex-col gap-0.5" data-testid="mcp-auth-cell">
+    <span class="font-mono text-xs text-fg-muted">{sp.auth ? authSummary(sp.auth) : m.spec.secret ? `Secret ${m.spec.secret}` : m.spec.credential ? `Zugangsdaten ${m.spec.credential}` : 'ohne'}</span>
+    {#if n}<span class="text-xs text-fg-subtle">+{n} {n === 1 ? 'Profil' : 'Profile'}</span>{/if}
+  </span>
+{/snippet}
 {#snippet menu(label: string, onedit: () => void, ondelete: () => void, extra: { text: string; run: () => void } | null = null)}
   <DropdownMenu.Root>
     <DropdownMenu.Trigger class={btn('ghost', 'icon-sm')} aria-label="Aktionen für {label}"><Icon name="more" /></DropdownMenu.Trigger>
@@ -503,6 +673,32 @@
         delOpen = true;
       },
       { text: 'Freigabe anlegen', run: () => openGrant(null, m.metadata.name) },
+    )}
+  {/if}
+{/snippet}
+{#snippet bindingNameCell(b: McpBinding)}
+  <span class="block font-mono text-sm font-medium">{b.metadata.name}</span>
+  <span class="block font-mono text-xs text-fg-muted">Server {b.spec.server}</span>
+{/snippet}
+{#snippet bindingSubjectCell(b: McpBinding)}
+  <span class="text-sm" data-testid="mcp-binding-subject">{LEVEL_LABEL[b.spec.subject.level] ?? b.spec.subject.level}{' · '}<span class="font-mono">{b.spec.subject.target}</span></span>
+{/snippet}
+{#snippet bindingProfileCell(b: McpBinding)}
+  {#if b.spec.auth}
+    <span class="flex flex-wrap items-center gap-1.5"><Badge tone="warning" icon="lock">eigene Anmeldung</Badge><span class="font-mono text-xs text-fg-muted">{authSummary(b.spec.auth as AuthJson)}</span></span>
+  {:else}
+    <span class="flex flex-wrap items-center gap-1.5"><span class="text-xs text-fg-muted">Profil</span><Badge mono tone="outline">{b.spec.profile}</Badge></span>
+  {/if}
+{/snippet}
+{#snippet bindingActions(b: McpBinding)}
+  {#if bindingWritable(b)}
+    {@render menu(
+      b.metadata.name,
+      () => openBinding(b.metadata.name),
+      () => {
+        del = { kind: 'binding', name: b.metadata.name };
+        delOpen = true;
+      },
     )}
   {/if}
 {/snippet}
@@ -540,6 +736,7 @@
     <Button icon="refresh" onclick={reload} loading={list.loading || status.loading}>Aktualisieren</Button>
     {#if tab === 'servers' && canServers()}<Button variant="primary" icon="plus" onclick={() => openServer(null)} data-testid="create-mcp-server">Server registrieren</Button>{/if}
     {#if tab === 'grants' && canWriteSomething()}<Button variant="primary" icon="plus" onclick={() => openGrant(null)} data-testid="create-mcp-grant">Freigabe anlegen</Button>{/if}
+    {#if tab === 'bindings' && canWriteSomething()}<Button variant="primary" icon="plus" onclick={() => openBinding(null)} data-testid="create-mcp-binding">Bindung anlegen</Button>{/if}
   {/snippet}
 </PageHeader>
 
@@ -550,6 +747,7 @@
   <Tabs.List class={cx(tabsList, 'mb-4')}>
     <Tabs.Trigger value="servers" class={tabsTrigger} data-testid="tab-servers">Server</Tabs.Trigger>
     <Tabs.Trigger value="grants" class={tabsTrigger} data-testid="tab-grants">Freigaben</Tabs.Trigger>
+    <Tabs.Trigger value="bindings" class={tabsTrigger} data-testid="tab-bindings">Bindungen</Tabs.Trigger>
     <Tabs.Trigger value="effective" class={tabsTrigger} data-testid="tab-effective">Wirksam für …</Tabs.Trigger>
   </Tabs.List>
   <Tabs.Content value="servers">
@@ -574,6 +772,18 @@
               <div class="w-44"><Select size="sm" label="Modus" bind:value={gModeFilter} items={[{ value: '', label: 'Alle Modi' }, { value: 'allow', label: 'erteilt' }, { value: 'limit', label: 'Obergrenze' }]} /></div>
             {/snippet}
             {#snippet empty()}<EmptyState icon="key" title="Noch keine Freigaben" text="Ohne Freigabe sieht kein Team und kein Key Tools eines MCP-Servers." />{/snippet}
+          </DataTable>
+        {/snippet}
+      </AsyncState>
+    </Card>
+  </Tabs.Content>
+  <Tabs.Content value="bindings">
+    <p class="mb-3 max-w-3xl text-sm text-fg-muted">Eine Bindung ordnet einer Organisation, einem Team oder API-Key ein Anmeldeprofil des Servers zu. Es gilt die spezifischste: API-Key vor Team vor Organisation vor dem Standardprofil des Servers. Profile legt nur der globale Admin am Server an; eingeschränkte Rollen wählen nur Profile, die ihrem Ziel zuordenbar sind.</p>
+    <Card flush>
+      <AsyncState loader={bindings}>
+        {#snippet children(rows)}
+          <DataTable {rows} columns={bindingColumns} server={bindings} key={(b) => b.metadata.name} caption="Anmelde-Bindungen" search={() => ''} searchPlaceholder="Name …" testid="mcp-bindings-table">
+            {#snippet empty()}<EmptyState icon="key" title="Noch keine Bindungen" text="Ohne Bindung meldet sich das Gateway mit dem Standardprofil des Servers an." />{/snippet}
           </DataTable>
         {/snippet}
       </AsyncState>
@@ -633,6 +843,30 @@
             </tbody>
           </table>
         </Card>
+        {#if eff.auth}
+          {@const a = eff.auth}
+          <Card>
+            <div class="flex flex-col gap-2 text-sm" data-testid="mcp-effective-auth">
+              <p class="flex flex-wrap items-center gap-2">
+                <span class="font-medium">Anmeldung:</span>
+                {#if a.binding}<span>Bindung <span class="font-mono">{a.binding}</span> →</span>{:else}<span class="text-fg-muted">{ORIGIN_LABEL[a.origin] ?? a.origin}</span>{/if}
+                {#if a.profile}<span>Profil <span class="font-mono">{a.profile}</span></span>{/if}
+                <Badge mono tone={a.method === 'none' ? 'neutral' : 'info'}>{a.method}</Badge>
+                {#if a.error}<Badge tone="danger">{a.error}</Badge>{/if}
+              </p>
+              {#if a.bindings.length}
+                <ul class="flex flex-col gap-1 text-xs text-fg-muted" data-testid="mcp-effective-bindings">
+                  {#each a.bindings as b (b.name)}
+                    <li class="flex flex-wrap items-center gap-1.5">
+                      {#if b.chosen}<Badge tone="success">gewählt</Badge>{:else}<Badge tone="outline">verdeckt</Badge>{/if}
+                      <span>{LEVEL_LABEL[b.subject.level] ?? b.subject.level} · <span class="font-mono">{b.subject.target}</span>: {b.profile ? `Profil ${b.profile}` : 'eigene Anmeldung'} ({b.method})</span>
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+            </div>
+          </Card>
+        {/if}
         {#if eff.tools.length}
           <Card flush>
             <ul class="divide-y divide-line text-sm" data-testid="mcp-effective-tools">
@@ -676,10 +910,15 @@
   </Field>
   {/if}
   {#if sf.transport !== 'builtin'}
-  <Field label="Anmeldung" hint="nur als Verweis – Werte bleiben verschlüsselt (F149)">
-    {#snippet children({ id })}<Select {id} bind:value={sf.auth} items={[{ value: '', label: 'ohne' }, { value: 'secret', label: 'Secret (empfohlen)' }, { value: 'credential', label: 'Anbieter-Zugangsdaten' }]} />{/snippet}
+  <Field label="Anmeldung" hint="nur als Verweis – Werte bleiben verschlüsselt (F149)" error={sErr.auth}>
+    {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={sf.auth} {describedby} {invalid} items={[{ value: '', label: 'ohne' }, ...(sf.transport === 'stdio' ? [] : [{ value: 'profile', label: 'Anmeldeprofil (static, OAuth, Managed Identity)' }]), { value: 'secret', label: 'Secret (Altweg)' }, { value: 'credential', label: 'Anbieter-Zugangsdaten (Altweg)' }]} />{/snippet}
   </Field>
-  {#if sf.auth === 'secret'}
+  {#if sf.auth === 'profile'}
+    <fieldset class="rounded-md border border-line p-3 sm:col-span-2" data-testid="mcp-auth-default">
+      <legend class="px-1 text-sm font-medium">Standardprofil (default)</legend>
+      <McpAuthEditor bind:form={sDefault} secrets={refs.secrets} errors={sAuthErr} testid="mcp-auth-default-editor" />
+    </fieldset>
+  {:else if sf.auth === 'secret'}
     <Field label="Secret" required error={sErr.secret} hint={refs.secrets.length ? undefined : 'Noch keine Secrets – unter „Secrets“ anlegen.'}>
       {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={sf.secret} items={refs.secrets.map((s) => ({ value: s, label: s }))} {describedby} {invalid} />{/snippet}
     </Field>
@@ -688,7 +927,7 @@
       {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={sf.credential} items={refs.credentials.map((s) => ({ value: s, label: s }))} {describedby} {invalid} />{/snippet}
     </Field>
   {/if}
-  {#if sf.auth}
+  {#if sf.auth && sf.auth !== 'profile'}
     <Field label="Feld mit dem Token" optional hint="Standard apiKey" error={sErr.credentialField}>
       {#snippet children({ id, describedby })}<Input {id} bind:value={sf.credentialField} aria-describedby={describedby} placeholder="apiKey" autocomplete="off" />{/snippet}
     </Field>
@@ -717,6 +956,26 @@
     <Field label="Weitere Header" optional hint="„Header: Wert“ je Zeile – nicht geheim; Token über die Anmeldung" error={sErr.headers} class="sm:col-span-2">
       {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-16 font-mono']} bind:value={sf.headers} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false" data-testid="mcp-headers"></textarea>{/snippet}
     </Field>
+  {/if}
+  {#if sf.transport !== 'builtin' && sf.transport !== 'stdio'}
+    <fieldset class="flex flex-col gap-3 rounded-md border border-line p-3 sm:col-span-2" data-testid="mcp-profiles-editor">
+      <legend class="px-1 text-sm font-medium">Weitere Anmeldeprofile (für Bindungen)</legend>
+      <p class="text-xs text-fg-muted">Bindungen ordnen Organisationen, Teams oder Keys eines dieser Profile zu. „Zuordenbar an“ begrenzt, welchen Zielen eingeschränkte Rollen das Profil zuordnen dürfen.</p>
+      {#each sProfiles as p, i (i)}
+        <div class="flex flex-col gap-3 rounded-md bg-surface-2 p-3" data-testid="mcp-profile">
+          <div class="flex items-end gap-2">
+            <Field label="Profilname" required error={sProfErr[i]?.name} class="flex-1">
+              {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={p.name} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" placeholder="ci" data-testid="mcp-profile-name" />{/snippet}
+            </Field>
+            <Button variant="ghost" size="sm" icon="trash" aria-label={`Profil ${p.name || i + 1} entfernen`} onclick={() => (sProfiles = sProfiles.filter((_, j) => j !== i))}></Button>
+          </div>
+          <McpAuthEditor bind:form={p.form} secrets={refs.secrets} named errors={sProfErr[i] ?? {}} testid="mcp-profile-editor" />
+        </div>
+      {/each}
+      <div class="flex justify-end">
+        <Button size="sm" icon="plus" onclick={() => (sProfiles = [...sProfiles, { name: '', form: blankAuthForm('static'), base: null }])} data-testid="mcp-add-profile">Profil hinzufügen</Button>
+      </div>
+    </fieldset>
   {/if}
   {#if sf.transport !== 'builtin'}
     <fieldset class="flex flex-col gap-3 rounded-md border border-line p-3 sm:col-span-2" data-testid="mcp-classification-editor">
@@ -783,8 +1042,33 @@
   </Field>
 </FormDialog>
 
-<ConfirmDialog bind:open={delOpen} title={del?.kind === 'server' ? 'MCP-Server löschen?' : 'Freigabe löschen?'} confirmLabel="Löschen" onconfirm={runDelete}>
+<FormDialog bind:open={bOpen} title={bEdit ? `Bindung „${bEdit}“ bearbeiten` : 'Anmelde-Bindung anlegen'} busy={bBusy} loading={bLoading} error={bError} submitLabel={bEdit ? 'Speichern' : 'Anlegen'} onsubmit={submitBinding} testid="mcp-binding-form">
+  {#if !bEdit}
+    <Field label="Name" required hint={NAME_HINT} error={bErr.name} class="sm:col-span-2">
+      {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={bf.name} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" placeholder="github-platform" />{/snippet}
+    </Field>
+  {/if}
+  <Field label="Server" required error={bErr.server}>
+    {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={bf.server} items={serverNames.map((s) => ({ value: s, label: s }))} {describedby} {invalid} onchange={(v) => ((bf.profile = ''), void loadProfiles(v))} />{/snippet}
+  </Field>
+  <Field label="Für">
+    {#snippet children({ id })}<Select {id} bind:value={bf.level} items={BIND_LEVELS} />{/snippet}
+  </Field>
+  <Field label={bf.level === 'organization' ? 'Organisation' : bf.level === 'team' ? 'Team' : 'API-Key'} required error={bErr.target} class="sm:col-span-2">
+    {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={bf.target} list="binding-targets" aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
+  </Field>
+  <datalist id="binding-targets">{#each bf.level === 'team' ? catalog.teams.map((t) => t.metadata.name) : bf.level === 'organization' ? catalog.orgs.map((o) => o.metadata.name) : refs.keys as t (t)}<option value={t}></option>{/each}</datalist>
+  {#if bLoaded?.spec.auth}
+    <p class="rounded-md border border-warning-fg/30 bg-warning-bg px-3 py-2 text-sm text-warning-fg sm:col-span-2" data-testid="mcp-binding-inline">Eigene Anmeldung ({authSummary(bLoaded.spec.auth as AuthJson)}) – nur über Admin-API/GitOps änderbar, bleibt beim Speichern erhalten.</p>
+  {:else}
+    <Field label="Profil" required error={bErr.profile} hint={bf.server && !bProfiles.length ? 'Der Server hat noch keine Anmeldeprofile.' : 'Profile legt der globale Admin am Server an.'} class="sm:col-span-2">
+      {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={bf.profile} items={profileItems} {describedby} {invalid} />{/snippet}
+    </Field>
+  {/if}
+</FormDialog>
+
+<ConfirmDialog bind:open={delOpen} title={del ? `${DEL_LABEL[del.kind]} löschen?` : 'Löschen?'} confirmLabel="Löschen" onconfirm={runDelete}>
   <p>
-    „<span class="font-mono text-fg">{del?.name}</span>“ wird gelöscht{del?.kind === 'server' ? '; Clients sehen seine Tools nach dem Hot Reload nicht mehr.' : '; die Tools sind für diesen Empfänger nicht mehr sichtbar.'}
+    „<span class="font-mono text-fg">{del?.name}</span>“ wird gelöscht{del?.kind === 'server' ? '; Clients sehen seine Tools nach dem Hot Reload nicht mehr.' : del?.kind === 'binding' ? '; das Ziel meldet sich danach mit der nächst allgemeineren Bindung bzw. dem Standardprofil an.' : '; die Tools sind für diesen Empfänger nicht mehr sichtbar.'}
   </p>
 </ConfirmDialog>

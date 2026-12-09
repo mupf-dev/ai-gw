@@ -140,6 +140,8 @@ fn server(name: &str, url: String, source: ToolSource) -> (String, Arc<McpServer
                         effect: Some(ToolEffect::Read),
                         rules: vec![rule(&["customer"], ToolSource::Sensitive)],
                     }),
+                    auth: None,
+                    auth_profiles: Default::default(),
                 },
             ),
             credential: None,

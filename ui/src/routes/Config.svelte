@@ -45,6 +45,7 @@
     { kind: 'PluginBinding', label: 'Plugin-Bindungen' },
     { kind: 'McpServer', label: 'MCP-Server' },
     { kind: 'McpGrant', label: 'MCP-Freigaben' },
+    { kind: 'McpCredentialBinding', label: 'MCP-Anmelde-Bindungen' },
     { kind: 'ToolPolicy', label: 'Tool-Richtlinien' },
     { kind: 'GatewaySettings', label: 'Laufzeit-Einstellungen' },
     { kind: 'EgressPolicy', label: 'Egress-Regeln' },

@@ -15,7 +15,16 @@
 //!   Keys ohne Team in ihrer Organisation). Freigaben, die vollständig außerhalb einer
 //!   Obergrenze liegen, werden gespeichert und in `warnings` gemeldet.
 //! - `/admin/api/v1/mcp-servers/{name}/effective?apiKey=` – „Wirksam für …“: anwendbare
-//!   Freigaben mit ihrer Rolle (erteilt/begrenzt/schränkt ein) und die Entscheidung je Tool.
+//!   Freigaben mit ihrer Rolle (erteilt/begrenzt/schränkt ein), die Entscheidung je Tool und
+//!   die gewählte Upstream-Anmeldung (Bindung → Profil → Verfahren, AIGW-154).
+//! - `/admin/api/v1/mcp-credential-bindings` – Anmelde-Bindungen (AIGW-154, Konzept 20 §4/§8):
+//!   Ebene `organization` (`admin` der Organisation, `org-admin`), `team` (auch `team-admin`)
+//!   bzw. `api-key` (wie der Key); nur Profile, deren `assignableTo` das Ziel umfasst. Eine
+//!   eigene Anmeldung (`auth`) schreibt nur der globale `admin`. Je (Server, Ebene, Ziel) eine
+//!   Bindung (`409`).
+//! - Anmeldeprofile am Server (`spec.auth`, `spec.authProfiles`): Secret und Feld müssen
+//!   existieren, Verfahren mit der Gateway-Identität brauchen `mcp.auth.token_targets` (`422`);
+//!   ein Profil, auf das Bindungen zeigen, lässt sich nicht entfernen (`409`).
 
 // `#[utoipa::path(params(…))]` erzeugt für IntoParams-Typen qualifizierte Pfade.
 #![allow(unused_qualifications)]
@@ -24,8 +33,8 @@ use std::collections::HashMap;
 
 use aigw_core::mcp::ToolPattern;
 use aigw_core::resource::{
-    Id, McpGrantMode, McpGrantSpec, McpServerSpec, McpTransport, Object, ObjectMeta,
-    OrganizationSpec, ResourceKind, ScopeLevel, TeamSpec,
+    Id, McpCredentialBindingSpec, McpGrantMode, McpGrantSpec, McpServerSpec, McpTransport, Object,
+    ObjectMeta, OrganizationSpec, ResourceKind, Scope, ScopeLevel, TeamSpec,
 };
 use aigw_store::{ListFilter, StoreError};
 use axum::Json;
@@ -128,9 +137,10 @@ impl AdminResource for McpServerSpec {
         st: &AdminState,
         name: &str,
         spec: &Self,
-        _current: Option<&Object<Self>>,
+        current: Option<&Object<Self>>,
     ) -> Result<(), Problem> {
         aigw_core::mcp::validate_server(&st.upstreams, name, spec).map_err(Problem::invalid)?;
+        check_server_auth(st, name, spec, current).await?;
         // AIGW-90: Verweis muss existieren und das Token-Feld liefern → sonst 422 mit `issues`.
         let invalid = |message: String| {
             Problem::invalid(message.clone()).with_issues(vec![aigw_store::gitops::Issue {
@@ -166,6 +176,61 @@ impl AdminResource for McpServerSpec {
         aigw_core::mcp::check_reference_fields(spec, fields.iter().map(String::as_str))
             .map_err(invalid)
     }
+}
+
+/// Anmeldeprofile eines Servers (AIGW-154): Secret-Felder, Token-Ziele, entfernte Profile.
+async fn check_server_auth(
+    st: &AdminState,
+    name: &str,
+    spec: &McpServerSpec,
+    current: Option<&Object<McpServerSpec>>,
+) -> Result<(), Problem> {
+    let invalid = |message: String| {
+        Problem::invalid(message.clone()).with_issues(vec![aigw_store::gitops::Issue {
+            document: None,
+            kind: Some(ResourceKind::McpServer),
+            name: Some(name.to_owned()),
+            message,
+            line: None,
+            column: None,
+        }])
+    };
+    aigw_core::mcp_auth::check_server_token_targets(&st.mcp_token_targets, spec)
+        .map_err(invalid)?;
+    if spec.auth.is_some() || !spec.auth_profiles.is_empty() {
+        let secrets: HashMap<String, Vec<String>> = st
+            .store
+            .list_secrets()
+            .await?
+            .into_iter()
+            .map(|s| (s.metadata.name, s.spec.fields))
+            .collect();
+        let fields = |n: &str| secrets.get(n).cloned();
+        aigw_core::mcp_auth::check_server_secret_fields(spec, &fields).map_err(invalid)?;
+    }
+    // Entfernte Profile, auf die Bindungen zeigen → 409 mit Liste (§8.1).
+    if current.is_some() {
+        let in_use: Vec<String> = st
+            .store
+            .list::<McpCredentialBindingSpec>()
+            .await?
+            .into_iter()
+            .filter(|b| b.spec.server == name)
+            .filter_map(|b| {
+                let p = b.spec.profile.as_deref()?;
+                spec.profile(p)
+                    .is_none()
+                    .then(|| format!("{} (Profil {p:?})", b.metadata.name))
+            })
+            .collect();
+        if !in_use.is_empty() {
+            return Err(Problem::conflict(format!(
+                "Profile werden noch von Bindungen verwendet: {}",
+                in_use.join(", ")
+            )));
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -797,6 +862,137 @@ pub struct McpEffective {
     pub grants: Vec<McpEffectiveGrant>,
     /// Entscheidung je angefragtem Tool (`?tools=`).
     pub tools: Vec<McpEffectiveTool>,
+    /// Upstream-Anmeldung für diesen Key (AIGW-154).
+    pub auth: McpEffectiveAuth,
+}
+
+/// Herkunft der gewählten Anmeldung.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum McpAuthOrigin {
+    /// Bindung (Key, Team oder Organisation).
+    Binding,
+    /// Standardprofil des Servers (`spec.auth`).
+    ServerDefault,
+    /// Altweg `spec.credential`/`spec.secret` (als `static`).
+    Legacy,
+    /// Ohne Anmeldung.
+    None,
+}
+
+/// Anwendbare Bindung in der Reihenfolge der Auflösung (api-key > team > organization).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct McpEffectiveBinding {
+    /// Name der Bindung.
+    pub name: String,
+    /// Ebene und Ziel.
+    pub subject: Scope,
+    /// Profil (fehlt bei eigener Anmeldung).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Verfahren (`static`, `oauth2-client-credentials`, `entra-managed-identity`).
+    pub method: String,
+    /// Gewählt (die erste anwendbare Bindung gewinnt).
+    pub chosen: bool,
+}
+
+/// „Wirksam für …“: Anmeldung beim Upstream.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct McpEffectiveAuth {
+    /// Herkunft.
+    pub origin: McpAuthOrigin,
+    /// Gewählte Bindung.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
+    /// Profil (`default` = `spec.auth`; fehlt bei eigener Anmeldung, Altweg, ohne Anmeldung).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Verfahren (`none` ohne Anmeldung).
+    pub method: String,
+    /// Upstream-Identität (Verbindung je Server und Profil).
+    pub identity: String,
+    /// Konfigurationsfehler (z. B. Profil fehlt) – Aufrufe werden abgelehnt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Anwendbare Bindungen (api-key > team > organization).
+    pub bindings: Vec<McpEffectiveBinding>,
+}
+
+/// Anmeldung für einen Aufrufer erklären (gleiche Auflösung wie die Datenebene).
+fn effective_auth(
+    server: Object<McpServerSpec>,
+    bindings: Vec<Object<McpCredentialBindingSpec>>,
+    caller: &aigw_mcp::AuthCaller,
+) -> McpEffectiveAuth {
+    use std::sync::Arc;
+    let ctx = aigw_core::snapshot::McpServerCtx {
+        server,
+        credential: None,
+    };
+    let order = |s: &Scope| -> Option<u8> {
+        let t = s.target.as_deref();
+        match s.level {
+            ScopeLevel::ApiKey if t == Some(caller.api_key.as_str()) => Some(0),
+            ScopeLevel::Team if t.is_some() && t == caller.team.as_deref() => Some(1),
+            ScopeLevel::Organization if t.is_some() && t == caller.organization.as_deref() => {
+                Some(2)
+            }
+            _ => None,
+        }
+    };
+    let snap = aigw_core::snapshot::Snapshot {
+        mcp_credential_bindings: bindings
+            .into_iter()
+            .filter(|b| b.spec.server == ctx.server.metadata.name)
+            .map(Arc::new)
+            .collect(),
+        ..Default::default()
+    };
+    let choice = aigw_mcp::auth::resolve(&snap, &ctx, Some(caller));
+    let mut applicable: Vec<(u8, McpEffectiveBinding)> = snap
+        .mcp_credential_bindings
+        .iter()
+        .filter_map(|b| {
+            let rank = order(&b.spec.subject)?;
+            let method = match (&b.spec.auth, &b.spec.profile) {
+                (Some(a), _) => a.method().to_owned(),
+                (None, Some(p)) => ctx
+                    .server
+                    .spec
+                    .profile(p)
+                    .map_or("?", |a| a.method())
+                    .to_owned(),
+                (None, None) => "?".to_owned(),
+            };
+            Some((
+                rank,
+                McpEffectiveBinding {
+                    chosen: choice.binding() == Some(b.metadata.name.as_str()),
+                    name: b.metadata.name.clone(),
+                    subject: b.spec.subject.clone(),
+                    profile: b.spec.profile.clone(),
+                    method,
+                },
+            ))
+        })
+        .collect();
+    applicable.sort_by_key(|(r, _)| *r);
+    McpEffectiveAuth {
+        origin: match &choice.origin {
+            aigw_mcp::AuthOrigin::Binding { .. } => McpAuthOrigin::Binding,
+            aigw_mcp::AuthOrigin::ServerDefault => McpAuthOrigin::ServerDefault,
+            aigw_mcp::AuthOrigin::Legacy => McpAuthOrigin::Legacy,
+            aigw_mcp::AuthOrigin::None => McpAuthOrigin::None,
+        },
+        binding: choice.binding().map(str::to_owned),
+        profile: choice.profile.clone(),
+        method: choice.method.to_owned(),
+        identity: choice.identity.clone(),
+        error: choice.error.clone(),
+        bindings: applicable.into_iter().map(|(_, b)| b).collect(),
+    }
 }
 
 fn level_rank(l: ScopeLevel) -> u8 {
@@ -845,7 +1041,7 @@ pub(crate) async fn effective_mcp_server(
         )));
     }
     // Server muss existieren (404).
-    st.store.get::<McpServerSpec>(&name).await?;
+    let server_obj = st.store.get::<McpServerSpec>(&name).await?;
     let scopes = Scopes::load(&st).await?;
     p.require_on(Permission::Read, &scopes.key_target(&q.api_key)?)?;
     let (team, organization) = scopes
@@ -901,6 +1097,15 @@ pub(crate) async fn effective_mcp_server(
             }
         })
         .collect();
+    let auth = effective_auth(
+        server_obj,
+        st.store.list::<McpCredentialBindingSpec>().await?,
+        &aigw_mcp::AuthCaller {
+            api_key: q.api_key.clone(),
+            team: team.clone(),
+            organization: Some(organization.clone()),
+        },
+    );
     let body = McpEffective {
         server_allowed: access.server_allowed(&name),
         require_run: access.requires_run(&name),
@@ -910,8 +1115,413 @@ pub(crate) async fn effective_mcp_server(
         team,
         grants: applied,
         tools,
+        auth,
     };
     Ok(json_with(StatusCode::OK, None, &body))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Anmelde-Bindungen (AIGW-154)
+// ---------------------------------------------------------------------------------------------
+
+/// Anmelde-Bindung (gelesen).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct McpCredentialBinding {
+    /// ID (UUIDv7).
+    #[schema(value_type = String, format = Uuid)]
+    pub id: Id,
+    /// Metadaten.
+    pub metadata: ObjectMeta,
+    /// Spezifikation.
+    pub spec: McpCredentialBindingSpec,
+}
+
+impl From<Object<McpCredentialBindingSpec>> for McpCredentialBinding {
+    fn from(o: Object<McpCredentialBindingSpec>) -> Self {
+        Self {
+            id: o.id,
+            metadata: o.metadata,
+            spec: o.spec,
+        }
+    }
+}
+
+/// Anmelde-Bindung (Eingabe für Anlegen und Ersetzen).
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpCredentialBindingInput {
+    /// Metadaten (`name`, `labels`).
+    pub metadata: ObjectMeta,
+    /// Spezifikation.
+    pub spec: McpCredentialBindingSpec,
+}
+
+/// Seite einer Liste: Anmelde-Bindungen.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct McpCredentialBindingList {
+    /// Einträge (nach Name sortiert).
+    pub items: Vec<McpCredentialBinding>,
+    /// Cursor der nächsten Seite.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+/// Filter für Anmelde-Bindungen.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query, rename_all = "camelCase")]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct McpCredentialBindingQuery {
+    /// Seitengröße (1–500, Standard 50).
+    pub limit: Option<u32>,
+    /// Fortsetzung (`nextCursor` der vorigen Seite).
+    pub cursor: Option<String>,
+    /// Teilstring im Namen.
+    pub q: Option<String>,
+    /// Label-Selektor `k=v,k2`.
+    pub label: Option<String>,
+    /// Nur Bindungen dieses Servers.
+    pub server: Option<String>,
+    /// Nur diese Ebene (`organization`, `team`, `api-key`).
+    pub level: Option<String>,
+    /// Nur Bindungen für dieses Ziel (Name auf jeder Ebene).
+    pub target: Option<String>,
+    /// Nur Bindungen auf dieses Profil.
+    pub profile: Option<String>,
+}
+
+fn binding_etag(b: &McpCredentialBinding) -> String {
+    etag_of(b)
+}
+
+impl Scopes {
+    /// Bereich einer Bindung (§4): `organization` → `InOrganization` (Schreiben) bzw.
+    /// `Organization` (Lesen), `team` → `InTeam` bzw. `Team`, `api-key` wie der Key.
+    fn binding_target(&self, subject: &Scope, perm: Permission) -> Result<Target, Problem> {
+        let name = subject.target.clone().unwrap_or_default();
+        match subject.level {
+            ScopeLevel::Organization => {
+                if !self.organizations.contains(&name) {
+                    return Err(Problem::invalid(format!(
+                        "subject.target: unbekannte Organisation {name:?}"
+                    )));
+                }
+                Ok(match perm {
+                    Permission::Write => Target::InOrganization(name),
+                    _ => Target::Organization(name),
+                })
+            }
+            ScopeLevel::Team => match self.team_orgs.get(&name) {
+                Some(org) => Ok(match perm {
+                    Permission::Write => Target::in_team(org.clone(), name),
+                    _ => Target::team(org.clone(), name),
+                }),
+                None => Err(Problem::invalid(format!(
+                    "subject.target: unbekanntes Team {name:?}"
+                ))),
+            },
+            ScopeLevel::ApiKey => self.key_target(&name),
+            _ => Err(Problem::invalid(
+                "subject.level: nur `organization`, `team` oder `api-key` (agent folgt mit Stufe 5)",
+            )),
+        }
+    }
+}
+
+/// Rechte (§4) und Inhalt einer Bindung prüfen: Ebene, Server, Profil (`assignableTo`) bzw.
+/// eigene Anmeldung (nur globaler `admin`), Secrets, Token-Ziele, Eindeutigkeit.
+async fn check_binding(
+    st: &AdminState,
+    p: &Principal,
+    scopes: &Scopes,
+    name: &str,
+    spec: &McpCredentialBindingSpec,
+) -> Result<(), Problem> {
+    aigw_core::mcp_auth::validate_binding(spec).map_err(Problem::invalid)?;
+    p.require_on(
+        Permission::Write,
+        &scopes.binding_target(&spec.subject, Permission::Write)?,
+    )?;
+    let global = p.can(Permission::Write, &Target::Global);
+    if spec.auth.is_some() && !global {
+        return Err(Problem::forbidden(
+            "eigene Anmeldung (auth) in einer Bindung schreibt nur der globale admin – \
+             ein Profil des Servers wählen",
+        ));
+    }
+    let server = st
+        .store
+        .get::<McpServerSpec>(&spec.server)
+        .await
+        .map_err(|e| match e {
+            StoreError::NotFound { kind, name } => StoreError::InvalidReference { kind, name },
+            other => other,
+        })?;
+    aigw_core::mcp_auth::validate_binding_for_server(&st.upstreams, spec, &server.spec)
+        .map_err(Problem::invalid)?;
+    if let Some(profile) = &spec.profile
+        && !global
+        && let Some(a) = server.spec.profile(profile)
+        && !aigw_core::mcp_auth::assignable(a, &spec.subject)
+    {
+        return Err(Problem::forbidden(format!(
+            "Profil {profile:?} ist diesem Ziel nicht zuordenbar (assignableTo)"
+        )));
+    }
+    if let Some(a) = &spec.auth {
+        let secrets: HashMap<String, Vec<String>> = st
+            .store
+            .list_secrets()
+            .await?
+            .into_iter()
+            .map(|s| (s.metadata.name, s.spec.fields))
+            .collect();
+        let fields = |n: &str| secrets.get(n).cloned();
+        aigw_core::mcp_auth::check_secret_fields("auth", a, &fields).map_err(Problem::invalid)?;
+        aigw_core::mcp_auth::check_token_target(&st.mcp_token_targets, "auth", &server.spec.url, a)
+            .map_err(Problem::invalid)?;
+    }
+    // Je (Server, Ebene, Ziel) höchstens eine Bindung (§6.2).
+    if let Some(other) = st
+        .store
+        .list::<McpCredentialBindingSpec>()
+        .await?
+        .into_iter()
+        .find(|b| {
+            b.metadata.name != name
+                && b.spec.server == spec.server
+                && b.spec.subject == spec.subject
+        })
+    {
+        return Err(Problem::conflict(format!(
+            "für Server {:?} gibt es auf dieser Ebene schon die Bindung {:?}",
+            spec.server, other.metadata.name
+        )));
+    }
+    Ok(())
+}
+
+/// Listet Anmelde-Bindungen (nur im lesbaren Geltungsbereich).
+#[utoipa::path(
+    get, path = "/admin/api/v1/mcp-credential-bindings", tag = "mcp-credential-bindings",
+    params(McpCredentialBindingQuery),
+    responses(
+        (status = 200, description = "Seite", body = McpCredentialBindingList),
+        (status = 400, description = "Ungültige Parameter", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Nicht angemeldet", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Keine Berechtigung", body = Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []))
+)]
+pub(crate) async fn list_mcp_credential_bindings(
+    State(st): St,
+    Extension(p): Extension<Principal>,
+    q: Result<Query<McpCredentialBindingQuery>, QueryRejection>,
+) -> ApiResult {
+    let Query(q) = q?;
+    let mut filters = Vec::new();
+    filters.extend(q.server.iter().map(|s| ListFilter::Server(s.clone())));
+    if let Some(l) = &q.level {
+        if !matches!(
+            ScopeLevel::parse(l),
+            Some(ScopeLevel::Organization | ScopeLevel::Team | ScopeLevel::ApiKey)
+        ) {
+            return Err(Problem::bad_request(
+                "level: `organization`, `team` oder `api-key`",
+            ));
+        }
+        filters.push(ListFilter::Level(l.clone()));
+    }
+    filters.extend(q.target.iter().map(|t| ListFilter::Target(t.clone())));
+    filters.extend(q.profile.iter().map(|t| ListFilter::Profile(t.clone())));
+    let args = ListArgs {
+        limit: q.limit,
+        cursor: q.cursor.as_deref(),
+        q: q.q.as_deref(),
+        label: q.label.as_deref(),
+    };
+    let lq = list_query(&args, filters, read_scope(&p))?;
+    let (items, next_cursor) = page_parts::<_, McpCredentialBinding>(
+        st.store.list_page::<McpCredentialBindingSpec>(&lq).await?,
+    );
+    Ok(json_with(
+        StatusCode::OK,
+        None,
+        &McpCredentialBindingList { items, next_cursor },
+    ))
+}
+
+/// Legt eine Anmelde-Bindung an.
+#[utoipa::path(
+    post, path = "/admin/api/v1/mcp-credential-bindings", tag = "mcp-credential-bindings",
+    request_body = McpCredentialBindingInput,
+    responses(
+        (status = 201, description = "Angelegt", body = McpCredentialBinding,
+            headers(("ETag" = String, description = "Version"), ("Location" = String, description = "Pfad"))),
+        (status = 400, description = "Ungültige Anfrage", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Nicht angemeldet", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Keine Berechtigung (Ebene, assignableTo, eigene Anmeldung)", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "Name vergeben oder Ebene schon gebunden", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "Ungültige Eingabe oder Verweis", body = Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []))
+)]
+pub(crate) async fn create_mcp_credential_binding(
+    State(st): St,
+    Extension(p): Extension<Principal>,
+    body: Result<Json<McpCredentialBindingInput>, JsonRejection>,
+) -> ApiResult {
+    let Json(input) = body?;
+    let scopes = Scopes::load(&st).await?;
+    let _guard = st.write_lock.lock().await;
+    check_binding(&st, &p, &scopes, &input.metadata.name, &input.spec).await?;
+    let obj = st
+        .store
+        .create(p.actor(), input.metadata, input.spec)
+        .await?;
+    let b = McpCredentialBinding::from(obj);
+    let location = format!("{BASE}/mcp-credential-bindings/{}", b.metadata.name);
+    Ok(created_at(
+        json_with(StatusCode::CREATED, Some(binding_etag(&b)), &b),
+        &location,
+    ))
+}
+
+/// Liest eine Anmelde-Bindung.
+#[utoipa::path(
+    get, path = "/admin/api/v1/mcp-credential-bindings/{name}", tag = "mcp-credential-bindings",
+    params(("name" = String, Path, description = "Name")),
+    responses(
+        (status = 200, description = "Gefunden", body = McpCredentialBinding,
+            headers(("ETag" = String, description = "Version für If-Match"))),
+        (status = 401, description = "Nicht angemeldet", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Keine Berechtigung", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "Nicht gefunden", body = Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []))
+)]
+pub(crate) async fn get_mcp_credential_binding(
+    State(st): St,
+    Extension(p): Extension<Principal>,
+    Path(name): Path<String>,
+) -> ApiResult {
+    let b = McpCredentialBinding::from(st.store.get::<McpCredentialBindingSpec>(&name).await?);
+    let target = Scopes::load(&st)
+        .await?
+        .binding_target(&b.spec.subject, Permission::Read)?;
+    p.require_on(Permission::Read, &target)?;
+    Ok(json_with(StatusCode::OK, Some(binding_etag(&b)), &b))
+}
+
+/// Ersetzt Labels und Spezifikation einer Anmelde-Bindung.
+#[utoipa::path(
+    put, path = "/admin/api/v1/mcp-credential-bindings/{name}", tag = "mcp-credential-bindings",
+    request_body = McpCredentialBindingInput,
+    params(
+        ("name" = String, Path, description = "Name"),
+        ("If-Match" = String, Header, description = "ETag aus dem letzten Lesen oder `*` (Pflicht, F38; fehlt er: 428)"),
+    ),
+    responses(
+        (status = 200, description = "Geändert", body = McpCredentialBinding,
+            headers(("ETag" = String, description = "Neue Version"))),
+        (status = 400, description = "Ungültige Anfrage", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Nicht angemeldet", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Keine Berechtigung", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "Nicht gefunden", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "Ebene schon gebunden", body = Problem, content_type = "application/problem+json"),
+        (status = 412, description = "ETag passt nicht", body = Problem, content_type = "application/problem+json"),
+        (status = 428, description = "If-Match fehlt (F38)", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "Ungültige Eingabe oder Verweis", body = Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []))
+)]
+pub(crate) async fn put_mcp_credential_binding(
+    State(st): St,
+    Extension(p): Extension<Principal>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    body: Result<Json<McpCredentialBindingInput>, JsonRejection>,
+) -> ApiResult {
+    let Json(input) = body?;
+    let meta = same_name(&name, input.metadata)?;
+    let scopes = Scopes::load(&st).await?;
+    let _guard = st.write_lock.lock().await;
+    let current =
+        McpCredentialBinding::from(st.store.get::<McpCredentialBindingSpec>(&name).await?);
+    // Bisheriger und neuer Stand (eine fremde Bindung nicht übernehmen, eine eigene
+    // Anmeldung des globalen admin nicht durch ein Profil ersetzen).
+    p.require_on(
+        Permission::Write,
+        &scopes
+            .binding_target(&current.spec.subject, Permission::Write)
+            .unwrap_or(Target::Global),
+    )?;
+    if current.spec.auth.is_some() {
+        p.require_on(Permission::Write, &Target::Global)?;
+    }
+    let expect = check_if_match(
+        &headers,
+        &binding_etag(&current),
+        current.metadata.updated_at,
+    )?;
+    check_binding(&st, &p, &scopes, &name, &input.spec).await?;
+    let b = McpCredentialBinding::from(
+        st.store
+            .update_with(
+                p.actor(),
+                meta,
+                input.spec,
+                &aigw_store::WriteExtras::default().expecting(expect),
+            )
+            .await?,
+    );
+    Ok(json_with(StatusCode::OK, Some(binding_etag(&b)), &b))
+}
+
+/// Löscht eine Anmelde-Bindung.
+#[utoipa::path(
+    delete, path = "/admin/api/v1/mcp-credential-bindings/{name}", tag = "mcp-credential-bindings",
+    params(
+        ("name" = String, Path, description = "Name"),
+        ("If-Match" = String, Header, description = "ETag aus dem letzten Lesen oder `*` (Pflicht, F38; fehlt er: 428)"),
+    ),
+    responses(
+        (status = 204, description = "Gelöscht"),
+        (status = 401, description = "Nicht angemeldet", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Keine Berechtigung", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "Nicht gefunden", body = Problem, content_type = "application/problem+json"),
+        (status = 412, description = "ETag passt nicht", body = Problem, content_type = "application/problem+json"),
+        (status = 428, description = "If-Match fehlt (F38)", body = Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []))
+)]
+pub(crate) async fn delete_mcp_credential_binding(
+    State(st): St,
+    Extension(p): Extension<Principal>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let _guard = st.write_lock.lock().await;
+    let current =
+        McpCredentialBinding::from(st.store.get::<McpCredentialBindingSpec>(&name).await?);
+    let target = Scopes::load(&st)
+        .await?
+        .binding_target(&current.spec.subject, Permission::Write)
+        .unwrap_or(Target::Global);
+    p.require_on(Permission::Write, &target)?;
+    if current.spec.auth.is_some() {
+        p.require_on(Permission::Write, &Target::Global)?;
+    }
+    let expect = check_if_match(
+        &headers,
+        &binding_etag(&current),
+        current.metadata.updated_at,
+    )?;
+    st.store
+        .delete_expect(p.actor(), ResourceKind::McpCredentialBinding, &name, expect)
+        .await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// Routen der MCP-Ressourcen (ohne Authentifizierungsschicht).
@@ -941,5 +1551,15 @@ pub(crate) fn router() -> axum::Router<AdminState> {
             get(get_mcp_grant)
                 .put(put_mcp_grant)
                 .delete(delete_mcp_grant),
+        )
+        .route(
+            "/admin/api/v1/mcp-credential-bindings",
+            get(list_mcp_credential_bindings).post(create_mcp_credential_binding),
+        )
+        .route(
+            "/admin/api/v1/mcp-credential-bindings/{name}",
+            get(get_mcp_credential_binding)
+                .put(put_mcp_credential_binding)
+                .delete(delete_mcp_credential_binding),
         )
 }

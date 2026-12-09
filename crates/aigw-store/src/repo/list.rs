@@ -69,6 +69,8 @@ pub enum ListFilter {
     Action(String),
     /// Modus (`allow`, `limit`): MCP-Freigaben (E37).
     Mode(String),
+    /// Profil (Name): MCP-Anmelde-Bindungen (AIGW-154).
+    Profile(String),
 }
 
 /// Abfrage einer Listenseite.
@@ -179,7 +181,8 @@ fn scope_sql(kind: ResourceKind, scope: &AuditScope, q: &mut Q) -> Option<String
                 )
             }
         }
-        ResourceKind::McpGrant => {
+        // AIGW-154: Anmelde-Bindungen wie Freigaben (ohne `global`).
+        ResourceKind::McpGrant | ResourceKind::McpCredentialBinding => {
             let team = team_in_scope("t.subject_id", rules, q);
             let key = team_in_scope("k.team_id", rules, q);
             // E37: `global` liest jede wirksame Rolle; `organization` jede Zuweisung, die die
@@ -263,10 +266,12 @@ fn filter_sql(kind: ResourceKind, f: &ListFilter, q: &mut Q) -> Result<String, S
         ListFilter::Credential(c) if matches!(kind, K::Deployment | K::McpServer) => {
             format!("t.credential_id = {}", id_of(K::ProviderCredential, q, c))
         }
-        ListFilter::Server(s) if kind == K::McpGrant => {
+        ListFilter::Server(s) if matches!(kind, K::McpGrant | K::McpCredentialBinding) => {
             format!("t.mcp_server_id = {}", id_of(K::McpServer, q, s))
         }
-        ListFilter::Subject(level, name) if kind == K::McpGrant => {
+        ListFilter::Subject(level, name)
+            if matches!(kind, K::McpGrant | K::McpCredentialBinding) =>
+        {
             let target = match level {
                 ScopeLevel::Organization => K::Organization,
                 ScopeLevel::Team => K::Team,
@@ -318,11 +323,29 @@ fn filter_sql(kind: ResourceKind, f: &ListFilter, q: &mut Q) -> Result<String, S
         {
             format!("t.level = {}", q.arg(Val::text(l.clone())))
         }
-        ListFilter::Level(l) if kind == K::McpGrant => {
+        ListFilter::Level(l) if matches!(kind, K::McpGrant | K::McpCredentialBinding) => {
             format!("t.subject_level = {}", q.arg(Val::text(l.clone())))
         }
         ListFilter::Mode(m) if kind == K::McpGrant => {
             format!("t.mode = {}", q.arg(Val::text(m.clone())))
+        }
+        ListFilter::Profile(p) if kind == K::McpCredentialBinding => {
+            format!("t.profile = {}", q.arg(Val::text(p.clone())))
+        }
+        ListFilter::Target(name) if kind == K::McpCredentialBinding => {
+            let mut ors = Vec::new();
+            for (level, k) in [
+                (ScopeLevel::Organization, K::Organization),
+                (ScopeLevel::Team, K::Team),
+                (ScopeLevel::ApiKey, K::ApiKey),
+            ] {
+                let l = q.arg(Val::text(level.as_str()));
+                ors.push(format!(
+                    "(t.subject_level = {l} AND t.subject_id = {})",
+                    id_of(k, q, name)
+                ));
+            }
+            format!("({})", ors.join(" OR "))
         }
         ListFilter::Target(name)
             if matches!(kind, K::PluginBinding | K::ToolPolicy | K::EgressPolicy) =>

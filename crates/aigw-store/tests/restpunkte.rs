@@ -149,6 +149,8 @@ async fn secrets(store: &Store, raw: &Raw) {
                 enabled: true,
                 settings: Default::default(),
                 classification: None,
+                auth: None,
+                auth_profiles: Default::default(),
             },
         )
         .await

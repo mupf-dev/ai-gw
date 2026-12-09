@@ -25,10 +25,7 @@ use std::time::Duration;
 
 use aigw_core::ir::{ApiError, ErrorClass, ErrorKind, UpstreamError};
 use aigw_core::resource::SecretString;
-use bytes::Bytes;
-use http::header::{ACCEPT, CONTENT_TYPE};
-use http::{HeaderValue, Method, Uri};
-use serde_json::Value;
+use http::Uri;
 use tokio::time::Instant;
 
 use crate::client::UpstreamClient;
@@ -54,28 +51,11 @@ pub const DEFAULT_REFRESH_LEAD: Duration = Duration::from_secs(300);
 /// Ein Token mit weniger Restlaufzeit gilt als abgelaufen (Laufzeit der Anfrage, Uhrenversatz);
 /// bei sehr kurzen Laufzeiten höchstens die halbe Laufzeit.
 pub const SAFETY_MARGIN: Duration = Duration::from_secs(30);
-/// Zeitlimit für einen Token-Abruf.
-pub(crate) const TOKEN_TIMEOUT: Duration = Duration::from_secs(30);
-/// Größte gelesene Token-Antwort.
-pub(crate) const MAX_TOKEN_RESPONSE: usize = 64 * 1024;
 /// Abstand nach einer gescheiterten Hintergrund-Erneuerung.
 pub const BACKGROUND_RETRY: Duration = Duration::from_secs(5);
 
-/// Ergebnis eines Token-Abrufs.
-pub struct FetchedToken {
-    /// Zugriffstoken.
-    pub token: SecretString,
-    /// Restlaufzeit ab Beginn des Abrufs.
-    pub expires_in: Duration,
-}
-
-impl fmt::Debug for FetchedToken {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FetchedToken")
-            .field("expires_in", &self.expires_in)
-            .finish_non_exhaustive()
-    }
-}
+/// Abgerufenes Token samt Laufzeit (gemeinsamer Typ aus `aigw-oauth`, AIGW-154).
+pub use aigw_oauth::token::FetchedToken;
 
 /// Zukunft eines Token-Abrufs.
 pub type FetchFuture<'a> =
@@ -133,51 +113,13 @@ impl<F: TokenFetcher> fmt::Debug for RefreshingToken<F> {
     }
 }
 
-/// Fehler bei der Anmeldung beim Anbieter (Token-Abruf): immer 502 mit Code
-/// `upstream_authentication_error`; `class` steuert Retries/Fallbacks.
+/// Fehler beim Token-Abruf (gemeinsam mit `aigw-oauth`).
 pub(crate) fn token_error(
     class: ErrorClass,
     message: impl Into<String>,
     status: Option<u16>,
 ) -> UpstreamError {
-    let err = UpstreamError::new(
-        class,
-        ApiError::new(ErrorKind::BadGateway, message).with_code("upstream_authentication_error"),
-    );
-    match status {
-        Some(s) => err.with_status(s),
-        None => err,
-    }
-}
-
-/// Fehlerklasse aus dem HTTP-Status eines Token-Endpunkts: 429 → Rate-Limit, 5xx →
-/// Serverfehler (beide retrybar), sonst Auth (Konfiguration/Zugangsdaten, nicht retrybar).
-pub(crate) fn token_status_class(status: u16) -> ErrorClass {
-    match status {
-        429 => ErrorClass::RateLimit,
-        s if s >= 500 => ErrorClass::ServerError,
-        _ => ErrorClass::Auth,
-    }
-}
-
-/// Fehler des ausgehenden Clients beim Token-Abruf → [`UpstreamError`].
-pub(crate) fn token_outbound_error(e: &aigw_outbound::OutboundError) -> UpstreamError {
-    use aigw_outbound::OutboundError as E;
-    match e {
-        E::Timeout(_) => token_error(ErrorClass::Timeout, "Zeitlimit beim Token-Abruf", None),
-        E::TooLarge(_) => token_error(ErrorClass::Protocol, "Token-Antwort zu groß", Some(502)),
-        E::Redirect { .. } => token_error(
-            ErrorClass::Auth,
-            "Token-Endpunkt leitet weiter (nicht erlaubt)",
-            Some(502),
-        ),
-        E::Blocked(_) => token_error(
-            ErrorClass::Auth,
-            "Token-Endpunkt durch SSRF-Regeln gesperrt",
-            None,
-        ),
-        _ => token_error(ErrorClass::Connect, "Token-Endpunkt nicht erreichbar", None),
-    }
+    aigw_oauth::token::token_error(class, message, status)
 }
 
 impl<F: TokenFetcher> RefreshingToken<F> {
@@ -347,105 +289,13 @@ impl<F: TokenFetcher> TokenSource for RefreshingToken<F> {
     }
 }
 
-/// `POST` eines Formulars an einen OAuth-Token-Endpunkt und Auswertung der Antwort
-/// (`access_token`, `expires_in`). Fehlerbeschreibungen des Endpunkts (`error`,
-/// `error_description`) landen nur im Log, nie beim Client.
+/// Formular an den Token-Endpunkt (über `aigw-oauth`, gleiche Limits und Auswertung).
 pub(crate) async fn post_token_form(
     client: &UpstreamClient,
     token_url: &Uri,
     body: String,
 ) -> Result<FetchedToken, UpstreamError> {
-    let req = http::Request::builder()
-        .method(Method::POST)
-        .uri(token_url.clone())
-        .header(
-            CONTENT_TYPE,
-            HeaderValue::from_static("application/x-www-form-urlencoded"),
-        )
-        .header(ACCEPT, HeaderValue::from_static("application/json"))
-        .body(Bytes::from(body))
-        .map_err(|e| token_error(ErrorClass::Internal, e.to_string(), Some(500)))?;
-    let reply = send_token_request(client, req).await?;
-    parse_token_reply(reply.status, &reply.body, None)
-}
-
-/// Sendet eine Token-Anfrage über aigw-outbound (Zeit- und Größenlimit, keine
-/// Weiterleitungen). Der Body der Anfrage (Geheimnisse) wird nie geloggt.
-pub(crate) async fn send_token_request(
-    client: &UpstreamClient,
-    req: http::Request<Bytes>,
-) -> Result<aigw_outbound::Reply, UpstreamError> {
-    let uri = req.uri().clone();
-    let limits = aigw_outbound::FetchLimits::new(TOKEN_TIMEOUT, MAX_TOKEN_RESPONSE);
-    client.outbound().fetch(req, &limits).await.map_err(|e| {
-        tracing::warn!(
-            error = %e,
-            host = uri.host().unwrap_or_default(),
-            path = uri.path(),
-            "Token-Endpunkt: Aufruf fehlgeschlagen"
-        );
-        token_outbound_error(&e)
-    })
-}
-
-/// Wertet die Antwort eines Token-Endpunkts aus. `expires_on` (Unix-Sekunden, auch als
-/// Zeichenkette) gilt, wenn `expires_in` fehlt (Managed Identity); `now_unix` dafür.
-pub(crate) fn parse_token_reply(
-    status: http::StatusCode,
-    body: &[u8],
-    now_unix: Option<u64>,
-) -> Result<FetchedToken, UpstreamError> {
-    if !status.is_success() {
-        // Die Antwort (`error`, `error_description`) nennt nur den Grund, keine Geheimnisse.
-        let reason = serde_json::from_slice::<Value>(body)
-            .ok()
-            .and_then(|v| {
-                let pick = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
-                pick("error_description")
-                    .or_else(|| pick("error"))
-                    .or_else(|| pick("message"))
-            })
-            .unwrap_or_default();
-        let reason: String = reason.chars().take(500).collect();
-        tracing::warn!(status = status.as_u16(), reason = %reason, "Token-Abruf abgelehnt");
-        return Err(token_error(
-            token_status_class(status.as_u16()),
-            format!("Token-Austausch beim Anbieter fehlgeschlagen (HTTP {status})"),
-            Some(status.as_u16()),
-        ));
-    }
-    let v: Value = serde_json::from_slice(body).map_err(|_| {
-        token_error(
-            ErrorClass::Protocol,
-            "Token-Antwort nicht lesbar",
-            Some(502),
-        )
-    })?;
-    let token = v
-        .get("access_token")
-        .and_then(Value::as_str)
-        .filter(|t| !t.is_empty())
-        .ok_or_else(|| {
-            token_error(
-                ErrorClass::Protocol,
-                "Token-Antwort ohne access_token",
-                Some(502),
-            )
-        })?;
-    let num = |k: &str| {
-        v.get(k).and_then(|x| {
-            x.as_u64()
-                .or_else(|| x.as_str().and_then(|s| s.trim().parse().ok()))
-        })
-    };
-    let secs = num("expires_in")
-        .or_else(|| {
-            let now = now_unix?;
-            num("expires_on").map(|on| on.saturating_sub(now))
-        })
-        .unwrap_or(3600);
-    Ok(FetchedToken {
-        token: SecretString::new(token),
-        expires_in: Duration::from_secs(secs),
-    })
+    aigw_oauth::token::post_token_form(client.outbound(), token_url, body)
+        .await
+        .map_err(UpstreamError::from)
 }

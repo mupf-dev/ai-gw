@@ -310,6 +310,8 @@ async fn run(store: Store) {
                 enabled: true,
                 settings: Default::default(),
                 classification: Some(class.clone()),
+                auth: None,
+                auth_profiles: Default::default(),
             },
         )
         .await

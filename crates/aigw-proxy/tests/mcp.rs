@@ -311,6 +311,8 @@ fn server(name: &str, url: String, transport: McpTransport) -> (String, Arc<McpS
                     enabled: true,
                     settings: Default::default(),
                     classification: None,
+                    auth: None,
+                    auth_profiles: Default::default(),
                 },
             ),
             credential,

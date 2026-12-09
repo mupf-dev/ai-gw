@@ -52,6 +52,7 @@ async fn app() -> (Router, Store) {
         upstreams: policy(),
         secret_dir: None,
         manage_users: false,
+        mcp_token_targets: Vec::new(),
     }));
     (router, store)
 }

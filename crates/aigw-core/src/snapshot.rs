@@ -227,6 +227,8 @@ pub struct Snapshot {
     pub mcp_servers: HashMap<String, Arc<McpServerCtx>>,
     /// MCP-Freigaben.
     pub mcp_grants: Vec<Arc<McpGrant>>,
+    /// Anmelde-Bindungen der MCP-Server (AIGW-154), nach Name sortiert.
+    pub mcp_credential_bindings: Vec<Arc<crate::resource::McpCredentialBinding>>,
     /// Aktive Tool-Richtlinien (AIGW-87), nach Name sortiert.
     pub tool_policies: Vec<Arc<crate::tools::ToolPolicy>>,
     /// Vorberechneter Index der Tool-Richtlinien (Hot Path). Gepflegt von

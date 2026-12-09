@@ -448,6 +448,8 @@ pub enum McpOutcome {
     UpstreamError,
     /// Zeitlimit überschritten.
     Timeout,
+    /// Upstream-Anmeldung fehlgeschlagen (Token-Abruf, Profil, Token-Ziel; AIGW-154).
+    AuthFailed,
     /// Vom Client abgebrochen (`notifications/cancelled` oder Verbindungsabbruch).
     Cancelled,
 }
@@ -463,6 +465,7 @@ impl McpOutcome {
             Self::RateLimited => "rate_limited",
             Self::UpstreamError => "upstream_error",
             Self::Timeout => "timeout",
+            Self::AuthFailed => "auth_failed",
             Self::Cancelled => "cancelled",
         }
     }

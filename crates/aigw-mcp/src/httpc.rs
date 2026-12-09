@@ -51,6 +51,17 @@ impl HttpClient {
         &self.policy
     }
 
+    /// Regeln (geteilt) – für Token- und Discovery-Endpunkte (AIGW-154).
+    pub(crate) fn policy_arc(&self) -> &Arc<UpstreamPolicy> {
+        &self.policy
+    }
+
+    /// Darunterliegender Outbound-Client (SSRF-Regeln wie die Upstreams), z. B. für
+    /// Token-Abrufe der Upstream-Anmeldung.
+    pub(crate) fn outbound(&self) -> &OutboundClient {
+        &self.inner
+    }
+
     /// Sendet eine Anfrage; fertig, sobald die Antwort-Header da sind. Der Aufrufer prüft die
     /// URL vorher mit [`UpstreamPolicy::check_endpoint`] (Schema, Zugangsdaten, Namen).
     pub(crate) async fn send(

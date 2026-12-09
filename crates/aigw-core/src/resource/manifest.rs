@@ -43,6 +43,8 @@ pub enum ResourceSpec {
     McpServer(McpServerSpec),
     /// MCP-Freigabe.
     McpGrant(McpGrantSpec),
+    /// Anmelde-Bindung eines MCP-Servers (AIGW-154).
+    McpCredentialBinding(super::McpCredentialBindingSpec),
     /// Tool-Richtlinie (AIGW-87).
     ToolPolicy(crate::tools::ToolPolicySpec),
     /// Laufzeit-Einstellungen (AIGW-144).
@@ -69,6 +71,7 @@ impl ResourceSpec {
             Self::PluginBinding(_) => ResourceKind::PluginBinding,
             Self::McpServer(_) => ResourceKind::McpServer,
             Self::McpGrant(_) => ResourceKind::McpGrant,
+            Self::McpCredentialBinding(_) => ResourceKind::McpCredentialBinding,
             Self::ToolPolicy(_) => ResourceKind::ToolPolicy,
             Self::GatewaySettings(_) => ResourceKind::GatewaySettings,
             Self::EgressPolicy(_) => ResourceKind::EgressPolicy,
@@ -90,6 +93,7 @@ impl ResourceSpec {
             Self::PluginBinding(s) => serde_json::to_value(s),
             Self::McpServer(s) => serde_json::to_value(s),
             Self::McpGrant(s) => serde_json::to_value(s),
+            Self::McpCredentialBinding(s) => serde_json::to_value(s),
             Self::ToolPolicy(s) => serde_json::to_value(s),
             Self::GatewaySettings(s) => serde_json::to_value(s),
             Self::EgressPolicy(s) => serde_json::to_value(s),
@@ -112,6 +116,7 @@ impl ResourceSpec {
             ResourceKind::PluginBinding => Self::PluginBinding(f(v)?),
             ResourceKind::McpServer => Self::McpServer(f(v)?),
             ResourceKind::McpGrant => Self::McpGrant(f(v)?),
+            ResourceKind::McpCredentialBinding => Self::McpCredentialBinding(f(v)?),
             ResourceKind::ToolPolicy => Self::ToolPolicy(f(v)?),
             ResourceKind::GatewaySettings => Self::GatewaySettings(f(v)?),
             ResourceKind::EgressPolicy => Self::EgressPolicy(f(v)?),

@@ -1,0 +1,149 @@
+<!-- SPDX-FileCopyrightText: 2026 mupf-dev -->
+<!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
+<script lang="ts">
+  // Anmeldeprofil eines MCP-Servers (AIGW-154, Konzept 20 §5): Formular je Verfahren. Geheimnisse nur als Verweis auf
+  // ein Secret (Name + Feld) – Werte sind nie lesbar. Hinweise zu den Schaltern der Startkonfiguration
+  // (mcp.auth.token_targets, upstream.entra.ambient_identity), die die UI bewusst nicht ändern kann.
+  import { AUTH_METHODS, type AuthForm } from '../mcpAuth';
+  import Field from '../ui/Field.svelte';
+  import Input from '../ui/Input.svelte';
+  import Select from '../ui/Select.svelte';
+  import { textarea } from '../ui/styles';
+
+  let {
+    form = $bindable(),
+    secrets,
+    named = false,
+    errors = {},
+    allowNone = false,
+    testid = 'mcp-auth-editor',
+  }: {
+    form: AuthForm;
+    secrets: string[];
+    named?: boolean;
+    errors?: Record<string, string>;
+    allowNone?: boolean;
+    testid?: string;
+  } = $props();
+
+  const secretItems = $derived(secrets.map((s) => ({ value: s, label: s })));
+  const methods = $derived(allowNone ? [{ value: '', label: 'ohne Anmeldung' }, ...AUTH_METHODS] : AUTH_METHODS);
+  const ambient = $derived(form.entraCredential === 'workloadIdentity' || form.entraCredential === 'federatedManagedIdentity');
+</script>
+
+<div class="grid gap-3 sm:grid-cols-2" data-testid={testid}>
+  <Field label="Verfahren" class="sm:col-span-2">
+    {#snippet children({ id })}<Select {id} bind:value={form.method} items={methods} />{/snippet}
+  </Field>
+
+  {#if form.method === 'static'}
+    <Field label="Secret" required error={errors.secret} hint={secrets.length ? undefined : 'Noch keine Secrets – unter „Secrets“ anlegen.'}>
+      {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={form.secret} items={secretItems} {describedby} {invalid} />{/snippet}
+    </Field>
+    <Field label="Feld" optional hint="Standard value">
+      {#snippet children({ id })}<Input {id} bind:value={form.field} placeholder="value" autocomplete="off" />{/snippet}
+    </Field>
+  {:else if form.method === 'oauth2-client-credentials'}
+    <Field label="Authorization Server" class="sm:col-span-2">
+      {#snippet children({ id })}<Select {id} bind:value={form.ccKind} items={[{ value: 'generic', label: 'OAuth 2.0 (generisch)' }, { value: 'entra', label: 'Microsoft Entra ID' }]} />{/snippet}
+    </Field>
+    {#if form.ccKind === 'generic'}
+      <Field label="Discovery">
+        {#snippet children({ id })}<Select {id} bind:value={form.discovery} items={[{ value: 'none', label: 'keine – Token-Endpunkt angeben' }, { value: 'issuer', label: 'Issuer (RFC 8414 / OIDC)' }, { value: 'mcp', label: 'am MCP-Server (RFC 9728)' }]} />{/snippet}
+      </Field>
+      {#if form.discovery === 'none'}
+        <Field label="Token-Endpunkt" required error={errors.tokenEndpoint} hint="SSRF-Regeln wie Upstreams">
+          {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.tokenEndpoint} aria-describedby={describedby} aria-invalid={invalid || undefined} placeholder="https://auth.example.org/oauth/token" autocomplete="off" />{/snippet}
+        </Field>
+      {:else}
+        <Field label="Issuer" required={form.discovery === 'issuer'} optional={form.discovery === 'mcp'} error={errors.issuer}>
+          {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.issuer} aria-describedby={describedby} aria-invalid={invalid || undefined} placeholder="https://auth.example.org" autocomplete="off" />{/snippet}
+        </Field>
+      {/if}
+      <Field label="Client-ID" required error={errors.clientId}>
+        {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.clientId} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
+      </Field>
+      <Field label="Client-Anmeldung">
+        {#snippet children({ id })}<Select {id} bind:value={form.clientAuth} items={[{ value: 'client-secret', label: 'Client-Secret' }, { value: 'private-key-jwt', label: 'private_key_jwt (RS256/ES256)' }, { value: 'none', label: 'ohne (öffentlicher Client)' }]} />{/snippet}
+      </Field>
+      {#if form.clientAuth === 'client-secret'}
+        <Field label="Secret mit dem Client-Secret" required error={errors.clientSecret}>
+          {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={form.clientSecret} items={secretItems} {describedby} {invalid} />{/snippet}
+        </Field>
+        <Field label="Feld" optional hint="Standard value">
+          {#snippet children({ id })}<Input {id} bind:value={form.clientSecretField} placeholder="value" autocomplete="off" />{/snippet}
+        </Field>
+      {:else if form.clientAuth === 'private-key-jwt'}
+        <Field label="Secret mit dem Schlüssel (PEM)" required error={errors.clientKey}>
+          {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={form.clientKey} items={secretItems} {describedby} {invalid} />{/snippet}
+        </Field>
+        <Field label="Feld" optional hint="Standard value">
+          {#snippet children({ id })}<Input {id} bind:value={form.clientKeyField} placeholder="privateKey" autocomplete="off" />{/snippet}
+        </Field>
+        <Field label="Schlüssel-ID (kid)" optional>
+          {#snippet children({ id })}<Input {id} bind:value={form.kid} autocomplete="off" />{/snippet}
+        </Field>
+      {/if}
+      <Field label="Resource (RFC 8707)" optional hint="Standard: URL des Servers">
+        {#snippet children({ id })}<Input {id} bind:value={form.resource} autocomplete="off" />{/snippet}
+      </Field>
+    {:else}
+      <Field label="Anmeldung bei Entra">
+        {#snippet children({ id })}<Select {id} bind:value={form.entraCredential} items={[{ value: 'clientSecret', label: 'Client-Secret' }, { value: 'clientCertificate', label: 'Zertifikat (PEM)' }, { value: 'workloadIdentity', label: 'Workload Identity (AKS)' }, { value: 'federatedManagedIdentity', label: 'Managed Identity als Federated Credential' }]} />{/snippet}
+      </Field>
+      <Field label="Tenant-ID" required={form.entraCredential !== 'workloadIdentity'} optional={form.entraCredential === 'workloadIdentity'} error={errors.tenantId}>
+        {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.tenantId} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
+      </Field>
+      <Field label="Client-ID der App-Registrierung" required={form.entraCredential !== 'workloadIdentity'} optional={form.entraCredential === 'workloadIdentity'} error={errors.entraClientId}>
+        {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.entraClientId} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
+      </Field>
+      {#if !ambient}
+        <Field label="Secret ({form.entraCredential === 'clientCertificate' ? 'Zertifikat + Schlüssel' : 'Client-Secret'})" required error={errors.entraSecret}>
+          {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={form.entraSecret} items={secretItems} {describedby} {invalid} />{/snippet}
+        </Field>
+        <Field label="Authority" optional hint="Sovereign Clouds, nur https://host">
+          {#snippet children({ id })}<Input {id} bind:value={form.authority} placeholder="https://login.microsoftonline.com" autocomplete="off" />{/snippet}
+        </Field>
+      {:else}
+        {#if form.entraCredential === 'federatedManagedIdentity'}
+          <Field label="Client-ID der Managed Identity" required error={errors.miClientId}>
+            {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.miClientId} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
+          </Field>
+        {/if}
+        <p class="rounded-md border border-warning-fg/30 bg-warning-bg px-3 py-2 text-xs text-warning-fg sm:col-span-2" data-testid="mcp-auth-ambient-hint">
+          Nutzt die Identität des Gateways: nur mit <span class="font-mono">upstream.entra.ambient_identity: true</span> und einem Eintrag in <span class="font-mono">mcp.auth.token_targets</span> (Startkonfiguration).
+        </p>
+      {/if}
+    {/if}
+    <Field label="Scopes" optional={form.ccKind === 'generic'} required={form.ccKind === 'entra'} error={errors.scopes} hint={form.ccKind === 'entra' ? 'genau einer, z. B. api://<app>/.default' : 'je Zeile'} class="sm:col-span-2">
+      {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-10 font-mono']} bind:value={form.scopes} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false"></textarea>{/snippet}
+    </Field>
+  {:else if form.method === 'entra-managed-identity'}
+    <Field label="Scope" required error={errors.scope} hint="muss in mcp.auth.token_targets für den Host des Servers stehen">
+      {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.scope} aria-describedby={describedby} aria-invalid={invalid || undefined} placeholder="api://11111111-2222-3333-4444-555555555555/.default" autocomplete="off" />{/snippet}
+    </Field>
+    <Field label="Art">
+      {#snippet children({ id })}<Select {id} bind:value={form.miKind} items={[{ value: 'managed', label: 'Managed Identity' }, { value: 'workload', label: 'Workload Identity (AKS)' }]} />{/snippet}
+    </Field>
+    <Field label="Client-ID (benutzerzugewiesen)" optional>
+      {#snippet children({ id })}<Input {id} bind:value={form.identityClientId} autocomplete="off" />{/snippet}
+    </Field>
+    <p class="rounded-md border border-warning-fg/30 bg-warning-bg px-3 py-2 text-xs text-warning-fg sm:col-span-2" data-testid="mcp-auth-ambient-hint">
+      Nur mit <span class="font-mono">upstream.entra.ambient_identity: true</span>; Scopes nur aus <span class="font-mono">mcp.auth.token_targets</span> (Startkonfiguration, nicht über die UI änderbar).
+    </p>
+  {/if}
+
+  {#if form.method}
+    <Field label="Header" optional hint="Standard authorization">
+      {#snippet children({ id })}<Input {id} bind:value={form.header} placeholder="authorization" autocomplete="off" />{/snippet}
+    </Field>
+    <Field label="Schema" optional>
+      {#snippet children({ id })}<Select {id} bind:value={form.scheme} items={[{ value: '', label: 'Standard (Bearer bei authorization)' }, { value: 'Bearer', label: 'Bearer' }, { value: 'none', label: 'ohne (Token unverändert)' }]} />{/snippet}
+    </Field>
+    {#if named}
+      <Field label="Zuordenbar an" optional hint="„team:name“, „organization:name“, „api-key:name“ je Zeile; leer = jedes Ziel im eigenen Bereich" error={errors.assignableTo} class="sm:col-span-2">
+        {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-10 font-mono']} bind:value={form.assignableTo} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false" placeholder={'team:platform\norganization:acme'}></textarea>{/snippet}
+      </Field>
+    {/if}
+  {/if}
+</div>

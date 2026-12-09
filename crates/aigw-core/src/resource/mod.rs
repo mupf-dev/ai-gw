@@ -16,6 +16,7 @@
 //!   aliases: [gpt-4o-latest]
 //! ```
 
+pub mod mcp_auth;
 pub mod money;
 pub mod secret;
 pub mod spec;
@@ -30,6 +31,7 @@ use time::OffsetDateTime;
 use utoipa::ToSchema;
 
 pub use manifest::{API_VERSION, Manifest, ManifestError, ResourceSpec};
+pub use mcp_auth::*;
 pub use money::Amount;
 pub use secret::{CredentialData, SecretRef, SecretString, ValueFrom};
 pub use spec::*;
@@ -71,6 +73,8 @@ pub enum ResourceKind {
     McpServer,
     /// [`McpGrantSpec`]
     McpGrant,
+    /// [`McpCredentialBindingSpec`] (AIGW-154)
+    McpCredentialBinding,
     /// [`crate::tools::ToolPolicySpec`] (AIGW-87)
     ToolPolicy,
     /// [`crate::runtime_settings::GatewaySettingsSpec`] (AIGW-144)
@@ -83,7 +87,7 @@ pub enum ResourceKind {
 
 impl ResourceKind {
     /// Alle Arten in Abhängigkeitsreihenfolge (Verweisziele zuerst) – für Import und Export.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Organization,
         Self::Team,
         Self::User,
@@ -95,6 +99,7 @@ impl ResourceKind {
         Self::ApiKey,
         Self::McpServer,
         Self::McpGrant,
+        Self::McpCredentialBinding,
         Self::PluginBinding,
         Self::ToolPolicy,
         Self::GatewaySettings,
@@ -117,6 +122,7 @@ impl ResourceKind {
             Self::PluginBinding => "PluginBinding",
             Self::McpServer => "McpServer",
             Self::McpGrant => "McpGrant",
+            Self::McpCredentialBinding => "McpCredentialBinding",
             Self::ToolPolicy => "ToolPolicy",
             Self::GatewaySettings => "GatewaySettings",
             Self::EgressPolicy => "EgressPolicy",
@@ -141,6 +147,7 @@ impl ResourceKind {
             Self::PluginBinding => "plugin-binding",
             Self::McpServer => "mcp-server",
             Self::McpGrant => "mcp-grant",
+            Self::McpCredentialBinding => "mcp-credential-binding",
             Self::ToolPolicy => "tool-policy",
             Self::GatewaySettings => "gateway-settings",
             Self::EgressPolicy => "egress-policy",
@@ -251,6 +258,8 @@ pub type PluginBinding = Object<PluginBindingSpec>;
 pub type McpServer = Object<McpServerSpec>;
 /// MCP-Freigabe.
 pub type McpGrant = Object<McpGrantSpec>;
+/// Anmelde-Bindung eines MCP-Servers (AIGW-154).
+pub type McpCredentialBinding = Object<McpCredentialBindingSpec>;
 /// Zugangsdaten (gelesene Sicht ohne Werte).
 pub type ProviderCredential = Object<ProviderCredentialInfo>;
 /// Geheimnis (gelesene Sicht ohne Werte, F149).

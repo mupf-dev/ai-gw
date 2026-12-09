@@ -16,6 +16,7 @@ members = [
     "crates/aigw-counters",
     "crates/aigw-jwt",
     "crates/aigw-mcp",
+    "crates/aigw-oauth",
     "crates/aigw-observe",
     "crates/aigw-outbound",
     "crates/aigw-pii",
@@ -50,6 +51,7 @@ aigw-counters = { path = "crates/aigw-counters" }
 aigw-jwt = { path = "crates/aigw-jwt" }
 aigw-sigstore = { path = "crates/aigw-sigstore" }
 aigw-mcp = { path = "crates/aigw-mcp" }
+aigw-oauth = { path = "crates/aigw-oauth" }
 aigw-observe = { path = "crates/aigw-observe" }
 aigw-outbound = { path = "crates/aigw-outbound" }
 aigw-pii = { path = "crates/aigw-pii" }

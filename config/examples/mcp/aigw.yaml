@@ -7,3 +7,10 @@ store:
 mcp:
   enabled: true
   call_timeout_secs: 60
+  auth:
+    # AIGW-154: Tokens der Gateway-Identität (entra-managed-identity, Entra mit Workload Identity
+    # bzw. föderierter Managed Identity) nur für diese Ziele (E47); zusätzlich
+    # upstream.entra.ambient_identity: true. Nur in der Startkonfiguration änderbar.
+    token_targets:
+      - scope_prefix: "api://11111111-2222-3333-4444-555555555555/"
+        hosts: ["m365-mcp.example.org"]

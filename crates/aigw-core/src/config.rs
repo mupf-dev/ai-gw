@@ -1026,6 +1026,94 @@ pub struct McpConfig {
     /// Prüfung von Tool-Argumenten und -Ergebnissen (AIGW-134): PII-Maskierung der Ergebnisse
     /// `sensitive`r Werkzeuge, Injection-Erkennung als Signal.
     pub guard: McpGuardConfig,
+    /// Upstream-Anmeldung (AIGW-154, `docs/konzept/20-mcp-upstream-anmeldung.md` §12).
+    pub auth: McpAuthConfig,
+}
+
+/// `mcp.auth` (AIGW-154): Token-Cache, Discovery und die Positivliste der Token-Ziele.
+/// Sicherheitsrelevante Werte (`token_targets`) gibt es nur hier (YAML/Umgebung), nie über
+/// Admin-API oder UI (E47).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpAuthConfig {
+    /// Tokens so viele Sekunden vor Ablauf erneuern.
+    pub refresh_skew_secs: u64,
+    /// Höchstzahl zwischengespeicherter Upstream-Tokens je Instanz (LRU).
+    pub token_cache_entries: usize,
+    /// Discovery-Ergebnisse (RFC 9728/8414) so lange zwischenspeichern (Sekunden).
+    pub discovery_cache_secs: u64,
+    /// Höchstzahl Token-Abrufe je Minute und Instanz (Schutz der Authorization Server).
+    pub max_refresh_per_minute: u32,
+    /// Erlaubte Ziele für Tokens der Gateway-Identität (`entra-managed-identity`, Entra mit
+    /// Workload/Managed Identity, E47): Scope-Präfix ↔ Hosts der MCP-Server.
+    pub token_targets: Vec<McpTokenTarget>,
+}
+
+impl Default for McpAuthConfig {
+    fn default() -> Self {
+        Self {
+            refresh_skew_secs: 120,
+            token_cache_entries: 10_000,
+            discovery_cache_secs: 3600,
+            max_refresh_per_minute: 600,
+            token_targets: Vec::new(),
+        }
+    }
+}
+
+/// Eintrag in `mcp.auth.token_targets`: Ein Scope, der mit `scope_prefix` beginnt, darf nur
+/// für Server auf einem der `hosts` geholt werden (`*.domain` = jede Subdomain).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpTokenTarget {
+    /// Präfix des Scopes, z. B. `https://graph.microsoft.com/` oder `api://<app-id>/`.
+    pub scope_prefix: String,
+    /// Erlaubte Hosts der MCP-Server-URL.
+    pub hosts: Vec<String>,
+}
+
+impl McpAuthConfig {
+    /// Prüft die Werte.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.token_cache_entries == 0 || self.token_cache_entries > 1_000_000 {
+            return Err("mcp.auth.token_cache_entries: 1–1000000".into());
+        }
+        if self.refresh_skew_secs > 3600 {
+            return Err("mcp.auth.refresh_skew_secs: höchstens 3600".into());
+        }
+        if self.max_refresh_per_minute == 0 {
+            return Err("mcp.auth.max_refresh_per_minute: mindestens 1".into());
+        }
+        for (i, t) in self.token_targets.iter().enumerate() {
+            let p = &t.scope_prefix;
+            if p.len() < 8 || p.len() > 512 || p.chars().any(|c| c.is_control() || c == ' ') {
+                return Err(format!(
+                    "mcp.auth.token_targets[{i}].scope_prefix: 8–512 Zeichen ohne Leer- und \
+                     Steuerzeichen (z. B. https://graph.microsoft.com/)"
+                ));
+            }
+            if t.hosts.is_empty() {
+                return Err(format!(
+                    "mcp.auth.token_targets[{i}].hosts: mindestens ein Host"
+                ));
+            }
+            for h in &t.hosts {
+                let bare = h.strip_prefix("*.").unwrap_or(h);
+                let ok = !bare.is_empty()
+                    && bare.len() <= 253
+                    && bare.contains('.')
+                    && bare
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.');
+                if !ok {
+                    return Err(format!(
+                        "mcp.auth.token_targets[{i}].hosts: ungültiger Host {h:?}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// `mcp.guard` (AIGW-134, `docs/konzept/19-lauf-kontrolle.md` §9). Plugin-Bindungen mit
@@ -1312,6 +1400,7 @@ impl Default for McpConfig {
             list_cache_secs: 300,
             builtin: McpBuiltinConfig::default(),
             guard: McpGuardConfig::default(),
+            auth: McpAuthConfig::default(),
         }
     }
 }

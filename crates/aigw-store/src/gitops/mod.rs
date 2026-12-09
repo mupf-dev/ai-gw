@@ -94,6 +94,9 @@ pub struct ApplyOptions {
     /// (Admin-API mit Rolle `gitops` ohne `gitops.manage_users`): solche Änderungen sind ein
     /// Validierungsfehler; unveränderte bzw. beibehaltene Nutzer bleiben erlaubt.
     pub manage_users: bool,
+    /// Erlaubte Token-Ziele für MCP-Profile mit der Identität des Gateways
+    /// (`mcp.auth.token_targets`, AIGW-154/E47). Leer: solche Profile sind ein Fehler.
+    pub mcp_token_targets: Vec<aigw_core::config::McpTokenTarget>,
 }
 
 impl Default for ApplyOptions {
@@ -108,6 +111,7 @@ impl Default for ApplyOptions {
             group_settings: None,
             plugin_bindings: None,
             manage_users: true,
+            mcp_token_targets: Vec::new(),
         }
     }
 }

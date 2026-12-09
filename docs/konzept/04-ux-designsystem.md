@@ -373,6 +373,20 @@ ein Hinweis-Toast. Der Reiter *Wirksam für …* wertet für Server und API-Key 
 |---|---|
 | ![](ux/echt-mcp-freigaben-ebenen-hell-desktop.png) | ![](ux/echt-mcp-wirksam-hell-desktop.png) |
 
+AIGW-154 (Konzept 20 §14, Stufe 2): Im Server-Formular wählt „Anmeldung“ neben dem Altweg (Secret/Zugangsdaten) ein
+*Anmeldeprofil* (Standardprofil `default`) mit Formular je Verfahren (`static`, `oauth2-client-credentials` generisch
+oder Entra, `entra-managed-identity`; Geheimnisse nur als Secret-Auswahl mit Feld). Der Abschnitt *Weitere
+Anmeldeprofile* verwaltet benannte Profile mit „Zuordenbar an“ (`assignableTo`). Hinweise nennen die Schalter der
+Startkonfiguration (`upstream.entra.ambient_identity`, `mcp.auth.token_targets`), die die UI nicht ändert. Felderhalt:
+Beim Bearbeiten startet jedes Profil mit dem geladenen Stand, unbekannte Felder bleiben erhalten. Der Reiter
+*Bindungen* zeigt Server, Ebene · Ziel und Profil (bzw. „eigene Anmeldung“, nur lesbar); das Formular bietet nur die
+Profile des gewählten Servers an, mit Hinweis „zuordenbar an …“. *Wirksam für …* ergänzt die Anmeldung: „Bindung … →
+Profil … (Verfahren)“ und welche Bindungen verdeckt sind.
+
+| Anmeldeprofile am Server | Bindungen | Wirksam für … (Anmeldung) |
+|---|---|---|
+| ![](ux/echt-mcp-anmeldeprofile-hell-desktop.png) | ![](ux/echt-mcp-bindungen-hell-desktop.png) | ![](ux/echt-mcp-wirksam-anmeldung-hell-desktop.png) |
+
 **Feldgenaue Fehler.** Die Admin-API stellt bei Validierungsfehlern das Feld der Meldung voran (`scope.target: …`,
 `url: …`, `settings.headers.x: …`, `tools: …`); `problemField` in `lib/admin/errors.svelte.ts` zerlegt das, und
 `handleError(…, { field })` zeigt die Meldung am betroffenen Feld statt im Formularkopf. Meldungen der Plugin-Registry
@@ -453,7 +467,7 @@ der Leerzustand nennt die Orte, an denen Budgets angelegt werden.
 | Guardrails & Plugins | `/guardrails` | Plugin-Bindungen je Ebene mit Steuerfeldern, wirksamem Fehlermodus, Formularen je Plugin, Testlauf und Kettenvorschau; Standard-Profile mit Diff und Anwenden | **echt** (AIGW-52, AIGW-86) |
 | Tools | `/tools` | Tool-Inventar (Name, Art, Herkunft/MCP-Server, Gateway-MCP, Client, Team/Key, Anfragen/Aufrufe/blockiert, zuletzt gesehen) mit Filtern (Status inkl. geändert/verdächtig, Herkunft, Client, Team), Badges „geändert“/„verdächtig“, Aktionen Freigeben/Sperren je Ebene (global, Organisation, Team, Key; entfernen oder ablehnen), Änderung bestätigen; Detail-Sheet mit Beschreibung, Schema, Hash-Verlauf, passenden Richtlinien; Reiter „Richtlinien“ (CRUD `ToolPolicy`) | **echt** (AIGW-87) |
 | Cache | `/cache` | Exakt/semantisch, Trefferquote, Ersparnis, TTL-Regeln, Vektorindex, gezieltes Leeren | geplant |
-| MCP-Server | `/mcp` | MCP-Server registrieren/bearbeiten (Anmeldung per Secret-Verweis), Verbindungszustand, Freigaben je Ebene (global/Organisation/Team/Key, erteilt/Obergrenze) mit Tool-Mustern, „Wirksam für …“ | **echt** (AIGW-52, AIGW-153) |
+| MCP-Server | `/mcp` | MCP-Server registrieren/bearbeiten (Anmeldeprofile static/OAuth/Entra/Managed Identity, Altweg per Secret-Verweis), Verbindungszustand, Freigaben je Ebene (global/Organisation/Team/Key, erteilt/Obergrenze) mit Tool-Mustern, Bindungen (Organisation/Team/Key → Profil), „Wirksam für …“ mit Anmeldung | **echt** (AIGW-52, AIGW-153, AIGW-154) |
 | Logs | `/logs` | Request-Explorer mit Filtern, Detail-Sheet (Versuche, Guardrails, Trace-Link, Payload) | **echt** (AIGW-77) |
 | Läufe | `/runs`, `/runs/{id}` | Agentenläufe: Suche (Auslöser-Bezug, Agent, Subjekt, Key), Filter Zustand/Flags/Zeitraum, Flags als Badges, Sperren und Not-Aus mit Bestätigung; Detail mit Zeitleiste (farbig nach Art, Filter, Sprung zum Log-Detail, Taint-Quellen, Export NDJSON/JSON) – Mock-Daten in `lib/mock/runs.ts` | **echt** (AIGW-139) |
 | Audit | `/audit` | Änderungsprotokoll mit Diff, Filter, NDJSON-Export, Kettenprüfung | **echt** (AIGW-77) |

@@ -757,7 +757,7 @@ function extra(method: string, parts: string[], q: URLSearchParams): Response | 
       })),
     });
   if (a === 'wasm-modules' && method === 'GET' && !b) return json(200, { items: [], signatureRequired: false, trustedKeys: [], sigstoreIdentities: [], fourEyes: false, pending: [] });
-  if (a === 'plugin-bindings' || a === 'wasm-modules' || a === 'tool-policies' || a === 'tools' || a === 'secrets' || a === 'mcp-servers' || a === 'mcp-grants' || a === 'approvals' || a === 'plugin-bindings:test') return method === 'GET' && !b ? json(200, { items: [] }) : json(403, { type: 'urn:aigw:problem:forbidden', title: 'Im Mock-Modus nicht verfügbar', status: 403, code: 'forbidden', detail: null });
+  if (a === 'plugin-bindings' || a === 'wasm-modules' || a === 'tool-policies' || a === 'tools' || a === 'secrets' || a === 'mcp-servers' || a === 'mcp-grants' || a === 'mcp-credential-bindings' || a === 'approvals' || a === 'plugin-bindings:test') return method === 'GET' && !b ? json(200, { items: [] }) : json(403, { type: 'urn:aigw:problem:forbidden', title: 'Im Mock-Modus nicht verfügbar', status: 403, code: 'forbidden', detail: null });
   if (a === 'mcp-servers:status') return json(200, { gatewayEnabled: true, items: [] });
   if (a === 'providers' && !b && method === 'GET') return json(200, providerOverviewMock());
   if (a === 'users' && b && c === 'invitation') {
@@ -873,14 +873,14 @@ export async function mockFetch(req: Request): Promise<Response> {
         return json(r.status, r.body ?? null, r.headers);
       }
     }
-    if (['runs', 'runs:revoke-all', 'approvals', 'mcp-servers', 'mcp-servers:status', 'secrets', 'tool-policies', 'plugin-bindings', 'mcp-grants'].includes(parts[0])) {
+    if (['runs', 'runs:revoke-all', 'approvals', 'mcp-servers', 'mcp-servers:status', 'secrets', 'tool-policies', 'plugin-bindings', 'mcp-grants', 'mcp-credential-bindings'].includes(parts[0])) {
       const { approvalsMock, mcpMock, policyMock, runsMock } = await import('./runs');
       const r =
         parts[0] === 'approvals'
           ? approvalsMock(req.method, parts, url.searchParams, text)
           : parts[0].startsWith('mcp-servers') || parts[0] === 'secrets'
             ? mcpMock(req.method, parts, url.searchParams)
-            : ['tool-policies', 'plugin-bindings', 'mcp-grants'].includes(parts[0])
+            : ['tool-policies', 'plugin-bindings', 'mcp-grants', 'mcp-credential-bindings'].includes(parts[0])
               ? policyMock(req.method, parts, url.searchParams)
               : runsMock(req.method, parts, url.searchParams, text);
       if (r) {

@@ -38,6 +38,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{broadcast, oneshot};
 
+use crate::auth::{AuthChoice, AuthRuntime, UpstreamAuth};
 use crate::httpc::HttpClient;
 use crate::jsonrpc::{
     INVALID_REQUEST, Message, RequestId, RpcError, UPSTREAM_ERROR, UPSTREAM_TIMEOUT,
@@ -61,6 +62,13 @@ pub enum ClientError {
     Blocked(String),
     /// Verbindung geschlossen.
     Closed,
+    /// Upstream-Anmeldung fehlgeschlagen (Token-Abruf, Konfiguration, Token-Ziel; AIGW-154).
+    Auth {
+        /// Maschinenlesbarer Grund (`token_endpoint_unavailable`, `upstream_auth_failed` …).
+        reason: &'static str,
+        /// Meldung ohne Geheimnisse.
+        message: String,
+    },
 }
 
 impl fmt::Display for ClientError {
@@ -73,6 +81,7 @@ impl fmt::Display for ClientError {
             Self::Timeout => f.write_str("Zeitlimit überschritten"),
             Self::Blocked(m) => write!(f, "gesperrt: {m}"),
             Self::Closed => f.write_str("Verbindung geschlossen"),
+            Self::Auth { message, .. } => f.write_str(message),
         }
     }
 }
@@ -83,7 +92,7 @@ impl ClientError {
         match self {
             Self::SessionExpired | Self::Transport(_) | Self::Closed => true,
             Self::Status(s, _) => *s >= 500 || *s == 401 || *s == 403,
-            Self::Rpc(_) | Self::Timeout | Self::Blocked(_) => false,
+            Self::Rpc(_) | Self::Timeout | Self::Blocked(_) | Self::Auth { .. } => false,
         }
     }
 
@@ -96,6 +105,13 @@ impl ClientError {
                 504,
                 "upstream_timeout",
                 format!("MCP-Server {server:?} hat nicht rechtzeitig geantwortet"),
+            ),
+            // §11: Token-Endpunkt bzw. Anmeldung → -32005 mit Grund.
+            Self::Auth { reason, message } => RpcError::gateway(
+                UPSTREAM_ERROR,
+                502,
+                reason,
+                format!("MCP-Server {server:?}: {message}"),
             ),
             other => RpcError::gateway(
                 UPSTREAM_ERROR,
@@ -178,6 +194,8 @@ pub struct ClientEnv {
     pub max_message_bytes: usize,
     /// Gültigkeit zwischengespeicherter Listen.
     pub list_ttl: Duration,
+    /// Upstream-Anmeldung: Token-Cache, Token-Ziele, Metriken (AIGW-154).
+    pub(crate) auth: Arc<AuthRuntime>,
 }
 
 /// Bricht den Task beim Fallenlassen ab.
@@ -313,18 +331,20 @@ pub(crate) struct HttpConn {
     http: HttpClient,
     url: Uri,
     headers: HeaderMap,
+    /// Anmeldung (AIGW-154): Header je Anfrage.
+    auth: Option<Arc<UpstreamAuth>>,
     max: usize,
     session: RwLock<Option<HeaderValue>>,
     version: RwLock<Option<HeaderValue>>,
 }
 
 impl HttpConn {
-    fn request(
+    async fn request(
         &self,
         method: Method,
         accept: &'static str,
         body: Bytes,
-    ) -> Result<http::Request<Bytes>, ClientError> {
+    ) -> Result<(http::Request<Bytes>, Option<u64>), ClientError> {
         let mut b = http::Request::builder()
             .method(method)
             .uri(self.url.clone())
@@ -339,6 +359,12 @@ impl HttpConn {
         for (k, v) in &self.headers {
             h.insert(k.clone(), v.clone());
         }
+        let mut generation = None;
+        if let Some(a) = &self.auth {
+            let ah = a.header().await?;
+            h.insert(ah.name, ah.value);
+            generation = ah.generation;
+        }
         if let Some(s) = self.session.read().ok().and_then(|s| s.clone()) {
             h.insert(SESSION_HEADER, s);
         }
@@ -350,7 +376,7 @@ impl HttpConn {
         {
             h.insert("traceparent", tp);
         }
-        Ok(req)
+        Ok((req, generation))
     }
 
     fn has_session(&self) -> bool {
@@ -363,14 +389,30 @@ impl HttpConn {
         accept: &'static str,
         body: Bytes,
     ) -> Result<http::Response<Incoming>, ClientError> {
-        let req = self.request(method, accept, body)?;
-        let res = self.http.send(req).await.map_err(|e| {
-            if e.contains("SSRF") {
-                ClientError::Blocked(e)
-            } else {
-                ClientError::Transport(e)
+        let mut retried = false;
+        let res = loop {
+            let (req, generation) = self.request(method.clone(), accept, body.clone()).await?;
+            let res = self.http.send(req).await.map_err(|e| {
+                if e.contains("SSRF") {
+                    ClientError::Blocked(e)
+                } else {
+                    ClientError::Transport(e)
+                }
+            })?;
+            // K14: 401 heißt „nicht verarbeitet“ – Token einmal erneuern und wiederholen.
+            if res.status() == StatusCode::UNAUTHORIZED
+                && !retried
+                && self
+                    .auth
+                    .as_ref()
+                    .is_some_and(|a| a.on_unauthorized(generation))
+            {
+                retried = true;
+                tracing::debug!(url = %self.url, "MCP-Upstream: 401, Token erneuert, neuer Versuch");
+                continue;
             }
-        })?;
+            break res;
+        };
         if res.status() == StatusCode::NOT_FOUND && self.has_session() {
             return Err(ClientError::SessionExpired);
         }
@@ -547,6 +589,7 @@ enum Writer {
         http: HttpClient,
         url: Uri,
         headers: HeaderMap,
+        auth: Option<Arc<UpstreamAuth>>,
     },
     Stdin(tokio::sync::Mutex<tokio::process::ChildStdin>),
 }
@@ -594,17 +637,40 @@ impl Duplex {
             return Err(ClientError::Closed);
         }
         match &self.writer {
-            Writer::Post { http, url, headers } => {
-                let mut req = http::Request::builder()
-                    .method(Method::POST)
-                    .uri(url.clone())
-                    .header(CONTENT_TYPE, "application/json")
-                    .body(Bytes::from(msg.to_bytes()))
-                    .map_err(|e| ClientError::Transport(e.to_string()))?;
-                for (k, v) in headers {
-                    req.headers_mut().insert(k.clone(), v.clone());
-                }
-                let res = http.send(req).await.map_err(ClientError::Transport)?;
+            Writer::Post {
+                http,
+                url,
+                headers,
+                auth,
+            } => {
+                let body = Bytes::from(msg.to_bytes());
+                let mut retried = false;
+                let res = loop {
+                    let mut req = http::Request::builder()
+                        .method(Method::POST)
+                        .uri(url.clone())
+                        .header(CONTENT_TYPE, "application/json")
+                        .body(body.clone())
+                        .map_err(|e| ClientError::Transport(e.to_string()))?;
+                    for (k, v) in headers {
+                        req.headers_mut().insert(k.clone(), v.clone());
+                    }
+                    let mut generation = None;
+                    if let Some(a) = auth {
+                        let ah = a.header().await?;
+                        req.headers_mut().insert(ah.name, ah.value);
+                        generation = ah.generation;
+                    }
+                    let res = http.send(req).await.map_err(ClientError::Transport)?;
+                    if res.status() == StatusCode::UNAUTHORIZED
+                        && !retried
+                        && auth.as_ref().is_some_and(|a| a.on_unauthorized(generation))
+                    {
+                        retried = true;
+                        continue;
+                    }
+                    break res;
+                };
                 if res.status().is_success() {
                     Ok(())
                 } else {
@@ -827,10 +893,11 @@ const MAX_PAGES: usize = 50;
 
 impl Upstream {
     /// Baut die Verbindung auf und initialisiert sie.
-    pub async fn connect(
+    pub(crate) async fn connect(
         ctx: &McpServerCtx,
         env: &ClientEnv,
         events: broadcast::Sender<ServerEvent>,
+        auth: Option<Arc<UpstreamAuth>>,
     ) -> Result<Self, ClientError> {
         let name = ctx.server.metadata.name.clone();
         let spec = &ctx.server.spec;
@@ -857,12 +924,19 @@ impl Upstream {
                     .url
                     .parse()
                     .map_err(|_| ClientError::Blocked("ungültige URL".into()))?;
-                let headers = http_headers(&settings, ctx.credential.as_deref())?;
+                // AIGW-154: Altweg-Token nur ohne Profil (die schließen sich aus).
+                let legacy = if auth.is_none() {
+                    ctx.credential.as_deref()
+                } else {
+                    None
+                };
+                let headers = http_headers(&settings, legacy)?;
                 if spec.transport == McpTransport::StreamableHttp {
                     ConnKind::Http(Arc::new(HttpConn {
                         http: env.http.clone(),
                         url,
                         headers,
+                        auth: auth.clone(),
                         max: env.max_message_bytes,
                         session: RwLock::new(None),
                         version: RwLock::new(None),
@@ -870,7 +944,7 @@ impl Upstream {
                 } else {
                     let (d, task) = tokio::time::timeout(
                         env.connect_timeout,
-                        connect_sse(env, &spec.url, url, headers, &shared),
+                        connect_sse(env, &spec.url, url, headers, auth.clone(), &shared),
                     )
                     .await
                     .map_err(|_| ClientError::Timeout)??;
@@ -1109,6 +1183,7 @@ async fn connect_sse(
     raw_url: &str,
     url: Uri,
     headers: HeaderMap,
+    auth: Option<Arc<UpstreamAuth>>,
     shared: &Arc<Shared>,
 ) -> Result<(Arc<Duplex>, AbortOnDrop), ClientError> {
     let mut req = http::Request::builder()
@@ -1120,6 +1195,12 @@ async fn connect_sse(
     for (k, v) in &headers {
         req.headers_mut().insert(k.clone(), v.clone());
     }
+    let mut generation = None;
+    if let Some(a) = &auth {
+        let ah = a.header().await?;
+        req.headers_mut().insert(ah.name, ah.value);
+        generation = ah.generation;
+    }
     let res = env.http.send(req).await.map_err(|e| {
         if e.contains("SSRF") {
             ClientError::Blocked(e)
@@ -1129,6 +1210,12 @@ async fn connect_sse(
     })?;
     if !res.status().is_success() {
         let status = res.status().as_u16();
+        // 401: Token verwerfen, der nächste Verbindungsaufbau holt ein neues (AIGW-154).
+        if status == 401
+            && let Some(a) = &auth
+        {
+            a.on_unauthorized(generation);
+        }
         let body = read_body(res.into_body(), 4096).await.unwrap_or_default();
         return Err(ClientError::Status(status, snippet(&body)));
     }
@@ -1161,6 +1248,7 @@ async fn connect_sse(
         http: env.http.clone(),
         url: post,
         headers,
+        auth,
     }));
     let d = Arc::clone(&duplex);
     let sh = Arc::clone(shared);
@@ -1283,6 +1371,9 @@ struct Slot {
     state: tokio::sync::Mutex<SlotState>,
 }
 
+/// Schlüssel einer Verbindung: (Server, Upstream-Identität, §10).
+type SlotKey = (String, String);
+
 /// Zustand eines Upstreams (für Health-Auskunft).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServerStatus {
@@ -1296,17 +1387,18 @@ pub struct ServerStatus {
     pub failures: u32,
 }
 
-/// Verbindungs-Pool: eine initialisierte Verbindung je Server, geteilt von allen Clients;
-/// Neuaufbau nach Fehlern mit exponentiellem Backoff (1 s … 60 s), Neuaufbau bei geänderter
-/// Konfiguration (Fingerabdruck aus Spezifikation und Zugangsdaten).
+/// Verbindungs-Pool: eine initialisierte Verbindung je (Server, Upstream-Identität) – bei
+/// geteilten Verfahren also je (Server, Profil), geteilt von allen Clients dieses Profils
+/// (AIGW-154, §10); Neuaufbau nach Fehlern mit exponentiellem Backoff (1 s … 60 s), Neuaufbau
+/// bei geänderter Konfiguration (Fingerabdruck aus Spezifikation, Zugangsdaten und Profil).
 #[derive(Debug)]
 pub struct Pool {
     env: ClientEnv,
-    slots: Mutex<HashMap<String, Arc<Slot>>>,
+    slots: Mutex<HashMap<SlotKey, Arc<Slot>>>,
     events: broadcast::Sender<ServerEvent>,
 }
 
-fn fingerprint(ctx: &McpServerCtx) -> u64 {
+fn fingerprint(ctx: &McpServerCtx, choice: &AuthChoice) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     serde_json::to_string(&ctx.server.spec)
         .unwrap_or_default()
@@ -1317,6 +1409,7 @@ fn fingerprint(ctx: &McpServerCtx) -> u64 {
             v.expose().hash(&mut h);
         }
     }
+    AuthRuntime::fingerprint(choice).hash(&mut h);
     h.finish()
 }
 
@@ -1341,16 +1434,28 @@ impl Pool {
         self.events.subscribe()
     }
 
-    /// Verbindung zum Server (aufbauen, falls nötig).
-    pub async fn get(&self, ctx: &McpServerCtx) -> Result<Arc<Upstream>, ClientError> {
-        let fp = fingerprint(ctx);
+    /// Verbindung zum Server mit der Anmeldung `choice` (aufbauen, falls nötig).
+    pub async fn get(
+        &self,
+        ctx: &McpServerCtx,
+        choice: &AuthChoice,
+    ) -> Result<Arc<Upstream>, ClientError> {
+        // Fehlkonfiguration (Profil fehlt): ablehnen, nie still ohne Anmeldung verbinden.
+        if let Some(e) = &choice.error {
+            return Err(ClientError::Auth {
+                reason: "auth_misconfigured",
+                message: e.clone(),
+            });
+        }
+        let fp = fingerprint(ctx, choice);
         let name = &ctx.server.metadata.name;
+        let key: SlotKey = (name.clone(), choice.identity.clone());
         let slot = {
             let mut slots = self
                 .slots
                 .lock()
                 .map_err(|_| ClientError::Transport("Pool gesperrt".into()))?;
-            let slot = slots.entry(name.clone()).or_insert_with(|| {
+            let slot = slots.entry(key).or_insert_with(|| {
                 Arc::new(Slot {
                     fingerprint: fp,
                     state: tokio::sync::Mutex::new(SlotState::Empty),
@@ -1373,9 +1478,18 @@ impl Pool {
             SlotState::Down { failures, .. } => *failures,
             _ => 0,
         };
-        match Upstream::connect(ctx, &self.env, self.events.clone()).await {
+        let connected = match self.env.auth.build(
+            self.env.http.outbound(),
+            self.env.http.policy_arc(),
+            ctx,
+            choice,
+        ) {
+            Ok(auth) => Upstream::connect(ctx, &self.env, self.events.clone(), auth).await,
+            Err(e) => Err(e),
+        };
+        match connected {
             Ok(u) => {
-                tracing::info!(server = %name, version = %u.info.protocol_version, "MCP-Upstream verbunden");
+                tracing::info!(server = %name, identity = %choice.identity, method = choice.method, version = %u.info.protocol_version, "MCP-Upstream verbunden");
                 let u = Arc::new(u);
                 *st = SlotState::Up(Arc::clone(&u));
                 Ok(u)
@@ -1383,7 +1497,7 @@ impl Pool {
             Err(e) => {
                 let backoff =
                     Duration::from_secs(1u64 << failures.min(6)).min(Duration::from_secs(60));
-                tracing::warn!(server = %name, error = %e, backoff_s = backoff.as_secs(), "MCP-Upstream nicht erreichbar");
+                tracing::warn!(server = %name, identity = %choice.identity, error = %e, backoff_s = backoff.as_secs(), "MCP-Upstream nicht erreichbar");
                 *st = SlotState::Down {
                     until: Instant::now() + backoff,
                     error: e.clone(),
@@ -1397,7 +1511,7 @@ impl Pool {
     /// Entfernt Verbindungen zu Servern, für die `keep` `false` liefert (gelöscht/deaktiviert).
     pub fn retain(&self, keep: impl Fn(&str) -> bool) {
         if let Ok(mut s) = self.slots.lock() {
-            s.retain(|name, _| keep(name));
+            s.retain(|(name, _), _| keep(name));
         }
     }
 
@@ -1406,7 +1520,11 @@ impl Pool {
         let slots: Vec<(String, Arc<Slot>)> = self
             .slots
             .lock()
-            .map(|s| s.iter().map(|(k, v)| (k.clone(), Arc::clone(v))).collect())
+            .map(|s| {
+                s.iter()
+                    .map(|((k, _), v)| (k.clone(), Arc::clone(v)))
+                    .collect()
+            })
             .unwrap_or_default();
         let mut out: Vec<ServerStatus> = slots
             .into_iter()
@@ -1436,7 +1554,25 @@ impl Pool {
                 })
             })
             .collect();
-        out.sort_by(|a, b| a.server.cmp(&b.server));
+        // Mehrere Identitäten je Server (Profile): ein Eintrag je Server, verbunden, sobald
+        // eine Verbindung steht.
+        out.sort_by(|a, b| (&a.server, !a.up).cmp(&(&b.server, !b.up)));
+        out.dedup_by(|b, a| a.server == b.server);
         out
+    }
+
+    /// Verbindungen je Server (`aigw_mcp_upstream_connections{kind="shared"}`).
+    pub fn connections(&self) -> Vec<(String, usize)> {
+        let mut m: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        if let Ok(s) = self.slots.lock() {
+            for ((server, _), slot) in s.iter() {
+                let up = slot
+                    .state
+                    .try_lock()
+                    .is_ok_and(|st| matches!(&*st, SlotState::Up(u) if !u.is_dead()));
+                *m.entry(server.clone()).or_default() += usize::from(up);
+            }
+        }
+        m.into_iter().collect()
     }
 }

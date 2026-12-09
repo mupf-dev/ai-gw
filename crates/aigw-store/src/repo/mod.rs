@@ -52,6 +52,7 @@ pub(crate) fn table(kind: ResourceKind) -> &'static str {
         ResourceKind::PluginBinding => "plugin_binding",
         ResourceKind::McpServer => "mcp_server",
         ResourceKind::McpGrant => "mcp_grant",
+        ResourceKind::McpCredentialBinding => "mcp_credential_binding",
         ResourceKind::ToolPolicy => "tool_policy",
         ResourceKind::GatewaySettings => "gateway_settings",
         ResourceKind::EgressPolicy => "egress_policy",
@@ -677,6 +678,14 @@ impl AdminTx {
                 .bind(Val::uuid(id))
                 .execute(&mut self.tx)
                 .await?;
+            // Anmelde-Bindungen des Ziels (AIGW-154).
+            Q::new(
+                "DELETE FROM mcp_credential_binding WHERE subject_level = $1 AND subject_id = $2",
+            )
+            .bind(Val::text(level.as_str()))
+            .bind(Val::uuid(id))
+            .execute(&mut self.tx)
+            .await?;
             // Tool-Richtlinien des Ziels (AIGW-87).
             Q::new("DELETE FROM tool_policy WHERE level = $1 AND target_id = $2")
                 .bind(Val::text(level.as_str()))
@@ -1021,6 +1030,9 @@ impl Store {
             }
             ResourceKind::McpGrant => {
                 serde_json::to_value(self.get::<r::McpGrantSpec>(name).await?)
+            }
+            ResourceKind::McpCredentialBinding => {
+                serde_json::to_value(self.get::<r::McpCredentialBindingSpec>(name).await?)
             }
             ResourceKind::ToolPolicy => {
                 serde_json::to_value(self.get::<aigw_core::tools::ToolPolicySpec>(name).await?)

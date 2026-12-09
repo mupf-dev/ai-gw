@@ -13,6 +13,7 @@ pub mod egress;
 pub mod error;
 pub mod ir;
 pub mod mcp;
+pub mod mcp_auth;
 pub mod observe;
 pub mod paths;
 pub mod resource;

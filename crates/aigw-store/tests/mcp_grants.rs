@@ -21,8 +21,8 @@
 )]
 
 use aigw_core::resource::{
-    ApiKeySpec, McpGrantMode, McpGrantSpec, McpServerSpec, ObjectMeta, OrganizationSpec,
-    ResourceKind, Scope, ScopeLevel, TeamSpec, new_id,
+    ApiKeySpec, McpGrantMode, McpGrantSpec, ObjectMeta, OrganizationSpec, ResourceKind, Scope,
+    ScopeLevel, TeamSpec, new_id,
 };
 use aigw_store::gitops::{ApiKeyMode, ApplyOptions, apply, export_yaml, parse_documents};
 use aigw_store::{
@@ -125,7 +125,7 @@ fn spec(
     }
 }
 
-async fn base_objects(store: &Store) {
+async fn base_objects(store: &Store, raw: &Raw) {
     store
         .create(
             ACTOR,
@@ -159,29 +159,25 @@ async fn base_objects(store: &Store) {
             .await
             .unwrap();
     }
-    store
-        .create(
-            ACTOR,
-            ObjectMeta::named("github"),
-            McpServerSpec {
-                secret: None,
-                url: "https://mcp.example.org/mcp".into(),
-                transport: Default::default(),
-                credential: None,
-                enabled: true,
-                settings: Default::default(),
-                classification: None,
-            },
-        )
-        .await
-        .unwrap();
+    // Seit Migration 0023 (AIGW-154) hat `mcp_server` weitere Spalten: Bestand per SQL in der
+    // Form vor 0023 anlegen (Store-API schreibt immer den aktuellen Stand).
+    raw.exec(&format!(
+        "INSERT INTO mcp_server (id, name, labels, url, transport, enabled, settings, created_at, \
+         updated_at) VALUES ('{id}', 'github', '{{}}', 'https://mcp.example.org/mcp', \
+         'streamable-http', {yes}, '{{}}', {now}, {now})",
+        id = new_id(),
+        yes = raw.bool(true),
+        now = raw.now(),
+    ))
+    .await
+    .unwrap();
 }
 
 /// Bestandsdaten bis Migration 0021 anlegen; danach wird wie bei einem Versionswechsel mit einer
 /// neuen Verbindung migriert ([`migration`]).
 async fn legacy(store: &Store, raw: &Raw) {
     store.migrate_until(21).await.unwrap();
-    base_objects(store).await;
+    base_objects(store, raw).await;
     raw.legacy_grant("gh-team", "team", "team", "platform", "[]", false)
         .await;
     raw.legacy_grant(

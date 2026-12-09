@@ -429,6 +429,8 @@ mod tests {
                     enabled: true,
                     settings: Default::default(),
                     classification: None,
+                    auth: None,
+                    auth_profiles: Default::default(),
                 },
             );
             s.mcp_servers.insert(

@@ -369,6 +369,8 @@ async fn run(store: Store) {
                 enabled: true,
                 settings: Default::default(),
                 classification: None,
+                auth: None,
+                auth_profiles: Default::default(),
             },
         )
         .await

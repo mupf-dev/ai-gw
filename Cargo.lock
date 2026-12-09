@@ -232,9 +232,11 @@ name = "aigw-mcp"
 version = "0.6.0"
 dependencies = [
  "aigw-core",
+ "aigw-oauth",
  "aigw-outbound",
  "arc-swap",
  "aws-lc-rs",
+ "axum",
  "bytes",
  "futures-util",
  "http",
@@ -245,6 +247,21 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "aigw-oauth"
+version = "0.6.0"
+dependencies = [
+ "aigw-core",
+ "aigw-outbound",
+ "aws-lc-rs",
+ "axum",
+ "bytes",
+ "http",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -336,6 +353,7 @@ name = "aigw-providers"
 version = "0.6.0"
 dependencies = [
  "aigw-core",
+ "aigw-oauth",
  "aigw-outbound",
  "aws-lc-rs",
  "axum",

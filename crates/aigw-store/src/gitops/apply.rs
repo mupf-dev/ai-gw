@@ -163,6 +163,7 @@ async fn upsert(
         ResourceSpec::PluginBinding(s) => upsert_plain(tx, existing, meta, s).await,
         ResourceSpec::McpServer(s) => upsert_plain(tx, existing, meta, s).await,
         ResourceSpec::McpGrant(s) => upsert_plain(tx, existing, meta, s).await,
+        ResourceSpec::McpCredentialBinding(s) => upsert_plain(tx, existing, meta, s).await,
         ResourceSpec::ToolPolicy(s) => upsert_plain(tx, existing, meta, s).await,
         ResourceSpec::GatewaySettings(s) => upsert_plain(tx, existing, meta, s).await,
         ResourceSpec::EgressPolicy(s) => upsert_plain(tx, existing, meta, s).await,

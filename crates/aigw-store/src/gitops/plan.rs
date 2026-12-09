@@ -776,6 +776,32 @@ fn collect_refs(
             if let Some(c) = &s.secret {
                 refs.push(r("spec.secret", ResourceKind::Secret, c));
             }
+            // AIGW-154: Secret-Verweise der Anmeldeprofile.
+            for (path, a) in s.auth.iter().map(|a| ("spec.auth".to_owned(), a)).chain(
+                s.auth_profiles
+                    .iter()
+                    .map(|(n, a)| (format!("spec.authProfiles.{n}"), a)),
+            ) {
+                for (p, sr) in a.secret_refs() {
+                    refs.push(r(&format!("{path}.{p}"), ResourceKind::Secret, &sr.name));
+                }
+            }
+        }
+        ResourceSpec::McpCredentialBinding(b) => {
+            refs.push(r("spec.server", ResourceKind::McpServer, &b.server));
+            match b.subject.level {
+                ScopeLevel::Organization | ScopeLevel::Team | ScopeLevel::ApiKey => {
+                    scope_ref("spec.subject", &b.subject, refs, errs);
+                }
+                _ => errs.push(
+                    "spec.subject.level: nur `organization`, `team` oder `api-key` erlaubt".into(),
+                ),
+            }
+            if let Some(a) = &b.auth {
+                for (p, sr) in a.secret_refs() {
+                    refs.push(r(&format!("spec.auth.{p}"), ResourceKind::Secret, &sr.name));
+                }
+            }
         }
         ResourceSpec::McpGrant(g) => {
             refs.push(r("spec.server", ResourceKind::McpServer, &g.server));
@@ -941,19 +967,87 @@ fn check_rules(
                 }),
                 // MCP-Gateway (AIGW-41): wie in der Admin-API.
                 ResourceSpec::McpServer(s) => {
-                    aigw_core::mcp::validate_server(&opts.upstreams, name, s).and_then(|()| {
-                        // Existenz prüft check_refs; hier: liefert das Ziel das Token-Feld?
-                        let target = match (&s.credential, &s.secret) {
-                            (Some(c), _) => fields(ResourceKind::ProviderCredential, c),
-                            (None, Some(x)) => fields(ResourceKind::Secret, x),
-                            (None, None) => None,
-                        };
-                        target.map_or(Ok(()), |f| {
-                            aigw_core::mcp::check_reference_fields(s, f.iter().copied())
+                    aigw_core::mcp::validate_server(&opts.upstreams, name, s)
+                        .and_then(|()| {
+                            let f = |n: &str| {
+                                fields(ResourceKind::Secret, n)
+                                    .map(|v| v.into_iter().map(str::to_owned).collect())
+                            };
+                            aigw_core::mcp_auth::check_server_secret_fields(s, &f)
                         })
-                    })
+                        .and_then(|()| {
+                            aigw_core::mcp_auth::check_server_token_targets(
+                                &opts.mcp_token_targets,
+                                s,
+                            )
+                        })
+                        .and_then(|()| {
+                            // Existenz prüft check_refs; hier: liefert das Ziel das Token-Feld?
+                            let target = match (&s.credential, &s.secret) {
+                                (Some(c), _) => fields(ResourceKind::ProviderCredential, c),
+                                (None, Some(x)) => fields(ResourceKind::Secret, x),
+                                (None, None) => None,
+                            };
+                            target.map_or(Ok(()), |f| {
+                                aigw_core::mcp::check_reference_fields(s, f.iter().copied())
+                            })
+                        })
                 }
                 ResourceSpec::McpGrant(g) => aigw_core::mcp::validate_grant(g),
+                // AIGW-154: Secret-Felder der Profile und Token-Ziele (E47).
+                ResourceSpec::McpCredentialBinding(b) => {
+                    match fin
+                        .objects
+                        .get(&ResourceKind::McpServer)
+                        .and_then(|m| m.get(&b.server))
+                        .map(|(_, m)| &m.spec)
+                    {
+                        Some(ResourceSpec::McpServer(server)) => {
+                            aigw_core::mcp_auth::validate_binding_for_server(
+                                &opts.upstreams,
+                                b,
+                                server,
+                            )
+                            .and_then(|()| {
+                                let Some(a) = &b.auth else { return Ok(()) };
+                                let f = |n: &str| {
+                                    fields(ResourceKind::Secret, n)
+                                        .map(|v| v.into_iter().map(str::to_owned).collect())
+                                };
+                                aigw_core::mcp_auth::check_secret_fields("spec.auth", a, &f)
+                                    .and_then(|()| {
+                                        aigw_core::mcp_auth::check_token_target(
+                                            &opts.mcp_token_targets,
+                                            "spec.auth",
+                                            &server.url,
+                                            a,
+                                        )
+                                    })
+                            })
+                            .and_then(|()| {
+                                // Je (Server, Ebene, Ziel) höchstens eine Bindung.
+                                let dup = of(ResourceKind::McpCredentialBinding).find(
+                                    |(other, (_, m))| {
+                                        other.as_str() != name.as_str()
+                                            && matches!(&m.spec,
+                                                ResourceSpec::McpCredentialBinding(o)
+                                                    if o.server == b.server
+                                                        && o.subject == b.subject)
+                                    },
+                                );
+                                match dup {
+                                    Some((other, _)) => Err(format!(
+                                        "spec.subject: für Server {:?} gibt es auf dieser \
+                                         Ebene schon die Bindung {other:?}",
+                                        b.server
+                                    )),
+                                    None => Ok(()),
+                                }
+                            })
+                        }
+                        _ => Ok(()),
+                    }
+                }
                 // AIGW-144: genau ein Objekt `default`; Webhook-URL mit SSRF-Regeln, Feld des
                 // Secret vorhanden.
                 ResourceSpec::GatewaySettings(_) => {

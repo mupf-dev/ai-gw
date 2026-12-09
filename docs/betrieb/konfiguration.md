@@ -234,6 +234,30 @@ die Antwort meldet `warnings` (kein `422`). Admin-API-Filter: `level`, `organiza
 durch, ausgeschlossen durch, außerhalb welcher Grenze). In der Admin-UI: MCP-Server → Reiter
 **Wirksam für …**; der Reiter **Freigaben** zeigt Ebene, Ziel und Modus und filtert danach.
 
+### MCP-Upstream-Anmeldung (`mcp.auth`, `McpCredentialBinding`, AIGW-154)
+
+Anmeldeprofile am Server (`spec.auth` = Profil `default`, `spec.authProfiles`) und Bindungen je
+Organisation, Team oder Key legen fest, mit welcher Identität SymphonAI einen Upstream aufruft
+(`static`, `oauth2-client-credentials` generisch oder Entra, `entra-managed-identity`). Details,
+Rechte und Fehlerbilder: [mcp-anmeldung.md](mcp-anmeldung.md).
+
+```yaml
+mcp:
+  auth:
+    refresh_skew_secs: 120          # Tokens so lange vor Ablauf erneuern (höchstens halbe Laufzeit)
+    token_cache_entries: 10000      # Tokens je Instanz (LRU)
+    discovery_cache_secs: 3600      # RFC 9728/8414-Ergebnisse
+    max_refresh_per_minute: 600     # Token-Abrufe je Instanz
+    token_targets:                  # nur YAML/Umgebung (E47): Scopes der Gateway-Identität ↔ Hosts
+      - scope_prefix: "api://11111111-2222-3333-4444-555555555555/"
+        hosts: ["m365-mcp.intern.example.org"]
+```
+
+`token_targets` gilt für `entra-managed-identity` und Entra-Client-Credentials mit
+`workloadIdentity`/`federatedManagedIdentity` (zusätzlich `upstream.entra.ambient_identity:
+true`). Profile außerhalb der Liste lehnen Admin-API und GitOps mit `422` ab, die Datenebene mit
+`token_target_not_allowed`. Umgebung z. B. `AIGW_MCP__AUTH__REFRESH_SKEW_SECS=60`.
+
 ### Eingebautes web_fetch (`mcp.builtin.web_fetch`, AIGW-133)
 
 Eingebauter MCP-Server `aigw` mit dem Werkzeug `web_fetch` (HTTP(S)-GET, Ausgabe als Text).
