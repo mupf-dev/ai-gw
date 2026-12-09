@@ -2596,7 +2596,10 @@ mod tests {
         assert_eq!(cfg.mcp.max_sessions_per_user, 5);
         cfg.mcp.upstream.validate().unwrap();
         let cfg = Config::from_yaml("mcp:\n  auth:\n    claims_challenge: tool-error\n").unwrap();
-        assert_eq!(cfg.mcp.auth.claims_challenge, ClaimsChallengeMode::ToolError);
+        assert_eq!(
+            cfg.mcp.auth.claims_challenge,
+            ClaimsChallengeMode::ToolError
+        );
         let bad = McpUpstreamConfig {
             max_identity_connections_per_server: 3000,
             ..McpUpstreamConfig::default()
