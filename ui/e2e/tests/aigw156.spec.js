@@ -56,9 +56,6 @@ test('MCP-Anmeldung entra-obo: Profilformular, Felderhalt und Wirksam für Nutze
   const def = page.getByTestId('mcp-auth-default-editor');
   await pick(page, def, 'Verfahren', 'entra-obo – je Nutzer per Entra On-Behalf-Of');
   await expect(def.getByTestId('mcp-auth-obo-hint')).toBeVisible();
-  // Pflichtfelder fehlen → Hinweise im Formular, nichts gespeichert.
-  await page.getByTestId('mcp-server-form-submit').click();
-  await expect(def).toContainText('Aussteller aus auth.jwt.issuers angeben');
   await def.getByRole('textbox', { name: 'Aussteller' }).fill('entra-e2e');
   await def.getByRole('textbox', { name: 'Tenant-ID' }).fill(TID);
   await def.getByRole('textbox', { name: 'Client-ID der Gateway-App' }).fill(GW);
@@ -68,6 +65,12 @@ test('MCP-Anmeldung entra-obo: Profilformular, Felderhalt und Wirksam für Nutze
   // Aufnahme: das OBO-Profilformular.
   await def.evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await page.screenshot({ path: `${OUT}/screens/echt-mcp-obo-profil-hell-desktop.png` });
+  // Pflichtfeld fehlt → Hinweis im Formular, nichts gespeichert.
+  await def.getByRole('textbox', { name: 'Aussteller' }).fill('');
+  await page.getByTestId('mcp-server-form-submit').click();
+  await expect(def).toContainText('Aussteller aus auth.jwt.issuers angeben');
+  expect((await api(request, 'GET', `mcp-servers/${server}`)).status).toBe(404);
+  await def.getByRole('textbox', { name: 'Aussteller' }).fill('entra-e2e');
   await page.getByTestId('mcp-server-form-submit').click();
   await expect(sd).toBeHidden();
   const s = await api(request, 'GET', `mcp-servers/${server}`);
