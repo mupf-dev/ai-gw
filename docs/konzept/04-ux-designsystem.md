@@ -412,6 +412,18 @@ und Chargeback-Export. Filter, Zeitraum, Gruppierung und Schritt stehen in der U
 |---|---|
 | ![](ux/echt-kosten-hell-desktop.png) | ![](ux/echt-kosten-dunkel-desktop.png) |
 
+**Budgets in der UI (AIGW-150).** Gemeinsamer Budget-Editor (`ui/src/lib/admin/BudgetEditor.svelte`, Logik und
+Prüfung in `budget.ts` mit `node:test`-Unit-Tests) in den Formularen von Organisation, Team, Key und Deployment:
+Schalter „Budget festlegen“, Betrag, Zeitraum, Warnschwellen als Chips (1–100, sortiert, eindeutig), harte Grenze
+(nicht am Deployment) und Durchsetzung strict/soft als Karten mit Erklärung (nur bei harter Grenze); am Deployment
+zusätzlich „Umschalten bei %“. Nicht angezeigte Felder bleiben erhalten. „Limits & Budgets“ listet alle Ebenen inkl.
+Deployments; „Bearbeiten“ je Zeile öffnet das Formular des Trägers (nur mit Schreibrecht, nicht im Nur-YAML-Modus),
+der Leerzustand nennt die Orte, an denen Budgets angelegt werden.
+
+| Budget-Formular (Organisation, hell) | Limits & Budgets (hell) |
+|---|---|
+| ![](ux/budget-formular-hell-desktop.png) | ![](ux/budgets-hell-desktop.png) |
+
 ## 6. Seitenkatalog (alle geplanten Seiten)
 
 | Seite | Pfad | Inhalt | Stand |

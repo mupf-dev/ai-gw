@@ -724,7 +724,7 @@ async fn budget_rules_sqlite() {
         .ok(StatusCode::OK);
     assert_eq!(v["spec"]["budget"], soft);
 
-    // GitOps: dieselben Regeln je Ebene.
+    // GitOps: dieselben Regeln (Organisation, Team).
     use aigw_store::gitops::{self, ApplyOptions, GitopsError, ProcessSecrets};
     let yaml = "\
 apiVersion: aigw/v1alpha1
@@ -736,11 +736,6 @@ apiVersion: aigw/v1alpha1
 kind: Team
 metadata: {name: t3}
 spec: {organization: acme, budget: {amount: '5', period: month, warnAtPercent: [120]}}
----
-apiVersion: aigw/v1alpha1
-kind: ApiKey
-metadata: {name: k3}
-spec: {organization: acme, budget: {amount: '-1', period: day}}
 ";
     let docs = gitops::parse_documents(yaml).unwrap();
     let keyring = aigw_store::Keyring::new(aigw_store::MasterKey::generate().unwrap().0);
@@ -764,7 +759,8 @@ spec: {organization: acme, budget: {amount: '-1', period: day}}
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join("\n");
-    for hint in ["o3", "t3", "k3", "budget.amount", "budget.warnAtPercent"] {
+    // API-Keys im Manifest prüft GitOps nur mit `apiKeys: include` (Standard: ignorieren).
+    for hint in ["o3", "t3", "budget.amount", "budget.warnAtPercent"] {
         assert!(text.contains(hint), "{hint}: {text}");
     }
 }

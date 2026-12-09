@@ -98,6 +98,21 @@ const SCENES = [
       await form.getByTestId('policy-when-fields').scrollIntoViewIfNeeded();
     },
   },
+  // AIGW-150: Budgets in der UI – Budget-Formular der Organisation (alle Felder) und Budgetliste mit „Bearbeiten“.
+  {
+    name: 'budget-formular',
+    path: '/teams?tab=org',
+    vp: ['desktop'],
+    height: 1000,
+    act: async (page) => {
+      await page.getByRole('button', { name: 'Aktionen für acme', exact: true }).click();
+      await page.getByRole('menuitem', { name: /Bearbeiten/ }).click();
+      const ed = page.getByTestId('entity-form').getByTestId('budget-editor');
+      await expect(ed.getByTestId('budget-warn-chip')).toHaveCount(3);
+      await page.getByTestId('entity-budget').scrollIntoViewIfNeeded();
+    },
+  },
+  { name: 'budgets', path: '/limits', vp: ['desktop'], act: async (page) => expect(page.getByTestId('budget-edit').first()).toBeVisible() },
   {
     name: 'log-detail',
     path: '/logs',
