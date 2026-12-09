@@ -779,10 +779,15 @@ fn collect_refs(
         }
         ResourceSpec::McpGrant(g) => {
             refs.push(r("spec.server", ResourceKind::McpServer, &g.server));
-            if matches!(g.subject.level, ScopeLevel::Team | ScopeLevel::ApiKey) {
-                scope_ref("spec.subject", &g.subject, refs, errs);
+            // E37: global (ohne Ziel), organization, team, api-key.
+            if g.subject.level == ScopeLevel::ModelGroup {
+                errs.push(
+                    "spec.subject.level: nur `global`, `organization`, `team` oder `api-key` \
+                     erlaubt"
+                        .into(),
+                );
             } else {
-                errs.push("spec.subject.level: nur `team` oder `api-key` erlaubt".into());
+                scope_ref("spec.subject", &g.subject, refs, errs);
             }
         }
     }

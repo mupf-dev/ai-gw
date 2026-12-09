@@ -4,6 +4,10 @@
 (Entscheidungen E37–E48 in [00-entscheidungen.md](00-entscheidungen.md), Status „entschieden“).
 Erst nach der Freigabe beginnt die Umsetzung in den Ausbaustufen aus §16.
 
+**Umsetzungsstand:** Stufe 1 (Freigaben `global`/`organization`, `mode: limit`, Rechte §4,
+Migration 0022, „Wirksam für …“ nur Tools) ist mit AIGW-153 umgesetzt – Details und
+Abweichungen in §16 („Umsetzung Stufe 1“).
+
 Es geht um zwei Fragen. Erstens: **Wer** darf einen Upstream-MCP-Server nutzen? Das regeln die
 Freigaben auf den Ebenen global, Organisation, Team und Key. Zweitens: **Mit welcher Identität**
 ruft SymphonAI den Upstream auf? Möglich sind ein geteiltes Geheimnis, die Dienstidentität des
@@ -1050,6 +1054,23 @@ Reihenfolge nach Empfehlung K7. Die Nummern der Aufgabe stehen in Klammern.
 | **3** (4) | `entra-obo`: wirksamer Nutzer (§6.1), Session-Bindung an Nutzer, Pool je Identität mit Grenzen/Leerlauf, Claims-Challenge, OBO-Cache | OBO gegen Mock-Entra; `interaction_required`+`claims` → 401 mit korrektem Header; App-Token → `obo_token_required`; keine Session-Nutzung über Nutzergrenzen; Grenzen/Leerlauf-Abbau | Mock-IdP OBO (Assertion-Prüfung, Claims), Mock-MCP mit Nutzer-Erkennung, Session-Tests; manueller Test gegen echten Tenant (Checkliste im Betriebshandbuch) |
 | **4** (3) | `oauth2-user` + `user-token`: Discovery, CIMD/DCR, Self-Service-Login, Connect/Callback, Token-Speicher (0024), Refresh-Lease, Widerruf, Fehler mit `connectUrl`, `aigw__connections`, OBO-`fallback`, UI „Meine Verbindungen“ | Komplettfluss mit Mock-AS (PKCE, state, iss); Phishing-Test (anderer Nutzer öffnet Link → abgelehnt); paralleler Refresh auf 2 Instanzen (Postgres) genau einmal; Nutzer löschen löscht Tokens; Export enthält keine Tokens | Mock-AS (Auth-Code, Refresh mit Rotation, Revocation, `insufficient_scope`), E2E in `ui/e2e/tests` (Verbinden/Trennen), Migrationstest |
 | **5** (5) | `entra-agent-id` (Agent-Host, `mode: app`/`obo`), Ebene `agent` für Freigaben und Bindungen, Attribution in Lauf-Kontrolle | T1/Agent-Token-Tausch gegen Mock-Entra mit exakten Parametern (`fmi_path`, `client_assertion`); nicht gelistete Agenten abgelehnt; Agent im Audit/Request-Log/`run_event`; vorher F3 gegen echten Tenant geklärt | Mock-Entra Agent-Flows, Auflösungs-Unit-Tests `agent > api-key` |
+
+**Umsetzung Stufe 1 (AIGW-153):**
+
+- Auswertung `aigw_mcp::grants` (`Access`, `role_of`, `explain_tool`) für Datenebene und
+  Admin-API; Tabelle §3.3 als Unit-Test, Bestandstests unverändert.
+- Eine `limit`-Freigabe sperrt den Server nur, wenn sie einen Ausschluss enthält, der auf jeden
+  Namen passt (`!*`, `!**`). Andere Grenzen ohne Überschneidung lassen den Server sichtbar, aber
+  ohne Tools (die Leere einer Glob-Menge ist nicht allgemein entscheidbar).
+- Die Warnung „vollständig außerhalb einer Obergrenze“ (§4) ist eine Näherung: Zwei Muster
+  gelten als überschneidend, wenn eines auf den Text des anderen passt. Im Zweifel wird nicht
+  gewarnt.
+- „Wirksam für …“ prüft die Tool-Namen aus `?tools=` (kommagetrennt, höchstens 100); die
+  Tool-Liste des Upstreams lädt der Endpunkt nicht selbst. `user`/`agent` folgen mit Stufe 3/5.
+- Rechte §4: Ändern oder Löschen verlangt das Schreibrecht für den bisherigen **und** den neuen
+  Stand (eine Org-Grenze lässt sich also nicht durch Umstellen auf `allow` entfernen).
+- Die Freigabeliste zeigt eingeschränkten Rollen globale Freigaben, Freigaben ihrer
+  Organisation und – wie bei den Keys (F193) – Freigaben teamloser Keys der Organisation.
 
 **Doku je Stufe:**
 

@@ -427,6 +427,7 @@ async fn random_change(store: &Store, keyring: &Keyring, rng: &mut Rng) {
                     }
                 };
                 let spec = McpGrantSpec {
+                    mode: Default::default(),
                     server: rng.name("s", 3),
                     subject,
                     tools: (0..rng.below(2)).map(|_| rng.name("tool", 3)).collect(),

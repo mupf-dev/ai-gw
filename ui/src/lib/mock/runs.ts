@@ -286,26 +286,77 @@ const POLICIES: Obj[] = [
   { name: 'block-shell', spec: { scope: { level: 'global' }, action: 'block-strip', tools: ['*shell*', '!*_readonly'], locked: true } },
 ];
 const BINDINGS: Obj[] = [{ name: 'crm-pii-tools', spec: { scope: { level: 'team', target: 'support' }, plugin: 'pii', order: 10, config: { action: 'mask', direction: 'both' }, mcp: { servers: ['crm', '!crm-test'], tools: ['get_*'] } } }];
+// AIGW-153: Freigaben auf allen Ebenen (global/Organisation/Team/Key, Modus allow bzw. limit).
 const GRANTS: Obj[] = [
+  { name: 'acme-github-ceiling', spec: { server: 'github', subject: { level: 'organization', target: 'acme' }, mode: 'limit', tools: ['get_*', 'list_*', 'search_*', 'create_issue'] } },
+  { name: 'ci-evals-github', spec: { server: 'github', subject: { level: 'api-key', target: 'ci-evals' }, tools: ['get_*', 'search_*'] } },
+  { name: 'everyone-jira', spec: { server: 'jira', subject: { level: 'global' }, tools: ['search_*', 'get_*', '!get_secret*'] } },
   { name: 'platform-github', spec: { server: 'github', subject: { level: 'team', target: 'platform' }, tools: [], requireRun: true } },
   { name: 'support-crm', spec: { server: 'crm', subject: { level: 'team', target: 'support' }, tools: ['get_*', 'search_*'] } },
 ];
+
+// Mini-Auswertung für „Wirksam für …“ (wie aigw-mcp grants.rs, nur für die Mock-Daten).
+const esc = (p: string) => p.replace(/[.+^$(){}|[\]\\]/g, '\\$&');
+const glob = (p: string, t: string) => new RegExp('^' + esc(p).replaceAll('*', '.*').replaceAll('?', '.') + '$').test(t);
+const KEY_TEAM: Record<string, string> = { 'ci-evals': 'platform', 'platform-gateway-probe': 'platform', 'support-bot-prod': 'support', 'support-bot-staging': 'support', 'data-notebooks': 'data', 'rag-indexer': 'data' };
+function effectiveMock(server: string, q: URLSearchParams): Obj {
+  const apiKey = q.get('apiKey') ?? '';
+  const team = KEY_TEAM[apiKey] ?? null;
+  const organization = 'acme';
+  const role = (s: Obj): string | null => {
+    const sub = s.subject as { level: string; target?: string };
+    const outer = s.mode === 'limit' ? 'limit' : 'grant';
+    if (sub.level === 'global') return outer;
+    if (sub.level === 'organization') return sub.target === organization ? outer : null;
+    if (sub.level === 'team') return team && sub.target === team ? outer : null;
+    if (sub.level === 'api-key') return sub.target === apiKey ? (team ? 'restrict' : 'grant') : null;
+    return null;
+  };
+  const rank: Record<string, number> = { global: 0, organization: 1, team: 2, 'api-key': 3 };
+  const applied = GRANTS.filter((g) => g.spec.server === server && role(g.spec))
+    .map((g) => ({ name: g.name, subject: g.spec.subject, mode: g.spec.mode ?? 'allow', role: role(g.spec), tools: g.spec.tools ?? [], requireRun: !!g.spec.requireRun }))
+    .sort((a, b) => rank[a.subject.level] - rank[b.subject.level] || a.name.localeCompare(b.name));
+  const admits = (g: Obj, t: string) => {
+    const pos = (g.tools as string[]).filter((x) => !x.startsWith('!'));
+    return !pos.length || pos.some((p) => glob(p, t));
+  };
+  const excludes = (g: Obj, t: string) => (g.tools as string[]).some((x) => x.startsWith('!') && glob(x.slice(1), t));
+  const blocked = applied.some((g) => g.role === 'limit' && g.tools.some((x: string) => /^!\*+$/.test(x)));
+  const serverAllowed = applied.some((g) => g.role === 'grant') && !blocked;
+  const tools = (q.get('tools') ?? '').split(',').map((t) => t.trim()).filter(Boolean).map((t) => {
+    const outside: string[] = [];
+    for (const r of ['limit', 'restrict'])
+      for (const lvl of [...new Set(applied.filter((g) => g.role === r).map((g) => g.subject.level))])
+        if (!applied.some((g) => g.role === r && g.subject.level === lvl && admits(g, t))) outside.push(`${r}:${lvl}`);
+    const by = (r: string) => applied.filter((g) => g.role === r && admits(g, t)).map((g) => g.name);
+    const excludedBy = applied.filter((g) => excludes(g, t)).map((g) => g.name);
+    return { name: t, allowed: serverAllowed && by('grant').length > 0 && !outside.length && !excludedBy.length, grantedBy: by('grant'), limitedBy: by('limit'), restrictedBy: by('restrict'), excludedBy, outside };
+  });
+  return { server, apiKey, organization, ...(team ? { team } : {}), serverAllowed, requireRun: applied.some((g) => g.requireRun), grants: applied, tools };
+}
 const KIND_OF: Record<string, string> = { 'tool-policies': 'ToolPolicy', 'plugin-bindings': 'PluginBinding', 'mcp-grants': 'McpGrant' };
 const LISTS: Record<string, Obj[]> = { 'tool-policies': POLICIES, 'plugin-bindings': BINDINGS, 'mcp-grants': GRANTS };
 const resObj = (kind: string, o: Obj, i: number): Obj => ({ id: `0190c0de-5555-7000-8000-${String(i + 1).padStart(12, '0')}`, apiVersion: 'aigw/v1', kind: KIND_OF[kind], metadata: { name: o.name, labels: {} }, spec: o.spec });
 
 /** Tool-Richtlinien (when/appliesTo), Plugin-Bindungen mit spec.mcp und MCP-Freigaben mit requireRun – nur lesen. */
-export function policyMock(method: string, parts: string[]): MockResult | null {
+export function policyMock(method: string, parts: string[], q?: URLSearchParams): MockResult | null {
   const list = LISTS[parts[0]];
   if (!list || method !== 'GET') return null;
-  if (!parts[1]) return { status: 200, body: { items: list.map((o, i) => resObj(parts[0], o, i)) } };
+  if (!parts[1]) {
+    // MCP-Freigaben: Filter Ebene/Modus/Server wie die Admin-API (AIGW-153).
+    const keep = (o: Obj) =>
+      parts[0] !== 'mcp-grants' ||
+      ((!q?.get('level') || o.spec.subject.level === q.get('level')) && (!q?.get('mode') || (o.spec.mode ?? 'allow') === q.get('mode')) && (!q?.get('server') || o.spec.server === q.get('server')));
+    return { status: 200, body: { items: list.map((o, i) => resObj(parts[0], o, i)).filter((o) => keep(o)) } };
+  }
   const i = list.findIndex((x) => x.name === parts[1]);
   return i < 0 ? null : { status: 200, body: resObj(parts[0], list[i], i), headers: { ETag: `"mock-${parts[0]}-${parts[1]}"` } };
 }
 
 /** MCP-Server (Liste, Einzelabruf mit ETag, Verbindungszustand); Schreiben bleibt im Mock gesperrt. */
-export function mcpMock(method: string, parts: string[]): MockResult | null {
+export function mcpMock(method: string, parts: string[], q: URLSearchParams = new URLSearchParams()): MockResult | null {
   if (method !== 'GET') return null;
+  if (parts[0] === 'mcp-servers' && parts[2] === 'effective') return MCP.some((m) => m.name === parts[1]) ? { status: 200, body: effectiveMock(parts[1], q) } : null;
   // Secrets nur als Namen (für die Auswahl im Server-Formular), ohne Werte.
   if (parts[0] === 'secrets' && !parts[1])
     return { status: 200, body: { items: [...new Set(MCP.map((m) => m.secret).filter(Boolean))].map((name, i) => ({ id: `0190c0de-4444-7000-8000-${String(i + 1).padStart(12, '0')}`, metadata: { name, labels: {} }, spec: { description: 'Token des MCP-Servers', fields: ['apiKey'] }, status: { keyId: 'mock' } })) } };

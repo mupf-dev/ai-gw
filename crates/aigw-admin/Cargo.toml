@@ -16,6 +16,8 @@ build = "build.rs"
 aigw-billing.workspace = true
 aigw-core.workspace = true
 aigw-jwt.workspace = true
+# Auswertung der MCP-Freigaben für „Wirksam für …“ (AIGW-153).
+aigw-mcp.workspace = true
 aigw-outbound.workspace = true
 aigw-plugins.workspace = true
 aigw-proxy.workspace = true
@@ -40,7 +42,6 @@ url.workspace = true
 utoipa.workspace = true
 
 [dev-dependencies]
-aigw-mcp.workspace = true
 sqlx.workspace = true
 tower.workspace = true
 

@@ -378,6 +378,7 @@ async fn run(store: Store) {
             ACTOR,
             meta("github-ci"),
             McpGrantSpec {
+                mode: Default::default(),
                 server: "github".into(),
                 subject: Scope {
                     level: ScopeLevel::ApiKey,

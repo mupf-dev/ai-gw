@@ -319,6 +319,7 @@ async fn run(store: Store) {
             ACTOR,
             ObjectMeta::named("g"),
             McpGrantSpec {
+                mode: Default::default(),
                 server: "gh".into(),
                 subject: Scope {
                     level: ScopeLevel::Team,

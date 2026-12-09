@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::resource::{JsonObject, McpGrantSpec, McpServerSpec, McpTransport, ScopeLevel};
+use crate::resource::{
+    JsonObject, McpGrantMode, McpGrantSpec, McpServerSpec, McpTransport, ScopeLevel,
+};
 use crate::upstream::UpstreamPolicy;
 
 /// Trenner zwischen Server- und Tool-Name im aggregierten Endpunkt (`<server>__<tool>`).
@@ -290,13 +292,38 @@ pub fn check_reference_fields<'a>(
     ))
 }
 
-/// Prüft eine MCP-Freigabe: Empfänger `team` oder `api-key`, gültige Tool-Muster.
+/// Prüft eine MCP-Freigabe (E37): Ebene `global` (ohne Ziel), `organization`, `team` oder
+/// `api-key` (mit Ziel); `mode: limit` nur auf `global`/`organization`/`team`; gültige
+/// Tool-Muster.
 pub fn validate_grant(spec: &McpGrantSpec) -> Result<(), String> {
-    if !matches!(spec.subject.level, ScopeLevel::Team | ScopeLevel::ApiKey) {
-        return Err("subject.level: nur `team` oder `api-key` erlaubt".into());
+    match spec.subject.level {
+        ScopeLevel::Global => {
+            if spec.subject.target.is_some() {
+                return Err(
+                    "subject.target: Ebene `global` hat kein Ziel (`target` weglassen)".into(),
+                );
+            }
+        }
+        ScopeLevel::Organization | ScopeLevel::Team | ScopeLevel::ApiKey => {
+            if spec.subject.target.as_deref().is_none_or(str::is_empty) {
+                return Err(format!(
+                    "subject.target: Name des Ziels fehlt (Ebene `{}`)",
+                    spec.subject.level.as_str()
+                ));
+            }
+        }
+        ScopeLevel::ModelGroup => {
+            return Err(
+                "subject.level: nur `global`, `organization`, `team` oder `api-key` erlaubt".into(),
+            );
+        }
     }
-    if spec.subject.target.as_deref().is_none_or(str::is_empty) {
-        return Err("subject.target: Name des Teams bzw. API-Keys fehlt".into());
+    if spec.mode == McpGrantMode::Limit && spec.subject.level == ScopeLevel::ApiKey {
+        return Err(
+            "mode: `limit` ist nur auf `global`, `organization` und `team` erlaubt – Key-Freigaben \
+             schränken ohnehin ein"
+                .into(),
+        );
     }
     if spec.tools.len() > MAX_GRANT_TOOLS {
         return Err(format!("tools: höchstens {MAX_GRANT_TOOLS} Einträge"));
@@ -346,6 +373,11 @@ impl ToolPattern {
             deny: true,
             glob: vec!['*'],
         }
+    }
+
+    /// Passt das Muster auf jeden Tool-Namen (nur `*`)?
+    pub fn matches_everything(&self) -> bool {
+        self.glob.iter().all(|c| *c == '*')
     }
 
     /// Passt das Muster auf `tool`?
@@ -554,6 +586,7 @@ mod tests {
                 level: ScopeLevel::Team,
                 target: Some("t".into()),
             },
+            mode: McpGrantMode::Allow,
             tools: vec!["get_*".into(), "!get_secret".into()],
             require_run: false,
         };
@@ -561,7 +594,28 @@ mod tests {
         g.tools.push("bad tool".into());
         assert!(validate_grant(&g).is_err());
         g.tools.pop();
+        // E37: Organisation und global sind erlaubt, Modellgruppe nicht.
         g.subject.level = ScopeLevel::Organization;
+        validate_grant(&g).unwrap();
+        g.subject.level = ScopeLevel::ModelGroup;
         assert!(validate_grant(&g).is_err());
+        g.subject = Scope::global();
+        validate_grant(&g).unwrap();
+        g.subject.target = Some("x".into());
+        assert!(validate_grant(&g).is_err(), "global ohne Ziel");
+        // `limit` nur auf global/organization/team.
+        g.subject = Scope::global();
+        g.mode = McpGrantMode::Limit;
+        validate_grant(&g).unwrap();
+        g.subject = Scope {
+            level: ScopeLevel::Team,
+            target: Some("t".into()),
+        };
+        validate_grant(&g).unwrap();
+        g.subject.level = ScopeLevel::ApiKey;
+        assert!(validate_grant(&g).unwrap_err().contains("limit"));
+        g.subject.level = ScopeLevel::Organization;
+        g.subject.target = None;
+        assert!(validate_grant(&g).is_err(), "Organisation braucht Ziel");
     }
 }

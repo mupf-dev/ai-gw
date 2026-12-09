@@ -322,6 +322,7 @@ fn grant(server: &str, level: ScopeLevel, target: &str, tools: &[&str]) -> Arc<M
     Arc::new(obj(
         &format!("{server}-{target}"),
         McpGrantSpec {
+            mode: Default::default(),
             server: server.into(),
             subject: Scope {
                 level,

@@ -151,6 +151,7 @@ fn grant(server: &str) -> Arc<McpGrant> {
     Arc::new(obj(
         &format!("{server}-grant"),
         McpGrantSpec {
+            mode: Default::default(),
             server: server.into(),
             subject: Scope {
                 level: ScopeLevel::ApiKey,

@@ -29,7 +29,7 @@ pub mod session;
 pub use builtin::{Builtins, CallCtx};
 pub use client::{ClientError, ServerEvent, ServerStatus};
 pub use gateway::{GatewayTask, McpGateway, ResolveError, ToolTarget, View};
-pub use grants::Access;
+pub use grants::{Access, Caller, GrantRole, ToolExplanation, role_of};
 pub use httpc::HttpClient;
 pub use jsonrpc::{Message, RequestId, RpcError};
 pub use session::{Scope, Session, SessionLimits, Sessions};

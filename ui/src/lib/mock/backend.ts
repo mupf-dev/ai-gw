@@ -879,9 +879,9 @@ export async function mockFetch(req: Request): Promise<Response> {
         parts[0] === 'approvals'
           ? approvalsMock(req.method, parts, url.searchParams, text)
           : parts[0].startsWith('mcp-servers') || parts[0] === 'secrets'
-            ? mcpMock(req.method, parts)
+            ? mcpMock(req.method, parts, url.searchParams)
             : ['tool-policies', 'plugin-bindings', 'mcp-grants'].includes(parts[0])
-              ? policyMock(req.method, parts)
+              ? policyMock(req.method, parts, url.searchParams)
               : runsMock(req.method, parts, url.searchParams, text);
       if (r) {
         if (r.text !== undefined) return new Response(r.text, { status: r.status, headers: { 'Content-Type': r.type ?? 'text/plain' } });

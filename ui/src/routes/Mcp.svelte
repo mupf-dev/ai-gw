@@ -6,9 +6,12 @@
   // AIGW-52: Registrieren/Bearbeiten/Löschen von Servern (Transport, URL, Anmeldung nur als Verweis auf ein Secret
   // bzw. Anbieter-Zugangsdaten, Einstellungen) und Freigaben (Team/Key, Tool-Muster mit `!`-Ausschluss).
   // Schreiben: Server = globaler Admin (Katalog), Freigaben im Bereich des Teams (Server prüft, 403).
+  // AIGW-153 (E37): Freigaben auf den Ebenen global/Organisation/Team/Key mit Modus allow (erteilt) bzw. limit
+  // (Obergrenze); Tabelle mit Herkunft (Ebene, Ziel, Modus) und Filtern, Reiter „Wirksam für …“ (Erklärkette je Tool).
   import { DropdownMenu, Tabs } from 'bits-ui';
+  import { untrack } from 'svelte';
   import { listPage } from '../lib/api/client';
-  import { credentials, mcpGrants, mcpServers, mcpStatus, NAME_HINT, NAME_RE, secrets, type McpGrant, type McpServer, type S } from '../lib/api/resources';
+  import { credentials, mcpEffective, mcpGrants, mcpServers, mcpStatus, NAME_HINT, NAME_RE, secrets, type McpEffective, type McpGrant, type McpServer, type S } from '../lib/api/resources';
   import AsyncState from '../lib/admin/AsyncState.svelte';
   import ConfirmDialog from '../lib/admin/ConfirmDialog.svelte';
   import { formErrorOf, handleError, Loader, splitList } from '../lib/admin/errors.svelte';
@@ -31,7 +34,23 @@
 
   let tab = $state('servers');
   const list = new Paged<McpServer>((q, l, c) => listPage(mcpServers.path, q, l, c));
-  const grants = new Paged<McpGrant>((q, l, c) => listPage(mcpGrants.path, q, l, c));
+  // Filter der Freigaben (AIGW-153): Ebene und Modus gehen als Query an den Server.
+  let gLevelFilter = $state('');
+  let gModeFilter = $state('');
+  const grants = new Paged<McpGrant>(
+    (q, l, c) => listPage(mcpGrants.path, q, l, c),
+    () => ({ level: gLevelFilter || undefined, mode: gModeFilter || undefined }),
+  );
+  let gFirst = true;
+  $effect(() => {
+    void gLevelFilter;
+    void gModeFilter;
+    if (gFirst) {
+      gFirst = false;
+      return;
+    }
+    untrack(() => void grants.first());
+  });
   const status = new Loader(() => mcpStatus());
   const stateOf = (n: string) => status.data?.items.find((s) => s.name === n);
   const TONE: Record<S['McpConnectionState'], 'success' | 'danger' | 'neutral' | 'info'> = { up: 'success', down: 'danger', idle: 'info', disabled: 'neutral' };
@@ -256,7 +275,23 @@
   }
 
   // ------------------------------------------------------------ Freigabe-Formular
-  const blankGrant = () => ({ name: '', server: '', level: 'team' as 'team' | 'api-key', target: '', tools: '', requireRun: false });
+  type GrantLevel = 'global' | 'organization' | 'team' | 'api-key';
+  type GrantMode = S['McpGrantMode'];
+  const GRANT_LEVELS: { value: GrantLevel; label: string }[] = [
+    { value: 'global', label: 'Global (alle Keys)' },
+    { value: 'organization', label: 'Organisation' },
+    { value: 'team', label: 'Team' },
+    { value: 'api-key', label: 'API-Key (innerhalb der Team-Freigabe)' },
+  ];
+  const LEVEL_LABEL: Record<string, string> = { global: 'Global', organization: 'Organisation', team: 'Team', 'api-key': 'Key' };
+  const GRANT_MODES: { value: GrantMode; label: string }[] = [
+    { value: 'allow', label: 'Erteilen (allow) – Freigaben der Ebenen werden vereinigt' },
+    { value: 'limit', label: 'Obergrenze (limit) – begrenzt diese Ebene und alles darunter' },
+  ];
+  const ROLE_LABEL: Record<S['McpGrantRole'], string> = { grant: 'erteilt', limit: 'Obergrenze', restrict: 'schränkt ein' };
+  const ROLE_TONE: Record<S['McpGrantRole'], 'success' | 'warning' | 'info'> = { grant: 'success', limit: 'warning', restrict: 'info' };
+  const blankGrant = () => ({ name: '', server: '', level: 'team' as GrantLevel, mode: 'allow' as GrantMode, target: '', tools: '', requireRun: false });
+  const targetLabel = (l: GrantLevel) => (l === 'organization' ? 'Organisation' : l === 'team' ? 'Team' : 'API-Key');
   let gf = $state(blankGrant());
   let gOpen = $state(false);
   let gEdit = $state<string | null>(null);
@@ -288,7 +323,8 @@
       const s = r.data.spec;
       gEtag = r.etag;
       gLoaded = r.data;
-      gf = { name, server: s.server, level: s.subject.level === 'api-key' ? 'api-key' : 'team', target: s.subject.target ?? '', tools: (s.tools ?? []).join('\n'), requireRun: !!s.requireRun };
+      const level: GrantLevel = (['global', 'organization', 'team', 'api-key'] as string[]).includes(s.subject.level) ? (s.subject.level as GrantLevel) : 'team';
+      gf = { name, server: s.server, level, mode: s.mode ?? 'allow', target: s.subject.target ?? '', tools: (s.tools ?? []).join('\n'), requireRun: !!s.requireRun };
     } catch (e) {
       handleError(e, { action: 'Freigabe laden' });
       gOpen = false;
@@ -296,7 +332,7 @@
       gLoading = false;
     }
   }
-  const GRANT_FIELDS: Record<string, string> = { 'metadata.name': 'name', server: 'server', 'subject.target': 'target', 'subject.level': 'target', tools: 'tools' };
+  const GRANT_FIELDS: Record<string, string> = { 'metadata.name': 'name', server: 'server', 'subject.target': 'target', 'subject.level': 'target', mode: 'mode', tools: 'tools' };
   function grantField(field: string, message: string): boolean {
     const k = GRANT_FIELDS[field];
     if (!k) return false;
@@ -307,7 +343,7 @@
     const e: Record<string, string> = {};
     if (!gEdit && !NAME_RE.test(gf.name)) e.name = 'Ungültiger Name.';
     if (!gf.server) e.server = 'Server wählen.';
-    if (!gf.target.trim()) e.target = gf.level === 'team' ? 'Team angeben.' : 'API-Key angeben.';
+    if (gf.level !== 'global' && !gf.target.trim()) e.target = `${targetLabel(gf.level)} angeben.`;
     const tools = splitList(gf.tools);
     if (tools.some((t) => t.slice(1).includes('!'))) e.tools = '„!“ nur am Anfang eines Musters.';
     gErr = e;
@@ -315,13 +351,25 @@
     if (Object.keys(e).length) return;
     const name = gEdit ?? gf.name;
     // Geladene Spec übernehmen (AIGW-143): Felder außerhalb des Formulars bleiben erhalten.
-    const spec: S['McpGrantSpec'] = { ...(gLoaded?.spec ?? {}), server: gf.server, subject: { level: gf.level, target: gf.target.trim() }, tools, requireRun: gf.requireRun };
+    // Ebene global ohne Ziel; Key-Freigaben schränken immer ein (kein `limit`, E37).
+    const spec: S['McpGrantSpec'] = {
+      ...(gLoaded?.spec ?? {}),
+      server: gf.server,
+      subject: gf.level === 'global' ? { level: 'global' } : { level: gf.level, target: gf.target.trim() },
+      mode: gf.level === 'api-key' ? 'allow' : gf.mode,
+      tools,
+      requireRun: gf.requireRun,
+    };
     gBusy = true;
     try {
-      if (gEdit) await mcpGrants.update(name, { metadata: { name, labels: gLoaded?.metadata.labels ?? {} }, spec }, gEtag);
-      else await mcpGrants.create({ metadata: { name }, spec });
+      const r = gEdit
+        ? await mcpGrants.update(name, { metadata: { name, labels: gLoaded?.metadata.labels ?? {} }, spec }, gEtag)
+        : await mcpGrants.create({ metadata: { name }, spec });
       gOpen = false;
-      toast('success', 'Freigabe gespeichert', name);
+      // Freigabe außerhalb einer Obergrenze: gespeichert, aber mit Hinweis (E37/§4).
+      const warnings = r.data.warnings ?? [];
+      if (warnings.length) toast('warning', 'Freigabe gespeichert – Hinweis', warnings.join(' '));
+      else toast('success', 'Freigabe gespeichert', name);
       void grants.reload();
     } catch (err) {
       handleError(err, { action: 'Freigabe speichern', form: (m) => (gError = m), reload: () => gEdit && openGrant(gEdit), field: grantField });
@@ -347,8 +395,49 @@
     }
   }
 
-  const grantWritable = (g: McpGrant) =>
-    g.spec.subject.level === 'team' ? canWrite({ kind: 'team', organization: orgOfTeam(g.spec.subject.target) ?? '', team: g.spec.subject.target ?? '' }) : canWriteSomething();
+  // Rechte je Ebene (Konzept 20 §4): global = globaler Admin, Organisation allow = Org-Admin, Organisation limit =
+  // nur globaler Admin, Team = Org-Admin, Key = wie der Key (Server prüft, 403).
+  const grantWritable = (g: McpGrant) => {
+    const s = g.spec.subject;
+    if (s.level === 'global') return canWrite({ kind: 'catalog' });
+    if (s.level === 'organization') return g.spec.mode === 'limit' ? canWrite({ kind: 'global' }) : canWrite({ kind: 'in-organization', organization: s.target ?? '' });
+    if (s.level === 'team') return canWrite({ kind: 'team', organization: orgOfTeam(s.target) ?? '', team: s.target ?? '' });
+    return canWriteSomething();
+  };
+
+  // ------------------------------------------------------------ Wirksam für … (AIGW-153)
+  const ef = $state({ server: '', apiKey: '', tools: '' });
+  let eff = $state<McpEffective | null>(null);
+  let effBusy = $state(false);
+  let effError = $state<string | null>(null);
+  function openEffective() {
+    void loadRefs();
+    if (!serverNames.length)
+      mcpServers
+        .list()
+        .then((l) => (serverNames = l.map((s) => s.metadata.name)))
+        .catch(() => {});
+  }
+  $effect(() => {
+    if (tab === 'effective') untrack(openEffective);
+  });
+  async function runEffective() {
+    effError = null;
+    if (!ef.server || !ef.apiKey.trim()) {
+      effError = 'Server und API-Key wählen.';
+      return;
+    }
+    effBusy = true;
+    try {
+      eff = await mcpEffective(ef.server, ef.apiKey.trim(), splitList(ef.tools.replaceAll(',', '\n')).join(','));
+    } catch (e) {
+      eff = null;
+      effError = formErrorOf(e, 'Auswertung');
+    } finally {
+      effBusy = false;
+    }
+  }
+  const subjectText = (s: S['Scope']) => (s.level === 'global' ? 'Global' : `${LEVEL_LABEL[s.level] ?? s.level} · ${s.target ?? ''}`);
 
   const columns: Column<McpServer>[] = [
     { id: 'name', label: 'Server', cell: nameCell },
@@ -421,7 +510,12 @@
   <span class="block font-mono text-sm font-medium">{g.metadata.name}</span>
   <span class="block font-mono text-xs text-fg-muted">Server {g.spec.server}</span>
 {/snippet}
-{#snippet subjectCell(g: McpGrant)}<span class="text-sm">{g.spec.subject.level === 'team' ? 'Team' : 'Key'} · <span class="font-mono">{g.spec.subject.target}</span></span>{/snippet}
+{#snippet subjectCell(g: McpGrant)}
+  <span class="flex flex-wrap items-center gap-1.5 text-sm" data-testid="mcp-grant-subject">
+    <span>{LEVEL_LABEL[g.spec.subject.level] ?? g.spec.subject.level}{#if g.spec.subject.target} · <span class="font-mono">{g.spec.subject.target}</span>{/if}</span>
+    {#if g.spec.mode === 'limit'}<Badge tone="warning" icon="lock">Obergrenze</Badge>{:else}<Badge tone="success">erteilt</Badge>{/if}
+  </span>
+{/snippet}
 {#snippet toolsCell(g: McpGrant)}
   <span class="flex flex-wrap gap-1">
     {#each g.spec.tools ?? [] as t (t)}<Badge tone={t.startsWith('!') ? 'danger' : 'outline'} mono>{t}</Badge>{:else}<Badge tone="info">alle Tools</Badge>{/each}
@@ -456,6 +550,7 @@
   <Tabs.List class={cx(tabsList, 'mb-4')}>
     <Tabs.Trigger value="servers" class={tabsTrigger} data-testid="tab-servers">Server</Tabs.Trigger>
     <Tabs.Trigger value="grants" class={tabsTrigger} data-testid="tab-grants">Freigaben</Tabs.Trigger>
+    <Tabs.Trigger value="effective" class={tabsTrigger} data-testid="tab-effective">Wirksam für …</Tabs.Trigger>
   </Tabs.List>
   <Tabs.Content value="servers">
     <Card flush>
@@ -469,15 +564,92 @@
     </Card>
   </Tabs.Content>
   <Tabs.Content value="grants">
+    <p class="mb-3 max-w-3xl text-sm text-fg-muted">Erteilte Freigaben auf Global, Organisation und Team wirken zusammen (Vereinigung); Obergrenzen begrenzen ihre Ebene und alles darunter; Key-Freigaben schränken ein. Ausschlüsse („!muster“) gelten immer.</p>
     <Card flush>
       <AsyncState loader={grants}>
         {#snippet children(rows)}
-          <DataTable {rows} columns={grantColumns} server={grants} key={(g) => g.metadata.name} caption="MCP-Freigaben" search={() => ''} searchPlaceholder="Name …" testid="mcp-grants-table">
+          <DataTable {rows} columns={grantColumns} server={grants} key={(g) => g.metadata.name} caption="MCP-Freigaben" search={() => ''} searchPlaceholder="Name …" testid="mcp-grants-table" resetFilters={() => ((gLevelFilter = ''), (gModeFilter = ''))}>
+            {#snippet toolbar()}
+              <div class="w-44"><Select size="sm" label="Ebene" bind:value={gLevelFilter} items={[{ value: '', label: 'Alle Ebenen' }, ...GRANT_LEVELS.map((l) => ({ value: l.value, label: LEVEL_LABEL[l.value] }))]} /></div>
+              <div class="w-44"><Select size="sm" label="Modus" bind:value={gModeFilter} items={[{ value: '', label: 'Alle Modi' }, { value: 'allow', label: 'erteilt' }, { value: 'limit', label: 'Obergrenze' }]} /></div>
+            {/snippet}
             {#snippet empty()}<EmptyState icon="key" title="Noch keine Freigaben" text="Ohne Freigabe sieht kein Team und kein Key Tools eines MCP-Servers." />{/snippet}
           </DataTable>
         {/snippet}
       </AsyncState>
     </Card>
+  </Tabs.Content>
+  <Tabs.Content value="effective">
+    <Card>
+      <form
+        class="grid gap-3 sm:grid-cols-3"
+        onsubmit={(e) => {
+          e.preventDefault();
+          void runEffective();
+        }}
+        data-testid="mcp-effective-form"
+      >
+        <Field label="Server" required>
+          {#snippet children({ id })}<Select {id} bind:value={ef.server} items={serverNames.map((s) => ({ value: s, label: s }))} />{/snippet}
+        </Field>
+        <Field label="API-Key" required>
+          {#snippet children({ id })}<Input {id} bind:value={ef.apiKey} list="effective-keys" autocomplete="off" />{/snippet}
+        </Field>
+        <Field label="Tools prüfen" optional hint="Tool-Namen beim Upstream, durch Komma getrennt">
+          {#snippet children({ id })}<Input {id} bind:value={ef.tools} autocomplete="off" placeholder="search_code, delete_repo" />{/snippet}
+        </Field>
+        <datalist id="effective-keys">{#each refs.keys as k (k)}<option value={k}></option>{/each}</datalist>
+        <div class="flex items-center gap-3 sm:col-span-3">
+          <Button type="submit" variant="primary" icon="search" loading={effBusy} data-testid="mcp-effective-run">Auswerten</Button>
+          {#if effError}<span class="text-sm text-danger-fg" role="alert">{effError}</span>{/if}
+        </div>
+      </form>
+    </Card>
+    {#if eff}
+      <div class="mt-4 grid gap-4" data-testid="mcp-effective-result">
+        <p class="flex flex-wrap items-center gap-2 text-sm">
+          <span class="font-mono">{eff.apiKey}</span>
+          <span class="text-fg-muted">(Organisation {eff.organization}{eff.team ? `, Team ${eff.team}` : ', ohne Team'})</span>
+          {#if eff.serverAllowed}<Badge tone="success" dot>Server freigegeben</Badge>{:else}<Badge tone="danger" dot>Server nicht freigegeben</Badge>{/if}
+          {#if eff.requireRun}<Badge tone="warning" icon="lock">nur mit Laufkennung</Badge>{/if}
+        </p>
+        <Card flush>
+          <table class="w-full text-sm" data-testid="mcp-effective-grants">
+            <caption class="sr-only">Anwendbare Freigaben</caption>
+            <thead class="text-left text-xs text-fg-muted">
+              <tr><th class="px-4 py-2 font-medium">Freigabe</th><th class="px-4 py-2 font-medium">Herkunft</th><th class="px-4 py-2 font-medium">Rolle</th><th class="px-4 py-2 font-medium">Tools</th></tr>
+            </thead>
+            <tbody>
+              {#each eff.grants as g (g.name)}
+                <tr class="border-t border-border">
+                  <td class="px-4 py-2 font-mono">{g.name}</td>
+                  <td class="px-4 py-2">{subjectText(g.subject)}</td>
+                  <td class="px-4 py-2"><Badge tone={ROLE_TONE[g.role]}>{ROLE_LABEL[g.role]}</Badge></td>
+                  <td class="px-4 py-2"><span class="flex flex-wrap gap-1">{#each g.tools as t (t)}<Badge tone={t.startsWith('!') ? 'danger' : 'outline'} mono>{t}</Badge>{:else}<Badge tone="info">alle Tools</Badge>{/each}</span></td>
+                </tr>
+              {:else}
+                <tr><td colspan="4" class="px-4 py-3 text-fg-muted">Keine anwendbare Freigabe – der Key sieht den Server nicht.</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        </Card>
+        {#if eff.tools.length}
+          <Card flush>
+            <ul class="divide-y divide-border text-sm" data-testid="mcp-effective-tools">
+              {#each eff.tools as t (t.name)}
+                <li class="flex flex-wrap items-center gap-2 px-4 py-2">
+                  <span class="font-mono">{t.name}</span>
+                  {#if t.allowed}<Badge tone="success">erlaubt</Badge>{:else}<Badge tone="danger">nicht erlaubt</Badge>{/if}
+                  <span class="text-xs text-fg-muted">
+                    {#if t.grantedBy.length}erteilt durch {t.grantedBy.join(', ')}{:else}keine Erteilung{/if}{#if t.limitedBy.length}; begrenzt durch {t.limitedBy.join(', ')}{/if}{#if t.restrictedBy.length}; Key-Freigabe {t.restrictedBy.join(', ')}{/if}{#if t.excludedBy.length}; ausgeschlossen durch {t.excludedBy.join(', ')}{/if}{#if t.outside.length}; außerhalb: {t.outside.map((o) => (o.startsWith('limit:') ? `Obergrenze ${LEVEL_LABEL[o.slice(6)] ?? o.slice(6)}` : 'Key-Freigabe')).join(', ')}{/if}
+                  </span>
+                </li>
+              {/each}
+            </ul>
+          </Card>
+        {/if}
+      </div>
+    {/if}
   </Tabs.Content>
 </Tabs.Root>
 
@@ -590,12 +762,19 @@
     {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={gf.server} items={serverNames.map((s) => ({ value: s, label: s }))} {describedby} {invalid} />{/snippet}
   </Field>
   <Field label="Für">
-    {#snippet children({ id })}<Select {id} bind:value={gf.level} items={[{ value: 'team', label: 'Team' }, { value: 'api-key', label: 'API-Key (innerhalb der Team-Freigabe)' }]} />{/snippet}
+    {#snippet children({ id })}<Select {id} bind:value={gf.level} items={GRANT_LEVELS} />{/snippet}
   </Field>
-  <Field label={gf.level === 'team' ? 'Team' : 'API-Key'} required error={gErr.target} class="sm:col-span-2">
-    {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={gf.target} list="grant-targets" aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
-  </Field>
-  <datalist id="grant-targets">{#each gf.level === 'team' ? catalog.teams.map((t) => t.metadata.name) : refs.keys as t (t)}<option value={t}></option>{/each}</datalist>
+  {#if gf.level !== 'api-key'}
+    <Field label="Modus" error={gErr.mode} hint={gf.level === 'organization' && gf.mode === 'limit' ? 'Obergrenzen einer Organisation setzt nur der globale Admin.' : undefined} class="sm:col-span-2">
+      {#snippet children({ id, describedby })}<Select {id} {describedby} bind:value={gf.mode} items={GRANT_MODES} />{/snippet}
+    </Field>
+  {/if}
+  {#if gf.level !== 'global'}
+    <Field label={targetLabel(gf.level)} required error={gErr.target} class="sm:col-span-2">
+      {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={gf.target} list="grant-targets" aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
+    </Field>
+  {/if}
+  <datalist id="grant-targets">{#each gf.level === 'team' ? catalog.teams.map((t) => t.metadata.name) : gf.level === 'organization' ? catalog.orgs.map((o) => o.metadata.name) : refs.keys as t (t)}<option value={t}></option>{/each}</datalist>
   <Field label="Tools" optional hint="Glob-Muster je Zeile (* und ?), „!muster“ schließt aus; leer = alle Tools" error={gErr.tools} class="sm:col-span-2">
     {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-20 font-mono']} bind:value={gf.tools} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false" placeholder={'search_*\n!delete_*'}></textarea>{/snippet}
   </Field>

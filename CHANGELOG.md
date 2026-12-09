@@ -7,6 +7,27 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **MCP-Freigaben auf allen Ebenen** (AIGW-153, Stufe 1 aus Konzept 20, E37): `McpGrant` auf
+  `global` (ohne `target`), `organization`, `team` und `api-key`; neues Feld `mode: allow|limit`.
+  `allow` erteilt (global, Organisation und Team werden vereinigt), `limit` ist eine Obergrenze
+  für die eigene Ebene und alles darunter, Key-Freigaben schränken ein, Ausschlüsse gewinnen
+  immer. Rechte je Ebene: global und Organisations-Grenzen nur globaler `admin`,
+  Organisations-Freigaben auch `org-admin`. Freigaben außerhalb einer Obergrenze werden mit
+  `warnings` gespeichert. Admin-API-Filter `level`, `organization`, `mode`; neuer Endpunkt
+  `GET /admin/api/v1/mcp-servers/{name}/effective?apiKey=&tools=` („Wirksam für …“: Herkunft je
+  Freigabe, Begründung je Tool). GitOps/Export mit allen Ebenen (`mode: allow` wird nicht
+  exportiert). Admin-UI: Ebene und Modus im Freigabe-Formular, Herkunft und Filter in der
+  Tabelle, Reiter „Wirksam für …“.
+
+### Geändert
+
+- Migration 0022 (SQLite und Postgres): `mcp_grant.subject_id` darf für `global` leer sein,
+  Prüfungen auf Ebene und Modus, Spalte `mode` (Bestand = `allow`, Verhalten unverändert), Index
+  (Server, Ebene, Ziel). Die Freigabeliste zeigt eingeschränkten Rollen zusätzlich globale und
+  Organisations-Freigaben sowie Freigaben teamloser Keys ihrer Organisation.
+
 ## [0.5.0] – 2026-12-09
 
 ### Hinzugefügt

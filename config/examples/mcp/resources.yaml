@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 mupf-dev
 # SPDX-License-Identifier: FSL-1.1-ALv2
 #
-# MCP-Server hinter dem Gateway und Freigaben je Team (Werkzeug-Muster, ! = ausschließen).
+# MCP-Server hinter dem Gateway und Freigaben (Werkzeug-Muster, ! = ausschließen) auf den Ebenen
+# global, Organisation, Team und Key; `mode: limit` setzt eine Obergrenze (AIGW-153, E37).
 # Benötigt AIGW_SECRET_GITHUB_MCP_TOKEN.
 ---
 apiVersion: aigw/v1alpha1
@@ -40,3 +41,22 @@ spec:
   server: github
   subject: {level: team, target: platform}
   tools: ["get_*", "search_*", "!get_secret*"]
+---
+# Standard für alle Keys: Suche im GitHub-Server (erteilt, wird mit Team-Freigaben vereinigt).
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: everyone-github-search}
+spec:
+  server: github
+  subject: {level: global}
+  tools: ["search_*"]
+---
+# Obergrenze für alle Teams und Keys der Organisation acme (setzt nur der globale admin).
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: acme-github-ceiling}
+spec:
+  server: github
+  subject: {level: organization, target: acme}
+  mode: limit
+  tools: ["get_*", "search_*", "create_issue"]

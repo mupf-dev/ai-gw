@@ -113,7 +113,8 @@ kind: McpGrant
 metadata: {name: platform-github}
 spec:
   server: github
-  subject: {level: team, target: platform}     # team | api-key (global/organization: Konzept 20)
+  subject: {level: team, target: platform}     # global | organization | team | api-key (AIGW-153)
+  mode: allow                                   # allow (Standard) | limit – E37, Konzept 20 §3
   tools: ["get_*", "search_*", "!get_secret*"]  # leer = alle
 ```
 
@@ -121,6 +122,10 @@ spec:
 - `tools`: Glob-Muster (`*`, `?`) auf den Tool-Namen beim Upstream; `!muster` schließt aus.
   Leere Liste bzw. nur Ausschlüsse = alle übrigen Tools.
 - Freigaben derselben Ebene werden vereinigt.
+- **Ebenen und Modus (AIGW-153, E37):** `allow`-Freigaben auf `global`, `organization` und
+  `team` werden vereinigt; `limit` begrenzt die eigene Ebene und alles darunter; Regeln,
+  Rechte und Beispieltabelle in [20-mcp-upstream-anmeldung.md](20-mcp-upstream-anmeldung.md)
+  §3/§4. Ohne solche Freigaben gilt unverändert:
 - **Team als Obergrenze** (wie Modellfreigaben): Gehört der Key zu einem Team, braucht es eine
   Team-Freigabe für den Server; Key-Freigaben schränken innerhalb davon weiter ein. Keys ohne
   Team brauchen eine Key-Freigabe. So kann ein Team-Admin (schreibt Key-Freigaben in seinem

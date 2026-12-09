@@ -541,6 +541,7 @@ impl Resource for McpGrantSpec {
             ),
             ("subject_level", Col::text(self.subject.level.as_str())),
             ("subject_id", scope_ref(&self.subject)?),
+            ("mode", Col::text(self.mode.as_str())),
             ("tools", Col::json(&self.tools)?),
             ("require_run", Col::bool(self.require_run)),
         ])
@@ -550,15 +551,30 @@ impl Resource for McpGrantSpec {
         Ok(Self {
             server: row.ref_name("mcp_server_id")?.unwrap_or_default(),
             subject: scope_from_row(row, "subject_level", "subject_id")?,
+            mode: {
+                let m = row.text("mode")?;
+                aigw_core::resource::McpGrantMode::parse(&m)
+                    .ok_or_else(|| StoreError::Corrupt(format!("unbekannter Modus {m:?}")))?
+            },
             tools: row.json("tools")?,
             require_run: row.bool("require_run")?,
         })
     }
 
     fn validate(&self) -> Result<(), StoreError> {
-        if !matches!(self.subject.level, ScopeLevel::Team | ScopeLevel::ApiKey) {
+        // E37: global/organization/team/api-key; `limit` nicht auf `api-key`. Die Tool-Muster
+        // prüfen Admin-API und GitOps (`aigw_core::mcp::validate_grant`).
+        if self.subject.level == ScopeLevel::ModelGroup {
             return Err(StoreError::Invalid(
-                "MCP-Freigaben gelten nur für `team` oder `api-key`".into(),
+                "MCP-Freigaben gelten nur für `global`, `organization`, `team` oder `api-key`"
+                    .into(),
+            ));
+        }
+        if self.mode == aigw_core::resource::McpGrantMode::Limit
+            && self.subject.level == ScopeLevel::ApiKey
+        {
+            return Err(StoreError::Invalid(
+                "mode: `limit` ist nur auf `global`, `organization` und `team` erlaubt".into(),
             ));
         }
         scope_ref(&self.subject).map(drop)

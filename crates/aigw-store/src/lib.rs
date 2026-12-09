@@ -264,6 +264,11 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         "startup_overrides",
         include_str!("../migrations/sqlite/0021_startup_overrides.sql"),
     ),
+    (
+        22,
+        "mcp_grant_levels",
+        include_str!("../migrations/sqlite/0022_mcp_grant_levels.sql"),
+    ),
 ];
 
 /// Migrationssatz für Postgres (`migrations/postgres/`), gleiche Versionen wie SQLite.
@@ -373,16 +378,27 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         "startup_overrides",
         include_str!("../migrations/postgres/0021_startup_overrides.sql"),
     ),
+    (
+        22,
+        "mcp_grant_levels",
+        include_str!("../migrations/postgres/0022_mcp_grant_levels.sql"),
+    ),
 ];
 
 /// Eingebettete Migrationen des Backends.
 pub fn migrator(backend: Backend) -> Migrator {
+    migrator_until(backend, i64::MAX)
+}
+
+/// Eingebettete Migrationen des Backends bis einschließlich `max_version`.
+fn migrator_until(backend: Backend, max_version: i64) -> Migrator {
     let set = match backend {
         Backend::Sqlite => SQLITE_MIGRATIONS,
         Backend::Postgres => POSTGRES_MIGRATIONS,
     };
     Migrator::with_migrations(
         set.iter()
+            .filter(|(v, _, _)| *v <= max_version)
             .map(|(v, name, sql)| {
                 Migration::new(
                     *v,
@@ -481,6 +497,18 @@ impl Store {
     /// Wendet ausstehende Migrationen an (Satz des jeweiligen Backends).
     pub async fn migrate(&self) -> Result<(), StoreError> {
         let m = migrator(self.backend());
+        match &self.pool {
+            Pool::Sqlite(p) => m.run(p).await,
+            Pool::Postgres(p) => m.run(p).await,
+        }
+        .map_err(migrate_error)
+    }
+
+    /// Wendet nur die Migrationen bis einschließlich `version` an (Migrationstests mit
+    /// Bestandsdaten, AIGW-153). Im Betrieb immer [`Store::migrate`] verwenden.
+    #[doc(hidden)]
+    pub async fn migrate_until(&self, version: i64) -> Result<(), StoreError> {
+        let m = migrator_until(self.backend(), version);
         match &self.pool {
             Pool::Sqlite(p) => m.run(p).await,
             Pool::Postgres(p) => m.run(p).await,

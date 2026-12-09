@@ -211,7 +211,13 @@ export const pluginBindingsRes = resource<PluginBinding, S['PluginBindingInput']
 // ------------------------------------------------------------------ AIGW-52: Editoren (Plugins, MCP-Freigaben)
 
 export type McpGrant = S['McpGrant'];
-export const mcpGrants = resource<McpGrant, S['McpGrantInput'], { q?: string; server?: string; team?: string; apiKey?: string }>('mcp-grants');
+export const mcpGrants = resource<McpGrant, S['McpGrantInput'], { q?: string; server?: string; level?: string; organization?: string; team?: string; apiKey?: string; mode?: string }>(
+  'mcp-grants',
+);
+export type McpEffective = S['McpEffective'];
+/** „Wirksam für …“ (AIGW-153): anwendbare Freigaben eines Servers für einen API-Key, Entscheidung je Tool. */
+export const mcpEffective = (server: string, apiKey: string, tools?: string) =>
+  unwrap<McpEffective>(api.GET('/admin/api/v1/mcp-servers/{name}/effective', { params: { path: { name: server }, query: { apiKey, tools: tools || undefined } } }));
 
 // ------------------------------------------------------------------ Tools (AIGW-87)
 

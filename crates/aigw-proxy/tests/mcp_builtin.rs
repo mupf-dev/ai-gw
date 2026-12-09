@@ -152,6 +152,7 @@ fn grant(target: &str, tools: &[&str]) -> Arc<McpGrant> {
     Arc::new(obj(
         &format!("aigw-{target}"),
         McpGrantSpec {
+            mode: Default::default(),
             server: BUILTIN_SERVER.into(),
             subject: Scope {
                 level: ScopeLevel::ApiKey,

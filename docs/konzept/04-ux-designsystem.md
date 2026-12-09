@@ -362,6 +362,17 @@ Argumente/Umgebung für stdio; unbekannte `settings` bleiben erhalten) und *Frei
 Tool-Muster mit `*`/`?` und `!`-Ausschluss). Schreibaktionen erscheinen nach RBAC (Server: globaler Admin; Freigaben im
 Bereich des Teams), entscheidend bleibt der Server.
 
+AIGW-153 (E37): Freigaben gibt es auf den Ebenen Global, Organisation, Team und Key, mit Modus *erteilt* (`allow`) bzw.
+*Obergrenze* (`limit`, nicht für Keys). Die Tabelle zeigt die Herkunft (Ebene · Ziel) mit Kennzeichen „erteilt“ bzw.
+„Obergrenze“ und filtert nach Ebene und Modus; das Formular blendet Ziel und Modus je Ebene ein und übernimmt beim
+Bearbeiten alle übrigen Felder. Speichert der Server mit `warnings` (Freigabe außerhalb einer Obergrenze), erscheint
+ein Hinweis-Toast. Der Reiter *Wirksam für …* wertet für Server und API-Key die anwendbaren Freigaben mit ihrer Rolle
+(erteilt, Obergrenze, schränkt ein) und je eingegebenem Tool die Entscheidung mit Begründung aus.
+
+| MCP-Freigaben auf allen Ebenen | Wirksam für … |
+|---|---|
+| ![](ux/echt-mcp-freigaben-ebenen-hell-desktop.png) | ![](ux/echt-mcp-wirksam-hell-desktop.png) |
+
 **Feldgenaue Fehler.** Die Admin-API stellt bei Validierungsfehlern das Feld der Meldung voran (`scope.target: …`,
 `url: …`, `settings.headers.x: …`, `tools: …`); `problemField` in `lib/admin/errors.svelte.ts` zerlegt das, und
 `handleError(…, { field })` zeigt die Meldung am betroffenen Feld statt im Formularkopf. Meldungen der Plugin-Registry
@@ -442,7 +453,7 @@ der Leerzustand nennt die Orte, an denen Budgets angelegt werden.
 | Guardrails & Plugins | `/guardrails` | Plugin-Bindungen je Ebene mit Steuerfeldern, wirksamem Fehlermodus, Formularen je Plugin, Testlauf und Kettenvorschau; Standard-Profile mit Diff und Anwenden | **echt** (AIGW-52, AIGW-86) |
 | Tools | `/tools` | Tool-Inventar (Name, Art, Herkunft/MCP-Server, Gateway-MCP, Client, Team/Key, Anfragen/Aufrufe/blockiert, zuletzt gesehen) mit Filtern (Status inkl. geändert/verdächtig, Herkunft, Client, Team), Badges „geändert“/„verdächtig“, Aktionen Freigeben/Sperren je Ebene (global, Organisation, Team, Key; entfernen oder ablehnen), Änderung bestätigen; Detail-Sheet mit Beschreibung, Schema, Hash-Verlauf, passenden Richtlinien; Reiter „Richtlinien“ (CRUD `ToolPolicy`) | **echt** (AIGW-87) |
 | Cache | `/cache` | Exakt/semantisch, Trefferquote, Ersparnis, TTL-Regeln, Vektorindex, gezieltes Leeren | geplant |
-| MCP-Server | `/mcp` | MCP-Server registrieren/bearbeiten (Anmeldung per Secret-Verweis), Verbindungszustand, Freigaben je Team/Key mit Tool-Mustern | **echt** (AIGW-52) |
+| MCP-Server | `/mcp` | MCP-Server registrieren/bearbeiten (Anmeldung per Secret-Verweis), Verbindungszustand, Freigaben je Ebene (global/Organisation/Team/Key, erteilt/Obergrenze) mit Tool-Mustern, „Wirksam für …“ | **echt** (AIGW-52, AIGW-153) |
 | Logs | `/logs` | Request-Explorer mit Filtern, Detail-Sheet (Versuche, Guardrails, Trace-Link, Payload) | **echt** (AIGW-77) |
 | Läufe | `/runs`, `/runs/{id}` | Agentenläufe: Suche (Auslöser-Bezug, Agent, Subjekt, Key), Filter Zustand/Flags/Zeitraum, Flags als Badges, Sperren und Not-Aus mit Bestätigung; Detail mit Zeitleiste (farbig nach Art, Filter, Sprung zum Log-Detail, Taint-Quellen, Export NDJSON/JSON) – Mock-Daten in `lib/mock/runs.ts` | **echt** (AIGW-139) |
 | Audit | `/audit` | Änderungsprotokoll mit Diff, Filter, NDJSON-Export, Kettenprüfung | **echt** (AIGW-77) |

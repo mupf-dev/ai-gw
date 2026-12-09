@@ -10,9 +10,10 @@
 //! `limit + 1` Zeilen, unabhängig von der Gesamtzahl.
 //!
 //! Geltungsbereich je Art: `Organization` (eigener Name), `Team` (Organisation bzw. Team),
-//! `ApiKey` (Team des Keys; Keys ohne Team über ihre Organisation, F193), `McpGrant` (Team bzw.
-//! Team des Keys). Alle anderen Arten sind entweder Katalog (der Aufrufer prüft das Leserecht
-//! vorher und übergibt `All`) oder global (`Within` liefert dann nichts).
+//! `ApiKey` (Team des Keys; Keys ohne Team über ihre Organisation, F193), `McpGrant` (`global`
+//! für alle, Organisation, Team bzw. Team des Keys bzw. Organisation des teamlosen Keys). Alle
+//! anderen Arten sind entweder Katalog (der Aufrufer prüft das Leserecht vorher und übergibt
+//! `All`) oder global (`Within` liefert dann nichts).
 
 use aigw_core::resource::{
     ApiKey, ApiKeySpec, Object, ProviderCredential, ResourceKind, ScopeLevel,
@@ -41,7 +42,7 @@ pub enum ListFilter {
     Credential(String),
     /// MCP-Server (Name): MCP-Freigaben.
     Server(String),
-    /// Subjekt einer MCP-Freigabe (Ebene `team`/`api-key` + Name).
+    /// Subjekt einer MCP-Freigabe (Ebene `organization`/`team`/`api-key` + Name).
     Subject(ScopeLevel, String),
     /// Anbieter (Wert der Spalte, bei Preisen `""` = alle Anbieter): Deployments,
     /// Zugangsdaten, Preise.
@@ -60,12 +61,14 @@ pub enum ListFilter {
     EffectiveAt(OffsetDateTime),
     /// Plugin-Art: Plugin-Bindungen.
     Plugin(String),
-    /// Ebene (`global`, `organization` …): Plugin-Bindungen, Tool-Richtlinien.
+    /// Ebene (`global`, `organization` …): Plugin-Bindungen, Tool-Richtlinien, MCP-Freigaben.
     Level(String),
     /// Ziel (Name, auf jeder Ebene): Plugin-Bindungen, Tool-Richtlinien.
     Target(String),
     /// Aktion (`allow`, `block-strip` …): Tool-Richtlinien.
     Action(String),
+    /// Modus (`allow`, `limit`): MCP-Freigaben (E37).
+    Mode(String),
 }
 
 /// Abfrage einer Listenseite.
@@ -179,10 +182,42 @@ fn scope_sql(kind: ResourceKind, scope: &AuditScope, q: &mut Q) -> Option<String
         ResourceKind::McpGrant => {
             let team = team_in_scope("t.subject_id", rules, q);
             let key = team_in_scope("k.team_id", rules, q);
+            // E37: `global` liest jede wirksame Rolle; `organization` jede Zuweisung, die die
+            // Organisation nennt (auch Team-Rollen mit Organisation, wie das Lesen der
+            // Organisation selbst); Keys ohne Team über ihre Organisation (F193).
+            let all_orgs: Vec<Val> = rules
+                .iter()
+                .filter_map(|r| r.organization.clone())
+                .map(Val::text)
+                .collect();
+            let org_only: Vec<Val> = rules
+                .iter()
+                .filter(|r| r.team.is_none())
+                .filter_map(|r| r.organization.clone())
+                .map(Val::text)
+                .collect();
+            let org = if all_orgs.is_empty() {
+                "1 = 0".to_owned()
+            } else {
+                format!(
+                    "t.subject_id IN (SELECT so.id FROM organization so WHERE so.name IN ({}))",
+                    q.list(all_orgs)
+                )
+            };
+            let teamless_key = if org_only.is_empty() {
+                "1 = 0".to_owned()
+            } else {
+                format!(
+                    "(k.team_id IS NULL AND k.organization_id IN (SELECT so.id FROM organization \
+                     so WHERE so.name IN ({})))",
+                    q.list(org_only)
+                )
+            };
             format!(
-                "((t.subject_level = 'team' AND {team}) OR (t.subject_level = 'api-key' AND \
+                "(t.subject_level = 'global' OR (t.subject_level = 'organization' AND {org}) OR \
+                 (t.subject_level = 'team' AND {team}) OR (t.subject_level = 'api-key' AND \
                  EXISTS (SELECT 1 FROM api_key k WHERE k.id = t.subject_id AND \
-                 k.team_id IS NOT NULL AND {key})))"
+                 ((k.team_id IS NOT NULL AND {key}) OR {teamless_key}))))"
             )
         }
         // Katalog: Leserecht prüft der Aufrufer; global: nur mit `All`.
@@ -233,6 +268,7 @@ fn filter_sql(kind: ResourceKind, f: &ListFilter, q: &mut Q) -> Result<String, S
         }
         ListFilter::Subject(level, name) if kind == K::McpGrant => {
             let target = match level {
+                ScopeLevel::Organization => K::Organization,
                 ScopeLevel::Team => K::Team,
                 ScopeLevel::ApiKey => K::ApiKey,
                 _ => return Err(na()),
@@ -281,6 +317,12 @@ fn filter_sql(kind: ResourceKind, f: &ListFilter, q: &mut Q) -> Result<String, S
             if matches!(kind, K::PluginBinding | K::ToolPolicy | K::EgressPolicy) =>
         {
             format!("t.level = {}", q.arg(Val::text(l.clone())))
+        }
+        ListFilter::Level(l) if kind == K::McpGrant => {
+            format!("t.subject_level = {}", q.arg(Val::text(l.clone())))
+        }
+        ListFilter::Mode(m) if kind == K::McpGrant => {
+            format!("t.mode = {}", q.arg(Val::text(m.clone())))
         }
         ListFilter::Target(name)
             if matches!(kind, K::PluginBinding | K::ToolPolicy | K::EgressPolicy) =>

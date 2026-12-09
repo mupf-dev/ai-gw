@@ -3,109 +3,239 @@
 
 //! Freigaben (`McpGrant`) eines API-Keys auswerten.
 //!
-//! Regeln (siehe `docs/konzept/15-mcp-gateway.md`):
-//! - **Standard: nichts.** Ohne passende Freigabe sieht ein Key keinen MCP-Server.
-//! - Freigaben derselben Ebene (Key bzw. Team) für denselben Server werden vereinigt; leere
-//!   `tools` heißt „alle Tools“.
-//! - Gehört der Key zu einem Team, ist die **Team-Freigabe die Obergrenze**: ohne
-//!   Team-Freigabe für den Server kein Zugriff; Key-Freigaben schränken innerhalb davon weiter
-//!   ein (wie Modellfreigaben von Key und Team). Keys ohne Team brauchen eine Key-Freigabe.
-//! - Ausschlüsse (`!muster`) aus **allen** anwendbaren Freigaben gelten immer (Ausschluss
-//!   gewinnt).
+//! Regeln (E37, `docs/konzept/20-mcp-upstream-anmeldung.md` §3.2, deterministisch):
+//! - **Standard: nichts.** Ohne erteilende Freigabe sieht ein Key keinen MCP-Server.
+//! - **Erteilung E:** Vereinigung aller `allow`-Freigaben auf `global`, `organization:O` und
+//!   `team:T`. Bei Keys **ohne Team** erteilen zusätzlich die Freigaben auf `api-key:K`
+//!   (bisheriges Verhalten). Ist E leer, ist der Server nicht freigegeben.
+//! - **Obergrenzen L:** Je Ebene mit `limit`-Freigaben deren Vereinigung; alle diese Ebenen
+//!   werden geschnitten.
+//! - **Innere Einschränkung I:** Für Keys **mit Team** schneidet die Vereinigung der Freigaben
+//!   auf `api-key:K` (die Team-Freigabe bleibt damit Obergrenze wie bisher).
+//! - **Ausschlüsse X:** `!muster` aus **allen** anwendbaren Freigaben (Ausschluss gewinnt).
+//! - Tool t erlaubt ⇔ t ∈ E ∩ L ∩ I und t ∉ X; leere `tools` bzw. nur Ausschlüsse heißt je
+//!   Freigabe „alle“. Eine `limit`-Freigabe mit `!*` sperrt den Server ganz.
+//!
+//! Ohne `global`-/`organization`-/`limit`-Freigaben ist das Ergebnis identisch mit der
+//! bisherigen Regel (Team-Freigabe Obergrenze, Key schränkt ein, Keys ohne Team brauchen eine
+//! Key-Freigabe).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use aigw_core::mcp::ToolPattern;
-use aigw_core::resource::ScopeLevel;
+use aigw_core::resource::{McpGrant, McpGrantMode, McpGrantSpec, ScopeLevel};
 use aigw_core::snapshot::{KeyCtx, Snapshot};
 
-/// Erlaubte Tools einer Ebene (Vereinigung der Freigaben).
-#[derive(Debug, Clone, Default)]
-struct Rule {
+/// Rolle einer anwendbaren Freigabe in der Auswertung (§3.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GrantRole {
+    /// Erteilt (Teil von E).
+    Grant,
+    /// Begrenzt (Teil von L, je Ebene vereinigt, Ebenen geschnitten).
+    Limit,
+    /// Schränkt ein (Teil von I: Key-Freigaben bei Keys mit Team).
+    Restrict,
+}
+
+impl GrantRole {
+    /// Bezeichner für API und Anzeige.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Grant => "grant",
+            Self::Limit => "limit",
+            Self::Restrict => "restrict",
+        }
+    }
+}
+
+/// Aufrufer, für den Freigaben ausgewertet werden.
+#[derive(Debug, Clone, Copy)]
+pub struct Caller<'a> {
+    /// Name des API-Keys.
+    pub api_key: &'a str,
+    /// Team des Keys (falls vorhanden).
+    pub team: Option<&'a str>,
+    /// Organisation des Keys (mit Team die des Teams).
+    pub organization: Option<&'a str>,
+}
+
+impl<'a> Caller<'a> {
+    /// Aufrufer aus dem Key-Kontext des Snapshots.
+    pub fn of(key: &'a KeyCtx) -> Self {
+        let organization = key
+            .organization
+            .as_ref()
+            .map(|o| o.metadata.name.as_str())
+            .or_else(|| key.team.as_ref().map(|t| t.spec.organization.as_str()))
+            .or(Some(key.key.spec.organization.as_str()).filter(|o| !o.is_empty()));
+        Self {
+            api_key: key.key.metadata.name.as_str(),
+            team: key.team.as_ref().map(|t| t.metadata.name.as_str()),
+            organization,
+        }
+    }
+}
+
+/// Rolle der Freigabe `spec` für `caller` (`None` = nicht anwendbar).
+pub fn role_of(spec: &McpGrantSpec, caller: &Caller<'_>) -> Option<GrantRole> {
+    let target = spec.subject.target.as_deref();
+    let outer = |applies: bool| {
+        applies.then_some(match spec.mode {
+            McpGrantMode::Allow => GrantRole::Grant,
+            McpGrantMode::Limit => GrantRole::Limit,
+        })
+    };
+    match spec.subject.level {
+        ScopeLevel::Global => outer(true),
+        ScopeLevel::Organization => {
+            outer(caller.organization.is_some() && target == caller.organization)
+        }
+        ScopeLevel::Team => outer(caller.team.is_some() && target == caller.team),
+        ScopeLevel::ApiKey if target == Some(caller.api_key) => Some(if caller.team.is_some() {
+            GrantRole::Restrict
+        } else {
+            // Keys ohne Team: die Key-Freigabe erteilt (bisheriges Verhalten). `limit` ist hier
+            // unzulässig (Prüfung beim Schreiben) und würde wie eine Einschränkung wirken.
+            match spec.mode {
+                McpGrantMode::Allow => GrantRole::Grant,
+                McpGrantMode::Limit => GrantRole::Restrict,
+            }
+        }),
+        ScopeLevel::ApiKey | ScopeLevel::ModelGroup => None,
+    }
+}
+
+/// Eine anwendbare Freigabe mit vorbereiteten Mustern.
+#[derive(Debug, Clone)]
+struct GrantRule {
+    name: String,
+    level: ScopeLevel,
+    role: GrantRole,
+    /// Keine positiven Muster: alle Tools.
     all: bool,
     allow: Vec<ToolPattern>,
+    deny: Vec<ToolPattern>,
 }
 
-impl Rule {
-    fn add(&mut self, patterns: &[ToolPattern], deny: &mut Vec<ToolPattern>) {
-        let mut any_allow = false;
-        for p in patterns {
+impl GrantRule {
+    fn new(g: &McpGrant, role: GrantRole) -> Self {
+        let mut allow = Vec::new();
+        let mut deny = Vec::new();
+        for t in &g.spec.tools {
+            // Ungültige Muster wurden beim Schreiben abgelehnt; sicherheitshalber werden sie
+            // als Ausschluss von allem behandelt, statt sie zu ignorieren.
+            let p = ToolPattern::parse(t).unwrap_or_else(|_| {
+                tracing::warn!(grant = %g.metadata.name, pattern = %t, "ungültiges Tool-Muster");
+                ToolPattern::deny_all()
+            });
             if p.deny {
-                deny.push(p.clone());
+                deny.push(p);
             } else {
-                any_allow = true;
-                self.allow.push(p.clone());
+                allow.push(p);
             }
         }
-        // Nur Ausschlüsse oder leer = alle übrigen Tools.
-        if !any_allow {
-            self.all = true;
+        Self {
+            name: g.metadata.name.clone(),
+            level: g.spec.subject.level,
+            role,
+            all: allow.is_empty(),
+            allow,
+            deny,
         }
     }
 
-    fn matches(&self, tool: &str) -> bool {
+    fn admits(&self, tool: &str) -> bool {
         self.all || self.allow.iter().any(|p| p.matches(tool))
+    }
+
+    fn excludes(&self, tool: &str) -> bool {
+        self.deny.iter().any(|p| p.matches(tool))
+    }
+
+    /// `limit` mit `!*`: sperrt den Server für den Bereich vollständig.
+    fn blocks_server(&self) -> bool {
+        self.role == GrantRole::Limit && self.deny.iter().any(ToolPattern::matches_everything)
     }
 }
 
+/// Anwendbare Freigaben eines Servers.
 #[derive(Debug, Clone, Default)]
 struct ServerRules {
-    key: Option<Rule>,
-    team: Option<Rule>,
-    deny: Vec<ToolPattern>,
+    rules: Vec<GrantRule>,
     /// Eine anwendbare Freigabe verlangt eine Laufkennung (AIGW-129).
     require_run: bool,
+}
+
+impl ServerRules {
+    fn allowed(&self) -> bool {
+        self.rules.iter().any(|r| r.role == GrantRole::Grant)
+            && !self.rules.iter().any(GrantRule::blocks_server)
+    }
+
+    /// Ebenen einer Rolle (für L und I: je Ebene vereinigt, Ebenen geschnitten).
+    fn levels(&self, role: GrantRole) -> BTreeSet<&'static str> {
+        self.rules
+            .iter()
+            .filter(|r| r.role == role)
+            .map(|r| r.level.as_str())
+            .collect()
+    }
+
+    fn tool_allowed(&self, tool: &str) -> bool {
+        if !self.allowed() || self.rules.iter().any(|r| r.excludes(tool)) {
+            return false;
+        }
+        let granted = self
+            .rules
+            .iter()
+            .any(|r| r.role == GrantRole::Grant && r.admits(tool));
+        granted
+            && [GrantRole::Limit, GrantRole::Restrict]
+                .into_iter()
+                .all(|role| {
+                    self.levels(role).into_iter().all(|level| {
+                        self.rules
+                            .iter()
+                            .any(|r| r.role == role && r.level.as_str() == level && r.admits(tool))
+                    })
+                })
+    }
 }
 
 /// Freigaben eines Keys, je Server ausgewertet.
 #[derive(Debug, Clone, Default)]
 pub struct Access {
     servers: BTreeMap<String, ServerRules>,
-    in_team: bool,
 }
 
 impl Access {
     /// Wertet die Freigaben des Snapshots für `key` aus (nur aktive Server).
     pub fn for_key(snap: &Snapshot, key: &KeyCtx) -> Self {
-        let key_name = key.key.metadata.name.as_str();
-        let team_name = key.team.as_ref().map(|t| t.metadata.name.as_str());
-        let mut servers: BTreeMap<String, ServerRules> = BTreeMap::new();
-        for g in &snap.mcp_grants {
-            let target = g.spec.subject.target.as_deref();
-            let is_key = g.spec.subject.level == ScopeLevel::ApiKey && target == Some(key_name);
-            let is_team = g.spec.subject.level == ScopeLevel::Team
-                && team_name.is_some()
-                && target == team_name;
-            if !(is_key || is_team) || !snap.mcp_servers.contains_key(&g.spec.server) {
-                continue;
-            }
-            // Ungültige Muster wurden beim Schreiben abgelehnt; sicherheitshalber werden sie
-            // als Ausschluss von allem behandelt, statt sie zu ignorieren.
-            let patterns: Vec<ToolPattern> = g
-                .spec
-                .tools
+        let caller = Caller::of(key);
+        Self::evaluate(
+            snap.mcp_grants
                 .iter()
-                .map(|t| {
-                    ToolPattern::parse(t).unwrap_or_else(|_| {
-                        tracing::warn!(grant = %g.metadata.name, pattern = %t, "ungültiges Tool-Muster");
-                        ToolPattern::deny_all()
-                    })
-                })
-                .collect();
+                .map(|g| &**g)
+                .filter(|g| snap.mcp_servers.contains_key(&g.spec.server)),
+            &caller,
+        )
+    }
+
+    /// Wertet beliebige Freigaben für `caller` aus (auch für die Erklärung in der Admin-API).
+    pub fn evaluate<'g>(
+        grants: impl IntoIterator<Item = &'g McpGrant>,
+        caller: &Caller<'_>,
+    ) -> Self {
+        let mut servers: BTreeMap<String, ServerRules> = BTreeMap::new();
+        for g in grants {
+            let Some(role) = role_of(&g.spec, caller) else {
+                continue;
+            };
             let rules = servers.entry(g.spec.server.clone()).or_default();
             rules.require_run |= g.spec.require_run;
-            let slot = if is_key {
-                &mut rules.key
-            } else {
-                &mut rules.team
-            };
-            slot.get_or_insert_with(Rule::default)
-                .add(&patterns, &mut rules.deny);
+            rules.rules.push(GrantRule::new(g, role));
         }
-        Self {
-            servers,
-            in_team: team_name.is_some(),
-        }
+        Self { servers }
     }
 
     /// Verlangt eine anwendbare Freigabe des Servers eine Laufkennung (`requireRun`)?
@@ -115,37 +245,60 @@ impl Access {
 
     /// Darf der Key den Server überhaupt nutzen?
     pub fn server_allowed(&self, server: &str) -> bool {
-        self.servers.get(server).is_some_and(|r| {
-            if self.in_team {
-                r.team.is_some()
-            } else {
-                r.key.is_some()
-            }
-        })
+        self.servers.get(server).is_some_and(ServerRules::allowed)
     }
 
     /// Darf der Key das Tool `tool` (Name beim Upstream) des Servers aufrufen?
     pub fn tool_allowed(&self, server: &str, tool: &str) -> bool {
-        if !self.server_allowed(server) {
-            return false;
-        }
-        let Some(r) = self.servers.get(server) else {
-            return false;
-        };
-        if r.deny.iter().any(|p| p.matches(tool)) {
-            return false;
-        }
-        let team_ok = r.team.as_ref().is_none_or(|t| t.matches(tool));
-        let key_ok = r.key.as_ref().is_none_or(|k| k.matches(tool));
-        team_ok && key_ok
+        self.servers
+            .get(server)
+            .is_some_and(|r| r.tool_allowed(tool))
     }
 
     /// Freigegebene Server (sortiert).
     pub fn servers(&self) -> impl Iterator<Item = &str> {
         self.servers
-            .keys()
-            .map(String::as_str)
-            .filter(|s| self.server_allowed(s))
+            .iter()
+            .filter(|(_, r)| r.allowed())
+            .map(|(s, _)| s.as_str())
+    }
+
+    /// Erklärung für ein Tool: welche anwendbaren Freigaben es erteilen, begrenzen,
+    /// einschränken bzw. ausschließen („Wirksam für …“, §13).
+    pub fn explain_tool(&self, server: &str, tool: &str) -> ToolExplanation {
+        let mut out = ToolExplanation {
+            allowed: self.tool_allowed(server, tool),
+            ..ToolExplanation::default()
+        };
+        let Some(r) = self.servers.get(server) else {
+            return out;
+        };
+        for g in &r.rules {
+            if g.excludes(tool) {
+                out.excluded_by.push(g.name.clone());
+            }
+            if !g.admits(tool) {
+                continue;
+            }
+            match g.role {
+                GrantRole::Grant => out.granted_by.push(g.name.clone()),
+                GrantRole::Limit => out.limited_by.push(g.name.clone()),
+                GrantRole::Restrict => out.restricted_by.push(g.name.clone()),
+            }
+        }
+        // Ebenen mit Grenze bzw. Einschränkung, an denen keine Freigabe das Tool zulässt.
+        for role in [GrantRole::Limit, GrantRole::Restrict] {
+            for level in r.levels(role) {
+                let ok = r
+                    .rules
+                    .iter()
+                    .any(|g| g.role == role && g.level.as_str() == level && g.admits(tool));
+                if !ok {
+                    out.outside.push(format!("{}:{level}", role.as_str()));
+                }
+            }
+        }
+        out
     }
 
     /// Zugriff auf alle Server und Tools (ohne Snapshot/Key, z. B. [`AllowAll`]-Betrieb in
@@ -160,20 +313,39 @@ impl Access {
                 (
                     s.clone(),
                     ServerRules {
-                        key: Some(Rule {
+                        rules: vec![GrantRule {
+                            name: String::new(),
+                            level: ScopeLevel::Global,
+                            role: GrantRole::Grant,
                             all: true,
                             allow: Vec::new(),
-                        }),
-                        ..ServerRules::default()
+                            deny: Vec::new(),
+                        }],
+                        require_run: false,
                     },
                 )
             })
             .collect();
-        Self {
-            servers,
-            in_team: false,
-        }
+        Self { servers }
     }
+}
+
+/// Begründung der Entscheidung für ein Tool (Namen der Freigaben).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolExplanation {
+    /// Ergebnis.
+    pub allowed: bool,
+    /// Erteilende Freigaben, die das Tool umfassen.
+    pub granted_by: Vec<String>,
+    /// Obergrenzen (`limit`), die das Tool umfassen.
+    pub limited_by: Vec<String>,
+    /// Key-Freigaben (Einschränkung), die das Tool umfassen.
+    pub restricted_by: Vec<String>,
+    /// Freigaben, deren `!muster` das Tool ausschließt.
+    pub excluded_by: Vec<String>,
+    /// Ebenen mit Grenze/Einschränkung, die das Tool nicht umfassen (`limit:organization`,
+    /// `restrict:api-key`).
+    pub outside: Vec<String>,
 }
 
 #[cfg(test)]
@@ -181,8 +353,8 @@ mod tests {
     use std::sync::Arc;
 
     use aigw_core::resource::{
-        ApiKey, ApiKeySpec, ApiKeyStatus, McpGrant, McpGrantSpec, McpServer, McpServerSpec, Object,
-        ObjectMeta, Scope, Team, TeamSpec, new_id,
+        ApiKey, ApiKeySpec, ApiKeyStatus, McpServer, McpServerSpec, Object, ObjectMeta, Scope,
+        Team, TeamSpec, new_id,
     };
     use aigw_core::snapshot::McpServerCtx;
 
@@ -211,6 +383,30 @@ mod tests {
                     level,
                     target: Some(target.into()),
                 },
+                mode: Allow,
+                tools: tools.iter().map(|s| (*s).to_owned()).collect(),
+                require_run: false,
+            },
+        ))
+    }
+
+    /// Freigabe mit Ebene und Modus (`target` leer bei `global`).
+    fn grant_m(
+        name: &str,
+        level: ScopeLevel,
+        target: &str,
+        mode: McpGrantMode,
+        tools: &[&str],
+    ) -> Arc<McpGrant> {
+        Arc::new(obj(
+            name,
+            McpGrantSpec {
+                server: "gh".into(),
+                subject: Scope {
+                    level,
+                    target: (level != ScopeLevel::Global).then(|| target.into()),
+                },
+                mode,
                 tools: tools.iter().map(|s| (*s).to_owned()).collect(),
                 require_run: false,
             },
@@ -248,11 +444,17 @@ mod tests {
     }
 
     fn key(team: Option<&str>) -> KeyCtx {
+        key_in("k1", team, "o")
+    }
+
+    /// Key `name` (Team optional) in Organisation `org`.
+    fn key_in(name: &str, team: Option<&str>, org: &str) -> KeyCtx {
         let key: ApiKey = ApiKey {
             id: new_id(),
-            metadata: ObjectMeta::named("k1"),
+            metadata: ObjectMeta::named(name),
             spec: ApiKeySpec {
                 team: team.map(str::to_owned),
+                organization: org.into(),
                 ..ApiKeySpec::default()
             },
             status: ApiKeyStatus {
@@ -267,7 +469,7 @@ mod tests {
                 let t: Team = obj(
                     t,
                     TeamSpec {
-                        organization: "o".into(),
+                        organization: org.into(),
                         ..TeamSpec::default()
                     },
                 );
@@ -326,5 +528,192 @@ mod tests {
         assert!(a.tool_allowed("fs", "anything"));
         // anderes Team
         assert!(!Access::for_key(&s, &key(Some("u"))).server_allowed("gh"));
+    }
+
+    use McpGrantMode::{Allow, Limit};
+    use ScopeLevel::{ApiKey as K, Global as G, Organization as O, Team as T};
+
+    /// Erlaubte Tools aus einer festen Auswahl (für die Tabellentests).
+    fn allowed(a: &Access) -> Vec<&'static str> {
+        [
+            "get_issue",
+            "search_code",
+            "create_issue",
+            "delete_repo",
+            "delete_branch",
+            "merge_pr",
+        ]
+        .into_iter()
+        .filter(|t| a.tool_allowed("gh", t))
+        .collect()
+    }
+
+    const ALL: &[&str] = &[
+        "get_issue",
+        "search_code",
+        "create_issue",
+        "delete_repo",
+        "delete_branch",
+        "merge_pr",
+    ];
+
+    /// Beispieltabelle aus `docs/konzept/20-mcp-upstream-anmeldung.md` §3.3 (Zeilen 1–10).
+    #[test]
+    fn example_table() {
+        let k1 = key_in("k1", Some("platform"), "acme");
+        let k2 = key_in("k2", None, "acme");
+        let k3 = key_in("k3", Some("ops"), "acme");
+        let other = key_in("kx", Some("web"), "beta");
+        let eval = |grants: Vec<Arc<McpGrant>>, k: &KeyCtx| Access::for_key(&snap(grants), k);
+
+        // 1: team:platform allow [] → alle Tools (wie heute).
+        let a = eval(vec![grant_m("t", T, "platform", Allow, &[])], &k1);
+        assert!(a.server_allowed("gh"));
+        assert_eq!(allowed(&a), ALL);
+        // 2: + api-key:k1 allow [get_*] → get_* (wie heute).
+        let a = eval(
+            vec![
+                grant_m("t", T, "platform", Allow, &[]),
+                grant_m("k", K, "k1", Allow, &["get_*"]),
+            ],
+            &k1,
+        );
+        assert_eq!(allowed(&a), ["get_issue"]);
+        // 3: api-key:k2 allow [] bei Key ohne Team → alle (wie heute).
+        let a = eval(vec![grant_m("k", K, "k2", Allow, &[])], &k2);
+        assert_eq!(allowed(&a), ALL);
+        // 4: api-key:k1 allow [] bei Key im Team ohne Team-Freigabe → nicht erlaubt.
+        let a = eval(vec![grant_m("k", K, "k1", Allow, &[])], &k1);
+        assert!(!a.server_allowed("gh"));
+        assert!(allowed(&a).is_empty());
+        // 5: global allow [search_*] → search_* für jeden Key.
+        for k in [&k1, &k2, &k3, &other] {
+            let a = eval(vec![grant_m("g", G, "", Allow, &["search_*"])], k);
+            assert!(a.server_allowed("gh"));
+            assert_eq!(allowed(&a), ["search_code"]);
+        }
+        // 6: global allow [search_*] + team:platform allow [create_issue] → Vereinigung.
+        let a = eval(
+            vec![
+                grant_m("g", G, "", Allow, &["search_*"]),
+                grant_m("t", T, "platform", Allow, &["create_issue"]),
+            ],
+            &k1,
+        );
+        assert_eq!(allowed(&a), ["search_code", "create_issue"]);
+        // 7: org:acme limit [get_*, search_*] + team:platform allow [] → get_* ∪ search_*.
+        let g7 = vec![
+            grant_m("o", O, "acme", Limit, &["get_*", "search_*"]),
+            grant_m("t", T, "platform", Allow, &[]),
+        ];
+        assert_eq!(
+            allowed(&eval(g7.clone(), &k1)),
+            ["get_issue", "search_code"]
+        );
+        // Eine Grenze allein erteilt nichts.
+        assert!(!eval(g7, &k3).server_allowed("gh"));
+        // 8: global allow [!delete_*] + team:platform allow [delete_repo] → Ausschluss gewinnt.
+        let a = eval(
+            vec![
+                grant_m("g", G, "", Allow, &["!delete_*"]),
+                grant_m("t", T, "platform", Allow, &["delete_repo"]),
+            ],
+            &k1,
+        );
+        assert_eq!(
+            allowed(&a),
+            ["get_issue", "search_code", "create_issue", "merge_pr"]
+        );
+        // 9: org:acme allow [] + api-key:k3 allow [get_*] (k3 im Team ops) → get_*.
+        let a = eval(
+            vec![
+                grant_m("o", O, "acme", Allow, &[]),
+                grant_m("k", K, "k3", Allow, &["get_*"]),
+            ],
+            &k3,
+        );
+        assert_eq!(allowed(&a), ["get_issue"]);
+        // 10: org:acme limit [!*] + global allow [] → in acme nicht erlaubt, sonst alle.
+        let g10 = vec![
+            grant_m("o", O, "acme", Limit, &["!*"]),
+            grant_m("g", G, "", Allow, &[]),
+        ];
+        for k in [&k1, &k2, &k3] {
+            let a = eval(g10.clone(), k);
+            assert!(!a.server_allowed("gh"));
+            assert_eq!(a.servers().count(), 0);
+            assert!(allowed(&a).is_empty());
+        }
+        assert_eq!(allowed(&eval(g10, &other)), ALL);
+    }
+
+    #[test]
+    fn limits_intersect_and_order_is_irrelevant() {
+        let k1 = key_in("k1", Some("platform"), "acme");
+        let mut grants = vec![
+            grant_m("g", G, "", Allow, &[]),
+            grant_m("gl", G, "", Limit, &["get_*", "search_*", "create_*"]),
+            grant_m("ol1", O, "acme", Limit, &["get_*"]),
+            grant_m("ol2", O, "acme", Limit, &["create_issue"]),
+            grant_m(
+                "tl",
+                T,
+                "platform",
+                Limit,
+                &["get_*", "create_*", "merge_pr"],
+            ),
+            // Fremde Ebenen wirken nicht.
+            grant_m("x1", O, "beta", Limit, &["!*"]),
+            grant_m("x2", T, "web", Limit, &["!*"]),
+            grant_m("x3", K, "k9", Allow, &["!*"]),
+        ];
+        let expect = ["get_issue", "create_issue"];
+        assert_eq!(
+            allowed(&Access::for_key(&snap(grants.clone()), &k1)),
+            expect
+        );
+        // Deterministisch unabhängig von der Reihenfolge.
+        grants.reverse();
+        assert_eq!(
+            allowed(&Access::for_key(&snap(grants.clone()), &k1)),
+            expect
+        );
+        grants.rotate_left(3);
+        assert_eq!(allowed(&Access::for_key(&snap(grants), &k1)), expect);
+    }
+
+    #[test]
+    fn explanation_names_grants() {
+        let k1 = key_in("k1", Some("platform"), "acme");
+        let a = Access::for_key(
+            &snap(vec![
+                grant_m("everyone", G, "", Allow, &["search_*", "!delete_*"]),
+                grant_m("ceiling", O, "acme", Limit, &["get_*", "search_*"]),
+                grant_m("team", T, "platform", Allow, &[]),
+                grant_m("key", K, "k1", Allow, &["search_*"]),
+            ]),
+            &k1,
+        );
+        let e = a.explain_tool("gh", "search_code");
+        assert!(e.allowed);
+        assert_eq!(e.granted_by, ["everyone", "team"]);
+        assert_eq!(e.limited_by, ["ceiling"]);
+        assert_eq!(e.restricted_by, ["key"]);
+        assert!(e.excluded_by.is_empty() && e.outside.is_empty());
+        let e = a.explain_tool("gh", "get_issue");
+        assert!(!e.allowed);
+        assert_eq!(e.outside, ["restrict:api-key"]);
+        let e = a.explain_tool("gh", "delete_repo");
+        assert!(!e.allowed);
+        assert_eq!(e.excluded_by, ["everyone"]);
+        assert_eq!(e.outside, ["limit:organization", "restrict:api-key"]);
+        // requireRun aus einer Grenze gilt ebenfalls.
+        let mut g = (*grant_m("ceil", O, "acme", Limit, &[])).clone();
+        g.spec.require_run = true;
+        let a = Access::for_key(
+            &snap(vec![grant_m("t", T, "platform", Allow, &[]), Arc::new(g)]),
+            &k1,
+        );
+        assert!(a.requires_run("gh"));
     }
 }

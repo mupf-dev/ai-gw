@@ -183,6 +183,57 @@ starten nicht; ohne `mcp` antwortet `/mcp` mit `404 role_disabled`. ENV
 [installation.md](installation.md) §6, Begründung
 [19-lauf-kontrolle.md](../konzept/19-lauf-kontrolle.md).
 
+### MCP-Freigaben auf allen Ebenen (`McpGrant`, AIGW-153)
+
+Freigaben für MCP-Server und -Tools gibt es auf den Ebenen `global` (ohne `target`),
+`organization`, `team` und `api-key`. Der Modus trennt Erteilen und Begrenzen (E37):
+
+```yaml
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: everyone-docs}
+spec:
+  server: docs
+  subject: {level: global}
+  tools: ["search_*", "get_*"]           # leer = alle; "!muster" schließt aus
+---
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: acme-github-ceiling}
+spec:
+  server: github
+  subject: {level: organization, target: acme}
+  mode: limit                            # allow (Standard) | limit
+  tools: ["get_*", "search_*", "create_issue"]
+```
+
+Auswertung je Key (deterministisch, unabhängig von der Reihenfolge):
+
+- **Erteilt** (`mode: allow`, Standard): Freigaben auf `global`, der Organisation des Keys und
+  seinem Team werden **vereinigt**. Keys ohne Team: die Key-Freigabe erteilt ebenfalls.
+- **Obergrenze** (`mode: limit`, nur `global`/`organization`/`team`): begrenzt die eigene Ebene
+  und alles darunter. Mehrere Grenzen einer Ebene werden vereinigt, die Ebenen geschnitten. Eine
+  Grenze allein erteilt nichts; `tools: ["!*"]` sperrt den Server im Bereich ganz.
+- **Key-Freigabe** bei Keys mit Team: schränkt weiter ein (Team-Freigabe bleibt nötig).
+- **Ausschluss gewinnt:** `!muster` aus jeder anwendbaren Freigabe gilt immer.
+- `requireRun` gilt, sobald irgendeine anwendbare Freigabe es verlangt (auch eine Grenze).
+
+Ohne `global`-, `organization`- oder `limit`-Freigaben verhalten sich bestehende Freigaben
+unverändert (Migration 0022 setzt `mode: allow`; der Export lässt `mode: allow` weg).
+
+**Rechte (Admin-API, UI):** `global` schreibt nur der globale `admin` (lesen jede wirksame
+Rolle); `organization` mit `allow` der `admin` der Organisation und `org-admin`, mit `limit`
+**nur der globale `admin`**; `team` der `org-admin` (nicht `team-admin`); `api-key` wie der Key.
+Liegt eine erteilende Freigabe vollständig außerhalb einer Obergrenze, wird sie gespeichert und
+die Antwort meldet `warnings` (kein `422`). Admin-API-Filter: `level`, `organization`, `team`,
+`apiKey`, `mode`, `server`. Löschen einer Organisation entfernt ihre Freigaben mit.
+
+**„Wirksam für …“:** `GET /admin/api/v1/mcp-servers/{name}/effective?apiKey=…&tools=a,b`
+(Leserecht auf den Key) zeigt die anwendbaren Freigaben mit ihrer Rolle (`grant`, `limit`,
+`restrict`) und je angefragtem Tool die Entscheidung mit Begründung (erteilt durch, begrenzt
+durch, ausgeschlossen durch, außerhalb welcher Grenze). In der Admin-UI: MCP-Server → Reiter
+**Wirksam für …**; der Reiter **Freigaben** zeigt Ebene, Ziel und Modus und filtert danach.
+
 ### Eingebautes web_fetch (`mcp.builtin.web_fetch`, AIGW-133)
 
 Eingebauter MCP-Server `aigw` mit dem Werkzeug `web_fetch` (HTTP(S)-GET, Ausgabe als Text).

@@ -5483,6 +5483,24 @@
             }
           },
           {
+            "name": "level",
+            "in": "query",
+            "description": "Nur Freigaben dieser Ebene (`global`, `organization`, `team`, `api-key`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organization",
+            "in": "query",
+            "description": "Nur Freigaben für diese Organisation (Ebene `organization`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "team",
             "in": "query",
             "description": "Nur Freigaben für dieses Team.",
@@ -5498,6 +5516,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "description": "Nur Freigaben mit diesem Modus (`allow`, `limit`).",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/McpGrantMode"
             }
           }
         ],
@@ -6483,6 +6510,114 @@
           },
           "428": {
             "description": "If-Match fehlt (F38)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
+    "/admin/api/v1/mcp-servers/{name}/effective": {
+      "get": {
+        "tags": [
+          "mcp-servers"
+        ],
+        "summary": "„Wirksam für …“: welche Freigaben für einen API-Key gelten und welche Tools erlaubt sind.",
+        "operationId": "effective_mcp_server",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Server",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "apiKey",
+            "in": "query",
+            "description": "API-Key, für den ausgewertet wird.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tools",
+            "in": "query",
+            "description": "Zu prüfende Tool-Namen (beim Upstream), kommagetrennt (höchstens 100).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Auswertung",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpEffective"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ungültige Parameter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Kein Leserecht auf den Key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Server nicht gefunden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unbekannter API-Key",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19360,6 +19495,161 @@
           "disabled"
         ]
       },
+      "McpEffective": {
+        "type": "object",
+        "description": "„Wirksam für …“: Freigaben eines Servers für einen API-Key.",
+        "required": [
+          "server",
+          "apiKey",
+          "organization",
+          "serverAllowed",
+          "requireRun",
+          "grants",
+          "tools"
+        ],
+        "properties": {
+          "apiKey": {
+            "type": "string",
+            "description": "API-Key."
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpEffectiveGrant"
+            },
+            "description": "Anwendbare Freigaben, geordnet global → Organisation → Team → Key, je Ebene nach Name."
+          },
+          "organization": {
+            "type": "string",
+            "description": "Organisation des Keys."
+          },
+          "requireRun": {
+            "type": "boolean",
+            "description": "Tool-Aufrufe nur mit Laufkennung."
+          },
+          "server": {
+            "type": "string",
+            "description": "Server."
+          },
+          "serverAllowed": {
+            "type": "boolean",
+            "description": "Server für den Key freigegeben (Erteilung vorhanden, keine Grenze sperrt ihn)."
+          },
+          "team": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Team des Keys (falls vorhanden)."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpEffectiveTool"
+            },
+            "description": "Entscheidung je angefragtem Tool (`?tools=`)."
+          }
+        }
+      },
+      "McpEffectiveGrant": {
+        "type": "object",
+        "description": "Eine anwendbare Freigabe mit ihrer Herkunft.",
+        "required": [
+          "name",
+          "subject",
+          "mode",
+          "role",
+          "tools",
+          "requireRun"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/McpGrantMode",
+            "description": "Modus."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name der Freigabe."
+          },
+          "requireRun": {
+            "type": "boolean",
+            "description": "Verlangt eine Laufkennung."
+          },
+          "role": {
+            "$ref": "#/components/schemas/McpGrantRole",
+            "description": "Rolle in der Auswertung."
+          },
+          "subject": {
+            "$ref": "#/components/schemas/Scope",
+            "description": "Ebene und Ziel."
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tool-Muster der Freigabe (leer = alle)."
+          }
+        }
+      },
+      "McpEffectiveTool": {
+        "type": "object",
+        "description": "Entscheidung für ein Tool mit Begründung (Namen der Freigaben).",
+        "required": [
+          "name",
+          "allowed",
+          "grantedBy",
+          "limitedBy",
+          "restrictedBy",
+          "excludedBy",
+          "outside"
+        ],
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "description": "Erlaubt?"
+          },
+          "excludedBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Freigaben, deren Ausschluss (`!muster`) das Tool trifft."
+          },
+          "grantedBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Erteilende Freigaben, die das Tool umfassen."
+          },
+          "limitedBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Obergrenzen, die das Tool umfassen."
+          },
+          "name": {
+            "type": "string",
+            "description": "Tool-Name beim Upstream."
+          },
+          "outside": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ebenen mit Grenze bzw. Einschränkung, die das Tool nicht umfassen\n(`limit:organization`, `restrict:api-key`)."
+          },
+          "restrictedBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Key-Freigaben (Einschränkung), die das Tool umfassen."
+          }
+        }
+      },
       "McpGrant": {
         "type": "object",
         "description": "MCP-Freigabe (gelesen).",
@@ -19381,6 +19671,13 @@
           "spec": {
             "$ref": "#/components/schemas/McpGrantSpec",
             "description": "Spezifikation."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Hinweise beim Schreiben (z. B. Freigabe liegt vollständig außerhalb einer Obergrenze,\nE37); nur in der Antwort auf `POST`/`PUT`, nicht Teil des ETags."
           }
         }
       },
@@ -19426,14 +19723,35 @@
           }
         }
       },
+      "McpGrantMode": {
+        "type": "string",
+        "description": "Wirkung einer MCP-Freigabe (E37, `docs/konzept/20-mcp-upstream-anmeldung.md` §3).",
+        "enum": [
+          "allow",
+          "limit"
+        ]
+      },
+      "McpGrantRole": {
+        "type": "string",
+        "description": "Rolle einer anwendbaren Freigabe in der Auswertung.",
+        "enum": [
+          "grant",
+          "limit",
+          "restrict"
+        ]
+      },
       "McpGrantSpec": {
         "type": "object",
-        "description": "Freigabe von MCP-Tools für einen API-Key oder ein Team.",
+        "description": "Freigabe von MCP-Tools auf einer Ebene (`global`, `organization`, `team`, `api-key`).",
         "required": [
           "server",
           "subject"
         ],
         "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/McpGrantMode",
+            "description": "`allow` (Standard) erteilt, `limit` begrenzt (nur `global`/`organization`/`team`; E37)."
+          },
           "requireRun": {
             "type": "boolean",
             "description": "Tool-Aufrufe dieses Servers nur mit gültiger Laufkennung (`x-aigw-run`, AIGW-129).\nGilt, sobald eine anwendbare Freigabe (Team oder Key) es verlangt."
@@ -19444,7 +19762,7 @@
           },
           "subject": {
             "$ref": "#/components/schemas/Scope",
-            "description": "Empfänger der Freigabe (`level` = `team` oder `api-key`)."
+            "description": "Empfänger der Freigabe: `global` (ohne `target`), `organization`, `team` oder `api-key`."
           },
           "tools": {
             "type": "array",
@@ -25341,7 +25659,7 @@
     },
     {
       "name": "mcp-grants",
-      "description": "Freigaben von MCP-Servern und -Tools für Teams und API-Keys"
+      "description": "Freigaben von MCP-Servern und -Tools auf den Ebenen global, Organisation, Team und API-Key; mode allow (erteilt) oder limit (Obergrenze, E37)"
     },
     {
       "name": "plugin-bindings",

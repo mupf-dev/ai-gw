@@ -1399,14 +1399,67 @@ pub struct McpServerSpec {
     pub classification: Option<crate::runs::ToolClassification>,
 }
 
-/// Freigabe von MCP-Tools für einen API-Key oder ein Team.
+/// Wirkung einer MCP-Freigabe (E37, `docs/konzept/20-mcp-upstream-anmeldung.md` §3).
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    ToSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum McpGrantMode {
+    /// Erteilt (Standard): Freigaben auf `global`, `organization` und `team` werden vereinigt.
+    #[default]
+    Allow,
+    /// Begrenzt: Obergrenze für die eigene Ebene und alles darunter (nur `global`,
+    /// `organization`, `team`).
+    Limit,
+}
+
+impl McpGrantMode {
+    /// Bezeichner in der Datenbank.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Limit => "limit",
+        }
+    }
+
+    /// Gegenstück zu [`McpGrantMode::as_str`].
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "allow" => Some(Self::Allow),
+            "limit" => Some(Self::Limit),
+            _ => None,
+        }
+    }
+
+    /// `true` für den Standard `allow` (wird beim Serialisieren weggelassen: Bestand und
+    /// Export bleiben unverändert).
+    pub fn is_allow(&self) -> bool {
+        *self == Self::Allow
+    }
+}
+
+/// Freigabe von MCP-Tools auf einer Ebene (`global`, `organization`, `team`, `api-key`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpGrantSpec {
     /// MCP-Server (Name).
     pub server: String,
-    /// Empfänger der Freigabe (`level` = `team` oder `api-key`).
+    /// Empfänger der Freigabe: `global` (ohne `target`), `organization`, `team` oder `api-key`.
     pub subject: Scope,
+    /// `allow` (Standard) erteilt, `limit` begrenzt (nur `global`/`organization`/`team`; E37).
+    #[serde(default, skip_serializing_if = "McpGrantMode::is_allow")]
+    pub mode: McpGrantMode,
     /// Freigegebene Tools; leer = alle Tools des Servers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,

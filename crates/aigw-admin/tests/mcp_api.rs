@@ -521,8 +521,26 @@ async fn scenario(store: Store) {
             json!({"server": "fake", "subject": {"level": "api-key", "target": "nope"}}),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
+        // E37: Organisation/global sind Ebenen; unbekannte Organisation, Ziel bei `global`,
+        // `limit` auf `api-key` und Modellgruppen nicht.
         (
-            json!({"server": "fake", "subject": {"level": "organization", "target": "o1"}}),
+            json!({"server": "fake", "subject": {"level": "organization", "target": "nope"}}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({"server": "fake", "subject": {"level": "global", "target": "o1"}}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({"server": "fake", "subject": {"level": "api-key", "target": "solo"}, "mode": "limit"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({"server": "fake", "subject": {"level": "model-group", "target": "m"}}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({"server": "fake", "subject": {"level": "global"}, "mode": "deny"}),
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         (
@@ -666,6 +684,8 @@ async fn scenario(store: Store) {
         .await
         .expect(StatusCode::NO_CONTENT);
     env.wait_tools(&key_solo, &[]).await;
+
+    levels_and_modes(&env, &key_solo, &key_team, &ta).await;
     env.admin(Method::DELETE, "/mcp-servers/fake", None)
         .await
         .expect(StatusCode::NO_CONTENT);
@@ -678,6 +698,292 @@ async fn scenario(store: Store) {
 
     gitops_rules(&env).await;
     env.reloader.shutdown().await;
+}
+
+/// AIGW-153 (E37, Konzept 20 §3/§4): Ebenen `global`/`organization`, `mode: limit`, Rechte je
+/// Ebene, Warnungen, Filter und „Wirksam für …“.
+async fn levels_and_modes(env: &Env, key_solo: &str, key_team: &str, ta: &str) {
+    let oa = env
+        .admin(
+            Method::POST,
+            "/admin-api-keys",
+            Some(json!({"name": "oa", "roles": [{"role": "org-admin", "organization": "o1"}]})),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .json()["secret"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let grant = |name: &str, subject: Value, mode: &str, tools: Value| json!({"metadata": {"name": name}, "spec": {"server": "fake", "subject": subject, "mode": mode, "tools": tools}});
+    let org = json!({"level": "organization", "target": "o1"});
+    let global = json!({"level": "global"});
+
+    // Rechte: Team-Admin schreibt weder Org-Grenze noch Org-/globale Freigabe (403).
+    for body in [
+        grant("x", org.clone(), "limit", json!([])),
+        grant("x", org.clone(), "allow", json!([])),
+        grant("x", global.clone(), "allow", json!([])),
+    ] {
+        env.as_(ta, Method::POST, "/mcp-grants", Some(body))
+            .await
+            .expect(StatusCode::FORBIDDEN);
+    }
+    // Org-Admin: Org-Freigabe ja, Org-Grenze und global nein.
+    env.as_(
+        &oa,
+        Method::POST,
+        "/mcp-grants",
+        Some(grant("x", org.clone(), "limit", json!(["!*"]))),
+    )
+    .await
+    .expect(StatusCode::FORBIDDEN);
+    env.as_(
+        &oa,
+        Method::POST,
+        "/mcp-grants",
+        Some(grant("x", global.clone(), "allow", json!([]))),
+    )
+    .await
+    .expect(StatusCode::FORBIDDEN);
+    let r = env
+        .as_(
+            &oa,
+            Method::POST,
+            "/mcp-grants",
+            Some(grant("o1-fake", org.clone(), "allow", json!(["echo"]))),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    assert!(r.json().get("warnings").is_none(), "{}", r.text());
+    // Key ohne Team in o1 erhält den Server über die Organisation (Standard-Erteilung).
+    env.wait_tools(key_solo, &["fake__echo"]).await;
+    // Bestandsform: `mode: allow` wird nicht ausgegeben (Export ohne Diff-Rauschen).
+    let g = env
+        .admin(Method::GET, "/mcp-grants/o1-fake", None)
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert!(g["spec"].get("mode").is_none(), "{g}");
+    assert_eq!(g["spec"]["subject"], org);
+
+    // Org-Grenze `!*` (nur globaler Admin) sperrt den Server für alle Keys in o1.
+    env.admin(
+        Method::POST,
+        "/mcp-grants",
+        Some(grant("o1-block", org.clone(), "limit", json!(["!*"]))),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    env.wait_tools(key_solo, &[]).await;
+    env.wait_tools(key_team, &[]).await;
+    // Org-Admin darf die Grenze weder ändern (auch nicht auf `allow`) noch löschen.
+    env.as_(
+        &oa,
+        Method::PUT,
+        "/mcp-grants/o1-block",
+        Some(grant("o1-block", org.clone(), "allow", json!([]))),
+    )
+    .await
+    .expect(StatusCode::FORBIDDEN);
+    env.as_(&oa, Method::DELETE, "/mcp-grants/o1-block", None)
+        .await
+        .expect(StatusCode::FORBIDDEN);
+    env.admin(Method::DELETE, "/mcp-grants/o1-block", None)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    env.wait_tools(key_solo, &["fake__echo"]).await;
+
+    // Globale Freigabe (globaler Admin) und Grenze mit Warnung für Freigaben außerhalb.
+    env.admin(
+        Method::POST,
+        "/mcp-grants",
+        Some(grant(
+            "everyone",
+            global.clone(),
+            "allow",
+            json!(["echo", "!drop_*"]),
+        )),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    env.admin(
+        Method::POST,
+        "/mcp-grants",
+        Some(grant("o1-lim", org.clone(), "limit", json!(["get_*"]))),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    let r = env
+        .as_(
+            &oa,
+            Method::POST,
+            "/mcp-grants",
+            Some(grant("o1-other", org.clone(), "allow", json!(["echo"]))),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    let w = r.json()["warnings"].to_string();
+    assert!(
+        w.contains("Obergrenze organization:o1") && w.contains("o1-lim"),
+        "{w}"
+    );
+    // Der ETag der Antwort hängt nicht an den Warnungen.
+    let etag = r.header("etag");
+    let g = env
+        .admin(Method::GET, "/mcp-grants/o1-other", None)
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(g.header("etag"), etag);
+    env.wait_tools(key_solo, &[]).await;
+
+    // Filter: Ebene, Organisation, Modus.
+    let names = |v: Value| -> Vec<String> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["metadata"]["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let l = env
+        .admin(Method::GET, "/mcp-grants?level=organization", None)
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(names(l), ["o1-fake", "o1-lim", "o1-other"]);
+    let l = env
+        .admin(Method::GET, "/mcp-grants?mode=limit", None)
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(names(l), ["o1-lim"]);
+    let l = env
+        .admin(Method::GET, "/mcp-grants?organization=o1&mode=allow", None)
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(names(l), ["o1-fake", "o1-other"]);
+    let l = env
+        .admin(Method::GET, "/mcp-grants?level=global", None)
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(names(l), ["everyone"]);
+    env.admin(Method::GET, "/mcp-grants?level=model-group", None)
+        .await
+        .expect(StatusCode::BAD_REQUEST);
+    // Lesen im Bereich: Team-Admin (Zuweisung nennt o1) sieht global und Organisation.
+    let l = env
+        .as_(ta, Method::GET, "/mcp-grants", None)
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(
+        names(l),
+        [
+            "everyone",
+            "member-fake",
+            "o1-fake",
+            "o1-lim",
+            "o1-other",
+            "t1-fake"
+        ]
+    );
+    env.as_(ta, Method::GET, "/mcp-grants/o1-lim", None)
+        .await
+        .expect(StatusCode::OK);
+
+    // „Wirksam für …“: Herkunft je Freigabe und Begründung je Tool.
+    let e = env
+        .admin(
+            Method::GET,
+            "/mcp-servers/fake/effective?apiKey=member&tools=echo,get_x,drop_db",
+            None,
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(e["team"], "t1");
+    assert_eq!(e["organization"], "o1");
+    assert_eq!(e["serverAllowed"], true, "{e}");
+    let roles: Vec<(String, String)> = e["grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| {
+            (
+                g["name"].as_str().unwrap().to_owned(),
+                g["role"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let want: Vec<(String, String)> = [
+        ("everyone", "grant"),
+        ("o1-fake", "grant"),
+        ("o1-lim", "limit"),
+        ("o1-other", "grant"),
+        ("t1-fake", "grant"),
+        ("member-fake", "restrict"),
+    ]
+    .iter()
+    .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+    .collect();
+    assert_eq!(roles, want, "{e}");
+    let tools = e["tools"].as_array().unwrap();
+    assert_eq!(tools[0]["name"], "echo");
+    assert_eq!(tools[0]["allowed"], false);
+    assert_eq!(tools[0]["outside"], json!(["limit:organization"]));
+    assert_eq!(tools[2]["excludedBy"], json!(["everyone"]));
+    // Team-Admin darf für Keys des eigenen Teams auswerten, nicht für fremde.
+    env.as_(
+        ta,
+        Method::GET,
+        "/mcp-servers/fake/effective?apiKey=member",
+        None,
+    )
+    .await
+    .expect(StatusCode::OK);
+    env.as_(
+        ta,
+        Method::GET,
+        "/mcp-servers/fake/effective?apiKey=solo",
+        None,
+    )
+    .await
+    .expect(StatusCode::FORBIDDEN);
+    env.admin(Method::GET, "/mcp-servers/fake/effective?apiKey=nope", None)
+        .await
+        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    env.admin(
+        Method::GET,
+        "/mcp-servers/nope/effective?apiKey=member",
+        None,
+    )
+    .await
+    .expect(StatusCode::NOT_FOUND);
+
+    // Grenze entfernen: Team-Key wieder wie vorher (Team-Freigabe ∩ Key-Freigabe = echo).
+    env.admin(Method::DELETE, "/mcp-grants/o1-lim", None)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    env.wait_tools(key_team, &["fake__echo"]).await;
+    env.wait_tools(key_solo, &["fake__echo"]).await;
+    let e = env
+        .admin(
+            Method::GET,
+            "/mcp-servers/fake/effective?apiKey=member&tools=echo",
+            None,
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(e["tools"][0]["allowed"], true, "{e}");
+    assert_eq!(
+        e["tools"][0]["grantedBy"],
+        json!(["everyone", "o1-fake", "o1-other", "t1-fake"])
+    );
+    assert_eq!(e["tools"][0]["restrictedBy"], json!(["member-fake"]));
 }
 
 async fn gitops_rules(env: &Env) {

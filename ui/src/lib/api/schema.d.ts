@@ -687,6 +687,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/mcp-servers/{name}/effective": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** „Wirksam für …“: welche Freigaben für einen API-Key gelten und welche Tools erlaubt sind. */
+        get: operations["effective_mcp_server"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/mcp-servers:status": {
         parameters: {
             query?: never;
@@ -3312,6 +3329,60 @@ export interface components {
          * @enum {string}
          */
         McpConnectionState: "up" | "down" | "idle" | "disabled";
+        /** @description „Wirksam für …“: Freigaben eines Servers für einen API-Key. */
+        McpEffective: {
+            /** @description API-Key. */
+            apiKey: string;
+            /** @description Anwendbare Freigaben, geordnet global → Organisation → Team → Key, je Ebene nach Name. */
+            grants: components["schemas"]["McpEffectiveGrant"][];
+            /** @description Organisation des Keys. */
+            organization: string;
+            /** @description Tool-Aufrufe nur mit Laufkennung. */
+            requireRun: boolean;
+            /** @description Server. */
+            server: string;
+            /** @description Server für den Key freigegeben (Erteilung vorhanden, keine Grenze sperrt ihn). */
+            serverAllowed: boolean;
+            /** @description Team des Keys (falls vorhanden). */
+            team?: string | null;
+            /** @description Entscheidung je angefragtem Tool (`?tools=`). */
+            tools: components["schemas"]["McpEffectiveTool"][];
+        };
+        /** @description Eine anwendbare Freigabe mit ihrer Herkunft. */
+        McpEffectiveGrant: {
+            /** @description Modus. */
+            mode: components["schemas"]["McpGrantMode"];
+            /** @description Name der Freigabe. */
+            name: string;
+            /** @description Verlangt eine Laufkennung. */
+            requireRun: boolean;
+            /** @description Rolle in der Auswertung. */
+            role: components["schemas"]["McpGrantRole"];
+            /** @description Ebene und Ziel. */
+            subject: components["schemas"]["Scope"];
+            /** @description Tool-Muster der Freigabe (leer = alle). */
+            tools: string[];
+        };
+        /** @description Entscheidung für ein Tool mit Begründung (Namen der Freigaben). */
+        McpEffectiveTool: {
+            /** @description Erlaubt? */
+            allowed: boolean;
+            /** @description Freigaben, deren Ausschluss (`!muster`) das Tool trifft. */
+            excludedBy: string[];
+            /** @description Erteilende Freigaben, die das Tool umfassen. */
+            grantedBy: string[];
+            /** @description Obergrenzen, die das Tool umfassen. */
+            limitedBy: string[];
+            /** @description Tool-Name beim Upstream. */
+            name: string;
+            /**
+             * @description Ebenen mit Grenze bzw. Einschränkung, die das Tool nicht umfassen
+             *     (`limit:organization`, `restrict:api-key`).
+             */
+            outside: string[];
+            /** @description Key-Freigaben (Einschränkung), die das Tool umfassen. */
+            restrictedBy: string[];
+        };
         /** @description MCP-Freigabe (gelesen). */
         McpGrant: {
             /**
@@ -3323,6 +3394,11 @@ export interface components {
             metadata: components["schemas"]["ObjectMeta"];
             /** @description Spezifikation. */
             spec: components["schemas"]["McpGrantSpec"];
+            /**
+             * @description Hinweise beim Schreiben (z. B. Freigabe liegt vollständig außerhalb einer Obergrenze,
+             *     E37); nur in der Antwort auf `POST`/`PUT`, nicht Teil des ETags.
+             */
+            warnings?: string[];
         };
         /** @description MCP-Freigabe (Eingabe für Anlegen und Ersetzen). */
         McpGrantInput: {
@@ -3338,8 +3414,20 @@ export interface components {
             /** @description Cursor der nächsten Seite (`?cursor=`), fehlt auf der letzten Seite. */
             nextCursor?: string | null;
         };
-        /** @description Freigabe von MCP-Tools für einen API-Key oder ein Team. */
+        /**
+         * @description Wirkung einer MCP-Freigabe (E37, `docs/konzept/20-mcp-upstream-anmeldung.md` §3).
+         * @enum {string}
+         */
+        McpGrantMode: "allow" | "limit";
+        /**
+         * @description Rolle einer anwendbaren Freigabe in der Auswertung.
+         * @enum {string}
+         */
+        McpGrantRole: "grant" | "limit" | "restrict";
+        /** @description Freigabe von MCP-Tools auf einer Ebene (`global`, `organization`, `team`, `api-key`). */
         McpGrantSpec: {
+            /** @description `allow` (Standard) erteilt, `limit` begrenzt (nur `global`/`organization`/`team`; E37). */
+            mode?: components["schemas"]["McpGrantMode"];
             /**
              * @description Tool-Aufrufe dieses Servers nur mit gültiger Laufkennung (`x-aigw-run`, AIGW-129).
              *     Gilt, sobald eine anwendbare Freigabe (Team oder Key) es verlangt.
@@ -3347,7 +3435,7 @@ export interface components {
             requireRun?: boolean;
             /** @description MCP-Server (Name). */
             server: string;
-            /** @description Empfänger der Freigabe (`level` = `team` oder `api-key`). */
+            /** @description Empfänger der Freigabe: `global` (ohne `target`), `organization`, `team` oder `api-key`. */
             subject: components["schemas"]["Scope"];
             /** @description Freigegebene Tools; leer = alle Tools des Servers. */
             tools?: string[];
@@ -9070,10 +9158,16 @@ export interface operations {
                 label?: string;
                 /** @description Nur Freigaben für diesen Server. */
                 server?: string;
+                /** @description Nur Freigaben dieser Ebene (`global`, `organization`, `team`, `api-key`). */
+                level?: string;
+                /** @description Nur Freigaben für diese Organisation (Ebene `organization`). */
+                organization?: string;
                 /** @description Nur Freigaben für dieses Team. */
                 team?: string;
                 /** @description Nur Freigaben für diesen API-Key. */
                 apiKey?: string;
+                /** @description Nur Freigaben mit diesem Modus (`allow`, `limit`). */
+                mode?: components["schemas"]["McpGrantMode"];
             };
             header?: never;
             path?: never;
@@ -9768,6 +9862,79 @@ export interface operations {
             };
             /** @description If-Match fehlt (F38) */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    effective_mcp_server: {
+        parameters: {
+            query: {
+                /** @description API-Key, für den ausgewertet wird. */
+                apiKey: string;
+                /** @description Zu prüfende Tool-Namen (beim Upstream), kommagetrennt (höchstens 100). */
+                tools?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Server */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Auswertung */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpEffective"];
+                };
+            };
+            /** @description Ungültige Parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Kein Leserecht auf den Key */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Server nicht gefunden */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unbekannter API-Key */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

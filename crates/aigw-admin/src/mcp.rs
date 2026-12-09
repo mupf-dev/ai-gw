@@ -7,19 +7,25 @@
 //!   `admin`). Prüfung wie in GitOps über [`aigw_core::mcp::validate_server`]: URL gegen die
 //!   SSRF-Regeln ([`aigw_core::upstream`]), Name ohne `__`, Einstellungen; Zugangsdaten bzw.
 //!   Secret müssen existieren und das Token-Feld enthalten (`422` mit `issues`, AIGW-90).
-//! - `/admin/api/v1/mcp-grants` – Freigaben für ein Team (Geltungsbereich: das Team, schreiben
-//!   also Org-/globaler Admin) oder einen API-Key (Geltungsbereich: im Team des Keys, schreiben
-//!   also auch Team-Admins; die Team-Freigabe bleibt Obergrenze, siehe
-//!   `docs/konzept/15-mcp-gateway.md`). Keys ohne Team: global.
+//! - `/admin/api/v1/mcp-grants` – Freigaben auf allen Ebenen (E37, Rechte nach
+//!   `docs/konzept/20-mcp-upstream-anmeldung.md` §4): `global` (lesen jede wirksame Rolle,
+//!   schreiben globaler `admin`), `organization` (`allow`: `admin` der Organisation und
+//!   `org-admin`; `limit`: nur globaler `admin`), `team` (`org-admin`, `admin` der
+//!   Organisation; `team-admin` nicht) und `api-key` (wie der Key: im Team auch `team-admin`,
+//!   Keys ohne Team in ihrer Organisation). Freigaben, die vollständig außerhalb einer
+//!   Obergrenze liegen, werden gespeichert und in `warnings` gemeldet.
+//! - `/admin/api/v1/mcp-servers/{name}/effective?apiKey=` – „Wirksam für …“: anwendbare
+//!   Freigaben mit ihrer Rolle (erteilt/begrenzt/schränkt ein) und die Entscheidung je Tool.
 
 // `#[utoipa::path(params(…))]` erzeugt für IntoParams-Typen qualifizierte Pfade.
 #![allow(unused_qualifications)]
 
 use std::collections::HashMap;
 
+use aigw_core::mcp::ToolPattern;
 use aigw_core::resource::{
-    Id, McpGrantSpec, McpServerSpec, McpTransport, Object, ObjectMeta, ResourceKind, ScopeLevel,
-    TeamSpec,
+    Id, McpGrantMode, McpGrantSpec, McpServerSpec, McpTransport, Object, ObjectMeta,
+    OrganizationSpec, ResourceKind, ScopeLevel, TeamSpec,
 };
 use aigw_store::{ListFilter, StoreError};
 use axum::Json;
@@ -177,6 +183,10 @@ pub struct McpGrant {
     pub metadata: ObjectMeta,
     /// Spezifikation.
     pub spec: McpGrantSpec,
+    /// Hinweise beim Schreiben (z. B. Freigabe liegt vollständig außerhalb einer Obergrenze,
+    /// E37); nur in der Antwort auf `POST`/`PUT`, nicht Teil des ETags.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 impl From<Object<McpGrantSpec>> for McpGrant {
@@ -185,6 +195,7 @@ impl From<Object<McpGrantSpec>> for McpGrant {
             id: o.id,
             metadata: o.metadata,
             spec: o.spec,
+            warnings: Vec::new(),
         }
     }
 }
@@ -225,14 +236,21 @@ pub struct McpGrantQuery {
     pub label: Option<String>,
     /// Nur Freigaben für diesen Server.
     pub server: Option<String>,
+    /// Nur Freigaben dieser Ebene (`global`, `organization`, `team`, `api-key`).
+    pub level: Option<String>,
+    /// Nur Freigaben für diese Organisation (Ebene `organization`).
+    pub organization: Option<String>,
     /// Nur Freigaben für dieses Team.
     pub team: Option<String>,
     /// Nur Freigaben für diesen API-Key.
     pub api_key: Option<String>,
+    /// Nur Freigaben mit diesem Modus (`allow`, `limit`).
+    pub mode: Option<McpGrantMode>,
 }
 
-/// Team → Organisation und API-Key → Team (für die Rollenprüfung).
+/// Organisationen, Team → Organisation und API-Key → Team (für die Rollenprüfung).
 struct Scopes {
+    organizations: std::collections::HashSet<String>,
     team_orgs: HashMap<String, String>,
     /// API-Key → (Team, Organisation).
     key_teams: HashMap<String, (Option<String>, String)>,
@@ -240,6 +258,13 @@ struct Scopes {
 
 impl Scopes {
     async fn load(st: &AdminState) -> Result<Self, Problem> {
+        let organizations = st
+            .store
+            .list::<OrganizationSpec>()
+            .await?
+            .into_iter()
+            .map(|o| o.metadata.name)
+            .collect();
         let team_orgs = st
             .store
             .list::<TeamSpec>()
@@ -255,40 +280,171 @@ impl Scopes {
             .map(|k| (k.metadata.name, (k.spec.team, k.spec.organization)))
             .collect();
         Ok(Self {
+            organizations,
             team_orgs,
             key_teams,
         })
     }
 
-    /// Geltungsbereich einer Freigabe; unbekanntes Team/Key → `422`.
-    fn target(&self, spec: &McpGrantSpec) -> Result<Target, Problem> {
-        let name = spec.subject.target.clone().unwrap_or_default();
-        let in_team = |team: &str| {
-            Target::in_team(
+    /// Geltungsbereich eines API-Keys; unbekannter Key → `422`.
+    fn key_target(&self, name: &str) -> Result<Target, Problem> {
+        match self.key_teams.get(name) {
+            Some((Some(team), _)) => Ok(Target::in_team(
                 self.team_orgs.get(team).cloned().unwrap_or_default(),
-                team.to_owned(),
-            )
-        };
+                team.clone(),
+            )),
+            // F193: Keys ohne Team liegen direkt in ihrer Organisation.
+            Some((None, org)) => Ok(Target::InOrganization(org.clone())),
+            None => Err(Problem::invalid(format!(
+                "subject.target: unbekannter API-Key {name:?}"
+            ))),
+        }
+    }
+
+    /// Bereich zum **Lesen** einer Freigabe; unbekanntes Ziel → `422`.
+    fn read_target(&self, spec: &McpGrantSpec) -> Result<Target, Problem> {
+        self.target(spec, Permission::Read)
+    }
+
+    /// Bereich zum **Schreiben** einer Freigabe (§4); unbekanntes Ziel → `422`.
+    fn write_target(&self, spec: &McpGrantSpec) -> Result<Target, Problem> {
+        self.target(spec, Permission::Write)
+    }
+
+    fn target(&self, spec: &McpGrantSpec, perm: Permission) -> Result<Target, Problem> {
+        let name = spec.subject.target.clone().unwrap_or_default();
         match spec.subject.level {
+            // Lesen: jede wirksame Rolle; schreiben: globaler `admin` (Katalog-Regel).
+            ScopeLevel::Global => Ok(Target::Catalog),
+            ScopeLevel::Organization => {
+                if !self.organizations.contains(&name) {
+                    return Err(Problem::invalid(format!(
+                        "subject.target: unbekannte Organisation {name:?}"
+                    )));
+                }
+                Ok(match (perm, spec.mode) {
+                    (Permission::Write, McpGrantMode::Allow) => Target::InOrganization(name),
+                    // Org-Grenzen setzt nur der globale `admin` (E37).
+                    (Permission::Write, McpGrantMode::Limit) => Target::Global,
+                    _ => Target::Organization(name),
+                })
+            }
             ScopeLevel::Team => match self.team_orgs.get(&name) {
                 Some(org) => Ok(Target::team(org.clone(), name)),
                 None => Err(Problem::invalid(format!(
                     "subject.target: unbekanntes Team {name:?}"
                 ))),
             },
-            ScopeLevel::ApiKey => match self.key_teams.get(&name) {
-                Some((Some(team), _)) => Ok(in_team(team)),
-                // F193: Keys ohne Team liegen direkt in ihrer Organisation.
-                Some((None, org)) => Ok(Target::InOrganization(org.clone())),
-                None => Err(Problem::invalid(format!(
-                    "subject.target: unbekannter API-Key {name:?}"
-                ))),
-            },
-            _ => Err(Problem::invalid(
-                "subject.level: nur `team` oder `api-key` erlaubt",
+            ScopeLevel::ApiKey => self.key_target(&name),
+            ScopeLevel::ModelGroup => Err(Problem::invalid(
+                "subject.level: nur `global`, `organization`, `team` oder `api-key` erlaubt",
             )),
         }
     }
+
+    /// Obergrenzen-Ebenen oberhalb der Freigabe (eigene Ebene eingeschlossen):
+    /// `(Ebene, Ziel)`.
+    fn ceilings(&self, spec: &McpGrantSpec) -> Vec<(ScopeLevel, Option<String>)> {
+        let target = spec.subject.target.clone();
+        let mut out = vec![(ScopeLevel::Global, None)];
+        let (org, team) = match spec.subject.level {
+            ScopeLevel::Global | ScopeLevel::ModelGroup => (None, None),
+            ScopeLevel::Organization => (target, None),
+            ScopeLevel::Team => (
+                target.as_ref().and_then(|t| self.team_orgs.get(t)).cloned(),
+                target,
+            ),
+            ScopeLevel::ApiKey => match target.as_ref().and_then(|k| self.key_teams.get(k)) {
+                Some((team, org)) => (Some(org.clone()), team.clone()),
+                None => (None, None),
+            },
+        };
+        if let Some(o) = org {
+            out.push((ScopeLevel::Organization, Some(o)));
+        }
+        if let Some(t) = team {
+            out.push((ScopeLevel::Team, Some(t)));
+        }
+        out
+    }
+}
+
+/// Grob-Prüfung auf Überschneidung zweier Muster: Ein Muster passt auf den Text des anderen.
+/// Liefert im Zweifel `true` (Warnungen sollen nicht fälschlich erscheinen).
+fn overlaps(a: &str, b: &str) -> bool {
+    match (ToolPattern::parse(a), ToolPattern::parse(b)) {
+        (Ok(pa), Ok(pb)) => pa.matches(b) || pb.matches(a),
+        _ => true,
+    }
+}
+
+/// Positive Muster einer Werkzeugliste (`None` = alle).
+fn positive(tools: &[String]) -> Option<Vec<&str>> {
+    let p: Vec<&str> = tools
+        .iter()
+        .map(String::as_str)
+        .filter(|t| !t.starts_with('!'))
+        .collect();
+    (!p.is_empty()).then_some(p)
+}
+
+/// Warnungen: Die Freigabe liegt vollständig außerhalb einer Obergrenze (E37/§4). Gespeichert
+/// wird trotzdem – ein Senken der Grenze soll keine Kaskade erzwingen.
+async fn ceiling_warnings(
+    st: &AdminState,
+    scopes: &Scopes,
+    name: &str,
+    spec: &McpGrantSpec,
+) -> Result<Vec<String>, Problem> {
+    if spec.mode == McpGrantMode::Limit {
+        return Ok(Vec::new());
+    }
+    let grants: Vec<_> = st
+        .store
+        .list::<McpGrantSpec>()
+        .await?
+        .into_iter()
+        .filter(|g| g.spec.server == spec.server && g.spec.mode == McpGrantMode::Limit)
+        .collect();
+    let mut out = Vec::new();
+    for (level, target) in scopes.ceilings(spec) {
+        let limits: Vec<_> = grants
+            .iter()
+            .filter(|g| {
+                g.metadata.name != name
+                    && g.spec.subject.level == level
+                    && g.spec.subject.target == target
+            })
+            .collect();
+        if limits.is_empty() {
+            continue;
+        }
+        let label = match &target {
+            Some(t) => format!("{}:{t}", level.as_str()),
+            None => level.as_str().to_owned(),
+        };
+        let names: Vec<&str> = limits.iter().map(|g| g.metadata.name.as_str()).collect();
+        let blocked = limits.iter().any(|g| {
+            g.spec.tools.iter().any(|t| {
+                t.strip_prefix('!')
+                    .is_some_and(|b| b.chars().all(|c| c == '*'))
+            })
+        });
+        let inside = !blocked
+            && limits
+                .iter()
+                .any(|g| match (positive(&g.spec.tools), positive(&spec.tools)) {
+                    (None, _) | (_, None) => true,
+                    (Some(l), Some(mine)) => mine.iter().any(|m| l.iter().any(|x| overlaps(m, x))),
+                });
+        if !inside {
+            out.push(format!(
+                "Freigabe liegt vollständig außerhalb der Obergrenze {label} ({}) und wirkt dort nicht",
+                names.join(", ")
+            ));
+        }
+    }
+    Ok(out)
 }
 
 fn grant_etag(g: &McpGrant) -> String {
@@ -328,6 +484,28 @@ pub(crate) async fn list_mcp_grants(
     // Filter und Geltungsbereich (Team bzw. Team des Keys) laufen in SQL (F42).
     let mut filters = Vec::new();
     filters.extend(q.server.iter().map(|s| ListFilter::Server(s.clone())));
+    if let Some(l) = &q.level {
+        if !matches!(
+            ScopeLevel::parse(l),
+            Some(
+                ScopeLevel::Global
+                    | ScopeLevel::Organization
+                    | ScopeLevel::Team
+                    | ScopeLevel::ApiKey
+            )
+        ) {
+            return Err(Problem::bad_request(
+                "level: `global`, `organization`, `team` oder `api-key`",
+            ));
+        }
+        filters.push(ListFilter::Level(l.clone()));
+    }
+    filters.extend(
+        q.organization
+            .iter()
+            .map(|o| ListFilter::Subject(ScopeLevel::Organization, o.clone())),
+    );
+    filters.extend(q.mode.map(|m| ListFilter::Mode(m.as_str().to_owned())));
     filters.extend(
         q.team
             .iter()
@@ -375,16 +553,18 @@ pub(crate) async fn create_mcp_grant(
 ) -> ApiResult {
     let Json(input) = body?;
     aigw_core::mcp::validate_grant(&input.spec).map_err(Problem::invalid)?;
-    let target = Scopes::load(&st).await?.target(&input.spec)?;
-    p.require_on(Permission::Write, &target)?;
+    let scopes = Scopes::load(&st).await?;
+    p.require_on(Permission::Write, &scopes.write_target(&input.spec)?)?;
     let _guard = st.write_lock.lock().await;
     check_grant(&st, &input.spec).await?;
+    let warnings = ceiling_warnings(&st, &scopes, &input.metadata.name, &input.spec).await?;
     let obj = st
         .store
         .create(p.actor(), input.metadata, input.spec)
         .await?;
-    let g = McpGrant::from(obj);
+    let mut g = McpGrant::from(obj);
     let tag = grant_etag(&g);
+    g.warnings = warnings;
     let location = format!("{BASE}/mcp-grants/{}", g.metadata.name);
     Ok(created_at(
         json_with(StatusCode::CREATED, Some(tag), &g),
@@ -411,7 +591,7 @@ pub(crate) async fn get_mcp_grant(
     Path(name): Path<String>,
 ) -> ApiResult {
     let g = McpGrant::from(st.store.get::<McpGrantSpec>(&name).await?);
-    let target = Scopes::load(&st).await?.target(&g.spec)?;
+    let target = Scopes::load(&st).await?.read_target(&g.spec)?;
     p.require_on(Permission::Read, &target)?;
     Ok(json_with(StatusCode::OK, Some(grant_etag(&g)), &g))
 }
@@ -447,14 +627,19 @@ pub(crate) async fn put_mcp_grant(
     let meta = same_name(&name, input.metadata)?;
     aigw_core::mcp::validate_grant(&input.spec).map_err(Problem::invalid)?;
     let scopes = Scopes::load(&st).await?;
-    // Neuer und bisheriger Geltungsbereich (Freigabe nicht in fremde Teams verschieben).
-    p.require_on(Permission::Write, &scopes.target(&input.spec)?)?;
+    // Neuer und bisheriger Geltungsbereich (Freigabe nicht in fremde Teams verschieben, eine
+    // Grenze nicht durch Umstellen auf `allow` entfernen).
+    p.require_on(Permission::Write, &scopes.write_target(&input.spec)?)?;
     let _guard = st.write_lock.lock().await;
     let current = McpGrant::from(st.store.get::<McpGrantSpec>(&name).await?);
-    p.require_on(Permission::Write, &scopes.target(&current.spec)?)?;
+    p.require_on(
+        Permission::Write,
+        &scopes.write_target(&current.spec).unwrap_or(Target::Global),
+    )?;
     let expect = check_if_match(&headers, &grant_etag(&current), current.metadata.updated_at)?;
     check_grant(&st, &input.spec).await?;
-    let g = McpGrant::from(
+    let warnings = ceiling_warnings(&st, &scopes, &name, &input.spec).await?;
+    let mut g = McpGrant::from(
         st.store
             .update_with(
                 p.actor(),
@@ -464,7 +649,9 @@ pub(crate) async fn put_mcp_grant(
             )
             .await?,
     );
-    Ok(json_with(StatusCode::OK, Some(grant_etag(&g)), &g))
+    let tag = grant_etag(&g);
+    g.warnings = warnings;
+    Ok(json_with(StatusCode::OK, Some(tag), &g))
 }
 
 /// Löscht eine MCP-Freigabe.
@@ -495,7 +682,7 @@ pub(crate) async fn delete_mcp_grant(
     // Verwaiste Freigaben (Team/Key gelöscht) darf ein globaler Admin entfernen.
     let target = Scopes::load(&st)
         .await?
-        .target(&current.spec)
+        .write_target(&current.spec)
         .unwrap_or(Target::Global);
     p.require_on(Permission::Write, &target)?;
     let expect = check_if_match(&headers, &grant_etag(&current), current.metadata.updated_at)?;
@@ -508,6 +695,223 @@ pub(crate) async fn delete_mcp_grant(
         )
         .await?;
     Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+// ---------------------------------------------------------------------------------------------
+// „Wirksam für …“ (Konzept 20 §13, Stufe 1: nur Tools)
+// ---------------------------------------------------------------------------------------------
+
+/// Höchstzahl der in einer Anfrage geprüften Tools.
+const MAX_EFFECTIVE_TOOLS: usize = 100;
+
+/// Parameter für „Wirksam für …“.
+#[derive(Debug, Clone, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query, rename_all = "camelCase")]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct McpEffectiveQuery {
+    /// API-Key, für den ausgewertet wird.
+    pub api_key: String,
+    /// Zu prüfende Tool-Namen (beim Upstream), kommagetrennt (höchstens 100).
+    pub tools: Option<String>,
+}
+
+/// Rolle einer anwendbaren Freigabe in der Auswertung.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum McpGrantRole {
+    /// Erteilt (`allow` auf `global`/`organization`/`team`, bei Keys ohne Team auch `api-key`).
+    Grant,
+    /// Begrenzt (`limit`).
+    Limit,
+    /// Schränkt ein (Key-Freigabe bei Keys mit Team).
+    Restrict,
+}
+
+impl From<aigw_mcp::GrantRole> for McpGrantRole {
+    fn from(r: aigw_mcp::GrantRole) -> Self {
+        match r {
+            aigw_mcp::GrantRole::Grant => Self::Grant,
+            aigw_mcp::GrantRole::Limit => Self::Limit,
+            aigw_mcp::GrantRole::Restrict => Self::Restrict,
+        }
+    }
+}
+
+/// Eine anwendbare Freigabe mit ihrer Herkunft.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct McpEffectiveGrant {
+    /// Name der Freigabe.
+    pub name: String,
+    /// Ebene und Ziel.
+    pub subject: aigw_core::resource::Scope,
+    /// Modus.
+    pub mode: McpGrantMode,
+    /// Rolle in der Auswertung.
+    pub role: McpGrantRole,
+    /// Tool-Muster der Freigabe (leer = alle).
+    pub tools: Vec<String>,
+    /// Verlangt eine Laufkennung.
+    pub require_run: bool,
+}
+
+/// Entscheidung für ein Tool mit Begründung (Namen der Freigaben).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct McpEffectiveTool {
+    /// Tool-Name beim Upstream.
+    pub name: String,
+    /// Erlaubt?
+    pub allowed: bool,
+    /// Erteilende Freigaben, die das Tool umfassen.
+    pub granted_by: Vec<String>,
+    /// Obergrenzen, die das Tool umfassen.
+    pub limited_by: Vec<String>,
+    /// Key-Freigaben (Einschränkung), die das Tool umfassen.
+    pub restricted_by: Vec<String>,
+    /// Freigaben, deren Ausschluss (`!muster`) das Tool trifft.
+    pub excluded_by: Vec<String>,
+    /// Ebenen mit Grenze bzw. Einschränkung, die das Tool nicht umfassen
+    /// (`limit:organization`, `restrict:api-key`).
+    pub outside: Vec<String>,
+}
+
+/// „Wirksam für …“: Freigaben eines Servers für einen API-Key.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct McpEffective {
+    /// Server.
+    pub server: String,
+    /// API-Key.
+    pub api_key: String,
+    /// Organisation des Keys.
+    pub organization: String,
+    /// Team des Keys (falls vorhanden).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
+    /// Server für den Key freigegeben (Erteilung vorhanden, keine Grenze sperrt ihn).
+    pub server_allowed: bool,
+    /// Tool-Aufrufe nur mit Laufkennung.
+    pub require_run: bool,
+    /// Anwendbare Freigaben, geordnet global → Organisation → Team → Key, je Ebene nach Name.
+    pub grants: Vec<McpEffectiveGrant>,
+    /// Entscheidung je angefragtem Tool (`?tools=`).
+    pub tools: Vec<McpEffectiveTool>,
+}
+
+fn level_rank(l: ScopeLevel) -> u8 {
+    match l {
+        ScopeLevel::Global => 0,
+        ScopeLevel::Organization => 1,
+        ScopeLevel::Team => 2,
+        ScopeLevel::ApiKey => 3,
+        ScopeLevel::ModelGroup => 4,
+    }
+}
+
+/// „Wirksam für …“: welche Freigaben für einen API-Key gelten und welche Tools erlaubt sind.
+#[utoipa::path(
+    get, path = "/admin/api/v1/mcp-servers/{name}/effective", tag = "mcp-servers",
+    params(("name" = String, Path, description = "Server"), McpEffectiveQuery),
+    responses(
+        (status = 200, description = "Auswertung", body = McpEffective),
+        (status = 400, description = "Ungültige Parameter", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Nicht angemeldet", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Kein Leserecht auf den Key", body = Problem, content_type = "application/problem+json"),
+        (status = 404, description = "Server nicht gefunden", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "Unbekannter API-Key", body = Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []))
+)]
+pub(crate) async fn effective_mcp_server(
+    State(st): St,
+    Extension(p): Extension<Principal>,
+    Path(name): Path<String>,
+    q: Result<Query<McpEffectiveQuery>, QueryRejection>,
+) -> ApiResult {
+    let Query(q) = q?;
+    let tools: Vec<String> = q
+        .tools
+        .as_deref()
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if tools.len() > MAX_EFFECTIVE_TOOLS {
+        return Err(Problem::bad_request(format!(
+            "tools: höchstens {MAX_EFFECTIVE_TOOLS} Einträge"
+        )));
+    }
+    // Server muss existieren (404).
+    st.store.get::<McpServerSpec>(&name).await?;
+    let scopes = Scopes::load(&st).await?;
+    p.require_on(Permission::Read, &scopes.key_target(&q.api_key)?)?;
+    let (team, organization) = scopes
+        .key_teams
+        .get(&q.api_key)
+        .cloned()
+        .unwrap_or_default();
+    let organization = team
+        .as_ref()
+        .and_then(|t| scopes.team_orgs.get(t).cloned())
+        .unwrap_or(organization);
+    let caller = aigw_mcp::Caller {
+        api_key: &q.api_key,
+        team: team.as_deref(),
+        organization: Some(organization.as_str()),
+    };
+    let grants: Vec<_> = st
+        .store
+        .list::<McpGrantSpec>()
+        .await?
+        .into_iter()
+        .filter(|g| g.spec.server == name)
+        .collect();
+    let access = aigw_mcp::Access::evaluate(grants.iter(), &caller);
+    let mut applied: Vec<McpEffectiveGrant> = grants
+        .iter()
+        .filter_map(|g| {
+            aigw_mcp::role_of(&g.spec, &caller).map(|role| McpEffectiveGrant {
+                name: g.metadata.name.clone(),
+                subject: g.spec.subject.clone(),
+                mode: g.spec.mode,
+                role: role.into(),
+                tools: g.spec.tools.clone(),
+                require_run: g.spec.require_run,
+            })
+        })
+        .collect();
+    applied.sort_by(|a, b| {
+        (level_rank(a.subject.level), &a.name).cmp(&(level_rank(b.subject.level), &b.name))
+    });
+    let tools = tools
+        .into_iter()
+        .map(|t| {
+            let e = access.explain_tool(&name, &t);
+            McpEffectiveTool {
+                name: t,
+                allowed: e.allowed,
+                granted_by: e.granted_by,
+                limited_by: e.limited_by,
+                restricted_by: e.restricted_by,
+                excluded_by: e.excluded_by,
+                outside: e.outside,
+            }
+        })
+        .collect();
+    let body = McpEffective {
+        server_allowed: access.server_allowed(&name),
+        require_run: access.requires_run(&name),
+        server: name,
+        api_key: q.api_key,
+        organization,
+        team,
+        grants: applied,
+        tools,
+    };
+    Ok(json_with(StatusCode::OK, None, &body))
 }
 
 /// Routen der MCP-Ressourcen (ohne Authentifizierungsschicht).
@@ -523,6 +927,10 @@ pub(crate) fn router() -> axum::Router<AdminState> {
             get(get_mcp_server)
                 .put(put_mcp_server)
                 .delete(delete_mcp_server),
+        )
+        .route(
+            "/admin/api/v1/mcp-servers/{name}/effective",
+            get(effective_mcp_server),
         )
         .route(
             "/admin/api/v1/mcp-grants",
