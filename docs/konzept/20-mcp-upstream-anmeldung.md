@@ -1,7 +1,7 @@
 # 20 – MCP: Upstream-Anmeldung und Freigaben auf allen Ebenen (AIGW-151/152)
 
-**Status: Entwurf, vorgeschlagen, nicht gebaut.** Das Kapitel legt das Konzept zur Freigabe vor
-(Entscheidungen E37–E48 in [00-entscheidungen.md](00-entscheidungen.md), Status „vorgeschlagen“).
+**Status: freigegeben am 2026-12-09, Umsetzung in Stufen (§16).** Das Kapitel beschreibt das Konzept
+(Entscheidungen E37–E48 in [00-entscheidungen.md](00-entscheidungen.md), Status „entschieden“).
 Erst nach der Freigabe beginnt die Umsetzung in den Ausbaustufen aus §16.
 
 Es geht um zwei Fragen. Erstens: **Wer** darf einen Upstream-MCP-Server nutzen? Das regeln die

@@ -99,9 +99,9 @@ mit Fokus auf Effizienz im Hot Path und einer modernen Web-Administration.
 
 ## MCP: Upstream-Anmeldung und Freigaben (AIGW-151/152, [20-mcp-upstream-anmeldung.md](20-mcp-upstream-anmeldung.md))
 
-Status: **vorgeschlagen** (Entwurf zur Freigabe, nicht gebaut).
+Status: **entschieden** (freigegeben am 2026-12-09; Umsetzung in Stufen, siehe Kapitel 20 §16).
 
-| # | Thema | Entscheidung (vorgeschlagen) |
+| # | Thema | Entscheidung |
 |---|---|---|
 | E37 | Freigabe-Ebenen | `McpGrant` auf `global`, `organization`, `team`, `api-key` (später `agent`). `mode: allow` **erteilt**: Freigaben auf den äußeren Ebenen werden vereinigt. `mode: limit` **begrenzt** die eigene Ebene und alles darunter. Key-Freigaben schränken weiter ein, nur bei Keys ohne Team erteilen sie. Ausschluss gewinnt. Ohne neue Freigaben ist das Verhalten identisch mit heute. Org-Grenzen setzt nur der globale `admin`. |
 | E38 | `spec.auth` und Profile | Typisiertes `McpServer.spec.auth` (Profil `default`) plus benannte `spec.authProfiles`, die nur der globale `admin` schreibt. Geheimnisse nur als Verweis auf `Secret`. `credential`/`secret` bleiben als `static` gültig und werden unverändert exportiert. Gemeinsames Crate `aigw-oauth`, in das `aigw-providers::entra` umzieht. |
