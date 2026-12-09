@@ -6199,6 +6199,15 @@
             }
           },
           {
+            "name": "agent",
+            "in": "query",
+            "description": "Nur Freigaben für diese Agent-Identität (`<aussteller>/<kennung>`, AIGW-157).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "mode",
             "in": "query",
             "description": "Nur Freigaben mit diesem Modus (`allow`, `limit`).",
@@ -7329,6 +7338,15 @@
             "name": "user",
             "in": "query",
             "description": "Wirksamer Nutzer (AIGW-156): Aufruf im Auftrag dieses Nutzers mit delegiertem\nEntra-Token (nutzergebundene Verfahren wie `entra-obo`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "agent",
+            "in": "query",
+            "description": "Agent-Identität (`<aussteller>/<kennung>` aus `workloadIdentities` des Keys, AIGW-157):\nAufruf mit dem Token dieses Agenten (Freigaben und Bindungen der Ebene `agent`,\n`entra-agent-id`).",
             "required": false,
             "schema": {
               "type": "string"
@@ -20540,6 +20558,86 @@
           }
         }
       },
+      "McpAgentIdAuth": {
+        "type": "object",
+        "description": "`entra-agent-id` (AIGW-157, Konzept 20 §5.3, §7.4, E44): Das Gateway ist **Agent-Host** und\nhält das Credential des Agent Identity Blueprints. Für eine anmeldende Agent-Identität aus\n`agents` holt es erst das Blueprint-Token T1 (`fmi_path` = Agent-Identität) und damit das\nToken **als** Agent-Identität – autonom (`mode: app`) oder im Auftrag des Nutzers\n(`mode: obo`). Nur, wenn der Blueprint in `mcp.auth.agent_blueprints` (YAML) freigegeben ist;\ndas Eingangstoken wird nie weitergereicht.",
+        "required": [
+          "mode",
+          "blueprint",
+          "agents",
+          "scopes",
+          "issuer"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Positivliste der Agent-Identitäten (App-ID, Claim `azp`/`appid`) dieses Blueprints, für\ndie das Gateway Tokens holt."
+          },
+          "assignableTo": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "description": "Zuordenbar an (für Bindungen eingeschränkter Rollen)."
+          },
+          "audiences": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Nur `obo`: erlaubte `aud` des Eingangstokens (Standard: `blueprint.clientId` und\n`api://<blueprint.clientId>`; Entra tauscht nur Tokens mit `aud` = Blueprint)."
+          },
+          "blueprint": {
+            "$ref": "#/components/schemas/McpEntraClient",
+            "description": "Agent Identity Blueprint: `clientId` (App-ID des Blueprints), `tenantId` und Nachweis\n(`credential` wie bei `entra`; empfohlen `federatedManagedIdentity` bzw.\n`clientCertificate`)."
+          },
+          "header": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Header (Standard `authorization`)."
+          },
+          "issuer": {
+            "type": "string",
+            "description": "Name des Ausstellers aus `auth.jwt.issuers` (Profil `entra`), dessen Agent-Tokens gelten."
+          },
+          "mode": {
+            "$ref": "#/components/schemas/McpAgentMode",
+            "description": "`app` (eigenes Token des Agenten) oder `obo` (im Auftrag des Nutzers)."
+          },
+          "scheme": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/McpAuthScheme",
+                "description": "Schema (Standard `Bearer` beim Header `authorization`, sonst `none`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Scopes beim Upstream: `app` genau einer (`…/.default`), `obo` 1–32 delegierte Scopes;\nalle aus `mcp.auth.token_targets` (E47)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "McpAgentMode": {
+        "type": "string",
+        "description": "Modus von `entra-agent-id` (AIGW-157, Konzept 20 §7.4).",
+        "enum": [
+          "app",
+          "obo"
+        ]
+      },
       "McpAuth": {
         "oneOf": [
           {
@@ -20679,6 +20777,29 @@
               }
             ],
             "description": "Eigenes Token des Nutzers (Self-Service, AIGW-155)."
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/McpAgentIdAuth",
+                "description": "Microsoft Entra Agent ID, Gateway als Agent-Host (AIGW-157)."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "method"
+                ],
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "entra-agent-id"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "Microsoft Entra Agent ID, Gateway als Agent-Host (AIGW-157)."
           }
         ],
         "description": "Anmeldeprofil: Verfahren (`method`) und seine Felder."
@@ -20701,6 +20822,20 @@
           "identity"
         ],
         "properties": {
+          "actingAgent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Agent-Identität, als die das Gateway beim Upstream handelte (`entra-agent-id`, App-ID)."
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Agent-Identität des Aufrufers (`<aussteller>/<kennung>`, AIGW-157)."
+          },
           "binding": {
             "type": [
               "string",
@@ -20710,11 +20845,11 @@
           },
           "identity": {
             "type": "string",
-            "description": "Art der Upstream-Identität (`shared`, `obo`, `user`)."
+            "description": "Art der Upstream-Identität (`shared`, `obo`, `user`, `agent`)."
           },
           "method": {
             "type": "string",
-            "description": "Verfahren (`static`, `oauth2-client-credentials`, `entra-managed-identity`, `entra-obo`,\n`oauth2-user`, `user-token`, `none`)."
+            "description": "Verfahren (`static`, `oauth2-client-credentials`, `entra-managed-identity`, `entra-obo`,\n`oauth2-user`, `user-token`, `entra-agent-id`, `none`)."
           },
           "profile": {
             "type": [
@@ -20955,7 +21090,7 @@
       },
       "McpCredentialBindingSpec": {
         "type": "object",
-        "description": "Zuordnung eines Anmeldeprofils zu einer Ebene (Konzept 20 §8.1): `organization`, `team`\noder `api-key`. Je (Server, Ebene, Ziel) höchstens eine Bindung.",
+        "description": "Zuordnung eines Anmeldeprofils zu einer Ebene (Konzept 20 §8.1): `organization`, `team`,\n`api-key` oder `agent` (AIGW-157). Je (Server, Ebene, Ziel) höchstens eine Bindung.",
         "required": [
           "server",
           "subject"
@@ -20985,7 +21120,7 @@
           },
           "subject": {
             "$ref": "#/components/schemas/Scope",
-            "description": "Ebene und Ziel (`organization`, `team`, `api-key`)."
+            "description": "Ebene und Ziel (`organization`, `team`, `api-key`, `agent` mit `<aussteller>/<kennung>`)."
           }
         },
         "additionalProperties": false
@@ -21093,6 +21228,13 @@
           "auth"
         ],
         "properties": {
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ausgewertete Agent-Identität (`?agent=`, AIGW-157)."
+          },
           "apiKey": {
             "type": "string",
             "description": "API-Key."
@@ -21106,7 +21248,7 @@
             "items": {
               "$ref": "#/components/schemas/McpEffectiveGrant"
             },
-            "description": "Anwendbare Freigaben, geordnet global → Organisation → Team → Key, je Ebene nach Name."
+            "description": "Anwendbare Freigaben, geordnet global → Organisation → Team → Key → Agent, je Ebene nach\nName."
           },
           "organization": {
             "type": "string",
@@ -21151,6 +21293,13 @@
           "bindings"
         ],
         "properties": {
+          "actingAgent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Agent-Identität, als die das Gateway beim Upstream handelt (`entra-agent-id`, App-ID;\nAIGW-157)."
+          },
           "binding": {
             "type": [
               "string",
@@ -21163,7 +21312,7 @@
             "items": {
               "$ref": "#/components/schemas/McpEffectiveBinding"
             },
-            "description": "Anwendbare Bindungen (api-key > team > organization)."
+            "description": "Anwendbare Bindungen (agent > api-key > team > organization)."
           },
           "connection": {
             "oneOf": [
@@ -21231,7 +21380,7 @@
       },
       "McpEffectiveBinding": {
         "type": "object",
-        "description": "Anwendbare Bindung in der Reihenfolge der Auflösung (api-key > team > organization).",
+        "description": "Anwendbare Bindung in der Reihenfolge der Auflösung (agent > api-key > team > organization).",
         "required": [
           "name",
           "subject",
@@ -25128,7 +25277,8 @@
           "approval-requested",
           "approval-decided",
           "approval-executed",
-          "injection-signal"
+          "injection-signal",
+          "authorization-required"
         ]
       },
       "RunFlagSource": {
@@ -25435,7 +25585,8 @@
           "organization",
           "team",
           "api-key",
-          "model-group"
+          "model-group",
+          "agent"
         ]
       },
       "Secret": {

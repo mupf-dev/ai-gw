@@ -29,7 +29,8 @@ export interface RemovedStep {
   by: string;
 }
 
-export const LEVEL_RANK: Record<S['ScopeLevel'], number> = { global: 0, organization: 1, team: 2, 'api-key': 3, 'model-group': 4 };
+// `agent` (AIGW-157) gibt es nur bei MCP-Freigaben und -Bindungen, nie bei Plugin-Bindungen.
+export const LEVEL_RANK: Record<S['ScopeLevel'], number> = { global: 0, organization: 1, team: 2, 'api-key': 3, 'model-group': 4, agent: 5 };
 
 function matches(b: PluginBinding, c: ChainContext): boolean {
   const t = b.spec.scope.target ?? '';
@@ -44,6 +45,8 @@ function matches(b: PluginBinding, c: ChainContext): boolean {
       return !!c.apiKey && t === c.apiKey;
     case 'model-group':
       return !!c.modelGroup && t === c.modelGroup;
+    case 'agent':
+      return false;
   }
 }
 

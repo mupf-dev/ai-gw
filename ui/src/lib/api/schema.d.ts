@@ -3506,6 +3506,51 @@ export interface components {
             /** @description Ebene und Ziel. */
             scope: components["schemas"]["Scope"];
         };
+        /**
+         * @description `entra-agent-id` (AIGW-157, Konzept 20 §5.3, §7.4, E44): Das Gateway ist **Agent-Host** und
+         *     hält das Credential des Agent Identity Blueprints. Für eine anmeldende Agent-Identität aus
+         *     `agents` holt es erst das Blueprint-Token T1 (`fmi_path` = Agent-Identität) und damit das
+         *     Token **als** Agent-Identität – autonom (`mode: app`) oder im Auftrag des Nutzers
+         *     (`mode: obo`). Nur, wenn der Blueprint in `mcp.auth.agent_blueprints` (YAML) freigegeben ist;
+         *     das Eingangstoken wird nie weitergereicht.
+         */
+        McpAgentIdAuth: {
+            /**
+             * @description Positivliste der Agent-Identitäten (App-ID, Claim `azp`/`appid`) dieses Blueprints, für
+             *     die das Gateway Tokens holt.
+             */
+            agents: string[];
+            /** @description Zuordenbar an (für Bindungen eingeschränkter Rollen). */
+            assignableTo?: components["schemas"]["Scope"][];
+            /**
+             * @description Nur `obo`: erlaubte `aud` des Eingangstokens (Standard: `blueprint.clientId` und
+             *     `api://<blueprint.clientId>`; Entra tauscht nur Tokens mit `aud` = Blueprint).
+             */
+            audiences?: string[];
+            /**
+             * @description Agent Identity Blueprint: `clientId` (App-ID des Blueprints), `tenantId` und Nachweis
+             *     (`credential` wie bei `entra`; empfohlen `federatedManagedIdentity` bzw.
+             *     `clientCertificate`).
+             */
+            blueprint: components["schemas"]["McpEntraClient"];
+            /** @description Header (Standard `authorization`). */
+            header?: string | null;
+            /** @description Name des Ausstellers aus `auth.jwt.issuers` (Profil `entra`), dessen Agent-Tokens gelten. */
+            issuer: string;
+            /** @description `app` (eigenes Token des Agenten) oder `obo` (im Auftrag des Nutzers). */
+            mode: components["schemas"]["McpAgentMode"];
+            scheme?: components["schemas"]["McpAuthScheme"] | null;
+            /**
+             * @description Scopes beim Upstream: `app` genau einer (`…/.default`), `obo` 1–32 delegierte Scopes;
+             *     alle aus `mcp.auth.token_targets` (E47).
+             */
+            scopes: string[];
+        };
+        /**
+         * @description Modus von `entra-agent-id` (AIGW-157, Konzept 20 §7.4).
+         * @enum {string}
+         */
+        McpAgentMode: "app" | "obo";
         /** @description Anmeldeprofil: Verfahren (`method`) und seine Felder. */
         McpAuth: (components["schemas"]["McpStaticAuth"] & {
             /** @enum {string} */
@@ -3525,6 +3570,9 @@ export interface components {
         }) | (components["schemas"]["McpUserTokenAuth"] & {
             /** @enum {string} */
             method: "user-token";
+        }) | (components["schemas"]["McpAgentIdAuth"] & {
+            /** @enum {string} */
+            method: "entra-agent-id";
         });
         /**
          * @description Herkunft der gewählten Anmeldung.
@@ -3533,13 +3581,17 @@ export interface components {
         McpAuthOrigin: "binding" | "server-default" | "legacy" | "none";
         /** @description Upstream-Anmeldung eines MCP-Tool-Aufrufs im Request-Log (AIGW-155). */
         McpAuthRow: {
+            /** @description Agent-Identität, als die das Gateway beim Upstream handelte (`entra-agent-id`, App-ID). */
+            actingAgent?: string | null;
+            /** @description Agent-Identität des Aufrufers (`<aussteller>/<kennung>`, AIGW-157). */
+            agent?: string | null;
             /** @description Bindung. */
             binding?: string | null;
-            /** @description Art der Upstream-Identität (`shared`, `obo`, `user`). */
+            /** @description Art der Upstream-Identität (`shared`, `obo`, `user`, `agent`). */
             identity: string;
             /**
              * @description Verfahren (`static`, `oauth2-client-credentials`, `entra-managed-identity`, `entra-obo`,
-             *     `oauth2-user`, `user-token`, `none`).
+             *     `oauth2-user`, `user-token`, `entra-agent-id`, `none`).
              */
             method: string;
             /** @description Profil. */
@@ -3625,8 +3677,8 @@ export interface components {
             nextCursor?: string | null;
         };
         /**
-         * @description Zuordnung eines Anmeldeprofils zu einer Ebene (Konzept 20 §8.1): `organization`, `team`
-         *     oder `api-key`. Je (Server, Ebene, Ziel) höchstens eine Bindung.
+         * @description Zuordnung eines Anmeldeprofils zu einer Ebene (Konzept 20 §8.1): `organization`, `team`,
+         *     `api-key` oder `agent` (AIGW-157). Je (Server, Ebene, Ziel) höchstens eine Bindung.
          */
         McpCredentialBindingSpec: {
             auth?: components["schemas"]["McpAuth"] | null;
@@ -3634,7 +3686,7 @@ export interface components {
             profile?: string | null;
             /** @description MCP-Server (Name). */
             server: string;
-            /** @description Ebene und Ziel (`organization`, `team`, `api-key`). */
+            /** @description Ebene und Ziel (`organization`, `team`, `api-key`, `agent` mit `<aussteller>/<kennung>`). */
             subject: components["schemas"]["Scope"];
         };
         /** @description Parameter der Discovery-Vorschau. */
@@ -3672,11 +3724,16 @@ export interface components {
         };
         /** @description „Wirksam für …“: Freigaben eines Servers für einen API-Key. */
         McpEffective: {
+            /** @description Ausgewertete Agent-Identität (`?agent=`, AIGW-157). */
+            agent?: string | null;
             /** @description API-Key. */
             apiKey: string;
             /** @description Upstream-Anmeldung für diesen Key (AIGW-154). */
             auth: components["schemas"]["McpEffectiveAuth"];
-            /** @description Anwendbare Freigaben, geordnet global → Organisation → Team → Key, je Ebene nach Name. */
+            /**
+             * @description Anwendbare Freigaben, geordnet global → Organisation → Team → Key → Agent, je Ebene nach
+             *     Name.
+             */
             grants: components["schemas"]["McpEffectiveGrant"][];
             /** @description Organisation des Keys. */
             organization: string;
@@ -3693,9 +3750,14 @@ export interface components {
         };
         /** @description „Wirksam für …“: Anmeldung beim Upstream. */
         McpEffectiveAuth: {
+            /**
+             * @description Agent-Identität, als die das Gateway beim Upstream handelt (`entra-agent-id`, App-ID;
+             *     AIGW-157).
+             */
+            actingAgent?: string | null;
             /** @description Gewählte Bindung. */
             binding?: string | null;
-            /** @description Anwendbare Bindungen (api-key > team > organization). */
+            /** @description Anwendbare Bindungen (agent > api-key > team > organization). */
             bindings: components["schemas"]["McpEffectiveBinding"][];
             connection?: components["schemas"]["McpUserConnectionState"] | null;
             /**
@@ -3720,7 +3782,7 @@ export interface components {
             /** @description Nutzergebundenes Verfahren: Upstream-Identität je Nutzer (AIGW-156, §10). */
             userBound: boolean;
         };
-        /** @description Anwendbare Bindung in der Reihenfolge der Auflösung (api-key > team > organization). */
+        /** @description Anwendbare Bindung in der Reihenfolge der Auflösung (agent > api-key > team > organization). */
         McpEffectiveBinding: {
             /** @description Gewählt (die erste anwendbare Bindung gewinnt). */
             chosen: boolean;
@@ -5184,7 +5246,7 @@ export interface components {
          * @description Art eines Lauf-Ereignisses (append-only Zeitleiste).
          * @enum {string}
          */
-        RunEventKind: "issued" | "revoked" | "tainted" | "sensitive" | "denied" | "tool-call" | "egress" | "approval-requested" | "approval-decided" | "approval-executed" | "injection-signal";
+        RunEventKind: "issued" | "revoked" | "tainted" | "sensitive" | "denied" | "tool-call" | "egress" | "approval-requested" | "approval-decided" | "approval-executed" | "injection-signal" | "authorization-required";
         /** @description Quelle eines Flags (Taint-Quelle). */
         RunFlagSource: {
             /** @description Zeitpunkt. */
@@ -5309,7 +5371,7 @@ export interface components {
          * @description Ebene, auf der eine Plugin-Bindung oder Freigabe gilt.
          * @enum {string}
          */
-        ScopeLevel: "global" | "organization" | "team" | "api-key" | "model-group";
+        ScopeLevel: "global" | "organization" | "team" | "api-key" | "model-group" | "agent";
         /** @description Geheimnis (gelesen) – **ohne** Werte. */
         Secret: {
             /**
@@ -10245,6 +10307,8 @@ export interface operations {
                 team?: string;
                 /** @description Nur Freigaben für diesen API-Key. */
                 apiKey?: string;
+                /** @description Nur Freigaben für diese Agent-Identität (`<aussteller>/<kennung>`, AIGW-157). */
+                agent?: string;
                 /** @description Nur Freigaben mit diesem Modus (`allow`, `limit`). */
                 mode?: components["schemas"]["McpGrantMode"];
             };
@@ -11017,6 +11081,12 @@ export interface operations {
                  *     Entra-Token (nutzergebundene Verfahren wie `entra-obo`).
                  */
                 user?: string;
+                /**
+                 * @description Agent-Identität (`<aussteller>/<kennung>` aus `workloadIdentities` des Keys, AIGW-157):
+                 *     Aufruf mit dem Token dieses Agenten (Freigaben und Bindungen der Ebene `agent`,
+                 *     `entra-agent-id`).
+                 */
+                agent?: string;
             };
             header?: never;
             path: {
