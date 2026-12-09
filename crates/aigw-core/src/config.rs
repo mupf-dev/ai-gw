@@ -1042,6 +1042,7 @@ pub enum ClaimsChallengeMode {
     /// HTTP `401` mit `WWW-Authenticate: Bearer error="insufficient_claims", claims=…` und
     /// JSON-RPC-Fehler `-32001` (Standard, wie von Microsoft für Middle-Tier-APIs beschrieben).
     #[default]
+    #[serde(rename = "http-401")]
     Http401,
     /// Tool-Ergebnis `isError` mit `_meta.aigw.code = claims_challenge` (für Clients, die
     /// `401` nicht auswerten); andere Methoden weiter `401`.
@@ -2581,6 +2582,26 @@ mod tests {
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect()
+    }
+
+    /// AIGW-156: `mcp.auth.claims_challenge`, `mcp.upstream`, `max_sessions_per_user`.
+    #[test]
+    fn mcp_obo_settings() {
+        let cfg = Config::from_yaml(
+            "mcp:\n  auth:\n    claims_challenge: http-401\n  upstream:\n    identity_idle_secs: 60\n  max_sessions_per_user: 5\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.mcp.auth.claims_challenge, ClaimsChallengeMode::Http401);
+        assert_eq!(cfg.mcp.upstream.identity_idle_secs, 60);
+        assert_eq!(cfg.mcp.max_sessions_per_user, 5);
+        cfg.mcp.upstream.validate().unwrap();
+        let cfg = Config::from_yaml("mcp:\n  auth:\n    claims_challenge: tool-error\n").unwrap();
+        assert_eq!(cfg.mcp.auth.claims_challenge, ClaimsChallengeMode::ToolError);
+        let bad = McpUpstreamConfig {
+            max_identity_connections_per_server: 3000,
+            ..McpUpstreamConfig::default()
+        };
+        assert!(bad.validate().is_err());
     }
 
     #[test]
