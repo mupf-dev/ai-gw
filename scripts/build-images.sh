@@ -21,7 +21,7 @@ cd "$(dirname "$0")/.."
 IMAGE=${IMAGE:-ai-gw}
 TAG=${TAG:-dev}
 PLATFORMS=${PLATFORMS:-linux/amd64,linux/arm64}
-VERSION=${VERSION:-0.7.0-dev}
+VERSION=${VERSION:-0.8.0-dev}
 REVISION=${REVISION:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}
 CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 ARGS=(--build-arg "VERSION=$VERSION" --build-arg "REVISION=$REVISION" --build-arg "CREATED=$CREATED")
