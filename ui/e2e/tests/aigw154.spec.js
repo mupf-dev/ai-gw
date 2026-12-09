@@ -33,8 +33,12 @@ async function closeToasts(page) {
 }
 
 async function pick(page, scope, name, option) {
-  await scope.getByRole('combobox', { name, exact: true }).click();
+  const box = scope.getByRole('combobox', { name, exact: true });
+  await box.scrollIntoViewIfNeeded();
+  await box.click();
   await page.getByRole('option', { name: option, exact: true }).click();
+  // Erst weiter, wenn die Auswahlliste geschlossen ist (sonst schließt der nächste Klick nur sie).
+  await expect(page.getByRole('listbox')).toHaveCount(0);
 }
 
 test('MCP-Anmeldung: Profile, Felderhalt, Bindungen und Wirksam für', async ({ page, request }) => {
@@ -65,6 +69,8 @@ test('MCP-Anmeldung: Profile, Felderhalt, Bindungen und Wirksam für', async ({ 
   await p2.getByRole('textbox', { name: 'Scope' }).fill('api://e2e-mcp/.default');
   await expect(p2.getByTestId('mcp-auth-ambient-hint')).toBeVisible();
   await closeToasts(page);
+  // Aufnahme: die benannten Profile (ci, mi) im Formular.
+  await page.getByTestId('mcp-profiles-editor').evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await page.screenshot({ path: `${OUT}/screens/echt-mcp-anmeldeprofile-hell-desktop.png` });
   await page.getByTestId('mcp-server-form-submit').click();
   await expect(sd).toBeHidden();
@@ -114,7 +120,9 @@ test('MCP-Anmeldung: Profile, Felderhalt, Bindungen und Wirksam für', async ({ 
   await closeToasts(page);
   await page.screenshot({ path: `${OUT}/screens/echt-mcp-bindungen-hell-desktop.png` });
 
-  // Wirksam für …: Bindung → Profil → Verfahren.
+  // Wirksam für …: Bindung → Profil → Verfahren (mit Team-Freigabe, damit der Server freigegeben ist).
+  const gr = await api(request, 'POST', 'mcp-grants', { metadata: { name: `e154-grant-${RUN}` }, spec: { server, subject: { level: 'team', target: TEAM } } });
+  expect(gr.status, JSON.stringify(gr.body)).toBe(201);
   await page.getByTestId('tab-effective').click();
   const ef = page.getByTestId('mcp-effective-form');
   await pick(page, ef, 'Server', server);
@@ -137,6 +145,7 @@ test('MCP-Anmeldung: Profile, Felderhalt, Bindungen und Wirksam für', async ({ 
   expect(JSON.stringify(conflict.body)).toContain(binding);
 
   await del(request, `mcp-credential-bindings/${binding}`);
+  await del(request, `mcp-grants/e154-grant-${RUN}`);
   await del(request, `mcp-servers/${server}`);
   clean(page);
 });

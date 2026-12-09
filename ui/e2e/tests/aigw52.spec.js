@@ -131,7 +131,7 @@ test('MCP: Server registrieren (Secret als Verweis), Feldfehler, Freigabe mit To
   // SSRF-Regel des Servers → Fehler am URL-Feld.
   await dlg.getByRole('textbox', { name: 'URL' }).fill('http://169.254.169.254/mcp');
   await pick(page, dlg, 'Aktiv', 'aus');
-  await pick(page, dlg, 'Anmeldung', 'Secret (empfohlen)');
+  await pick(page, dlg, 'Anmeldung', 'Secret (Altweg)');
   await pick(page, dlg, 'Secret', secret);
   await page.getByTestId('mcp-headers').fill('x-tenant: acme');
   await page.getByTestId('mcp-server-form-submit').click();
