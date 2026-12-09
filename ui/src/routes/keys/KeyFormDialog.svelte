@@ -3,8 +3,8 @@
 <script lang="ts">
   // API-Key anlegen oder bearbeiten (Admin-API §2.1). Anlegen → einmalige Klartext-Anzeige (SecretDialog).
   // Bearbeiten lädt den Key samt ETag und schreibt mit If-Match (412 → Konflikt-Dialog „neu laden“).
-  // Budget und RPM/TPM werden auf `spec.budget` bzw. `spec.limits` (requests/tokens je Minute) abgebildet;
-  // andere Limits des Keys bleiben unverändert erhalten.
+  // Budget (AIGW-150: alle Felder über den BudgetEditor, unbekannte bleiben erhalten) und RPM/TPM werden auf
+  // `spec.budget` bzw. `spec.limits` (requests/tokens je Minute) abgebildet; andere Limits bleiben erhalten.
   // Organisation ist Pflicht (F3): mit Team die des Teams, ohne Team frei wählbar (nur globale Rollen).
   import { Checkbox, RadioGroup } from 'bits-ui';
   import { untrack } from 'svelte';
@@ -22,6 +22,8 @@
   import Select from '../../lib/ui/Select.svelte';
   import { checkbox } from '../../lib/ui/styles';
   import InheritFields from '../../lib/admin/InheritFields.svelte';
+  import { blankBudget, fromForm, toForm, validateBudget, type BudgetErrors } from '../../lib/admin/budget';
+  import BudgetEditor from '../../lib/admin/BudgetEditor.svelte';
   import { fromRows, toRows, type LimitRow } from '../../lib/admin/limits';
   import LimitsEditor from '../../lib/admin/LimitsEditor.svelte';
   import WorkloadIdentitiesEditor, { type IdentityRow } from '../../lib/admin/WorkloadIdentitiesEditor.svelte';
@@ -48,8 +50,7 @@
     user: '',
     access: 'all' as 'all' | 'some',
     models: [] as string[],
-    budget: '',
-    period: 'month' as S['BudgetPeriod'],
+    budget: blankBudget(),
     rpm: '',
     tpm: '',
     extraLimits: [] as LimitRow[],
@@ -63,6 +64,7 @@
   let loaded = $state<ApiKey | null>(null);
   let etag = $state<string | null>(null);
   let errors = $state<Record<string, string>>({});
+  let budgetErrors = $state<BudgetErrors>({});
   let formError = $state<string | null>(null);
   let busy = $state(false);
   let groups = $state<string[]>([]);
@@ -90,6 +92,7 @@
 
   function reset(name: string | null) {
     errors = {};
+    budgetErrors = {};
     formError = null;
     modelGroups
       .list()
@@ -121,8 +124,7 @@
         user: k.spec.user ?? '',
         access: k.spec.allowedModels?.length ? 'some' : 'all',
         models: [...(k.spec.allowedModels ?? [])],
-        budget: k.spec.budget?.amount ?? '',
-        period: k.spec.budget?.period ?? 'month',
+        budget: toForm(k.spec.budget),
         rpm: String(limitOf(k, 'requests') ?? ''),
         tpm: String(limitOf(k, 'tokens') ?? ''),
         extraLimits: toRows((k.spec.limits ?? []).filter((l) => !quick(l))),
@@ -151,12 +153,11 @@
     if (form.team === NO_TEAM && !form.org) e.org = 'Bitte eine Organisation wählen.';
     if (form.access === 'some' && form.models.length === 0) e.models = 'Mindestens eine Modellgruppe wählen.';
     for (const [k, l] of [
-      ['budget', 'Budget'],
       ['rpm', 'RPM'],
       ['tpm', 'TPM'],
     ] as const) {
       const v = optNum(form[k]);
-      if (v !== null && (!Number.isFinite(v) || v <= 0 || (k !== 'budget' && !Number.isInteger(v)))) e[k] = `${l} muss eine positive ${k === 'budget' ? 'Zahl' : 'ganze Zahl'} sein.`;
+      if (v !== null && (!Number.isFinite(v) || v <= 0 || !Number.isInteger(v))) e[k] = `${l} muss eine positive ganze Zahl sein.`;
     }
     if (form.expires === 'custom' && form.expiresAt && !fromLocalInput(form.expiresAt)) e.expiresAt = 'Ungültiges Datum.';
     if (fromRows(form.extraLimits) === null) e.limits = 'Grenzen müssen ganze Zahlen ≥ 1 sein.';
@@ -164,7 +165,8 @@
     if (ids.some((r) => !NAME_RE.test(r.issuer))) e.identities = 'Bitte für jede Identität einen Aussteller wählen.';
     else if (new Set(ids.map((r) => `${r.issuer}/${r.subject.trim().toLowerCase()}`)).size !== ids.length) e.identities = 'Jede Identität nur einmal angeben.';
     errors = e;
-    return Object.keys(e).length === 0;
+    budgetErrors = validateBudget(form.budget);
+    return Object.keys(e).length === 0 && Object.keys(budgetErrors).length === 0;
   }
 
   function spec(): S['ApiKeySpec'] {
@@ -177,7 +179,6 @@
       ...(rpm ? [{ metric: 'requests' as const, window: 'minute' as const, limit: rpm }] : []),
       ...(tpm ? [{ metric: 'tokens' as const, window: 'minute' as const, limit: tpm }] : []),
     ];
-    const amount = form.budget.trim().replace(',', '.');
     const expiresAt =
       form.expires === 'never' ? null : form.expires === 'custom' ? fromLocalInput(form.expiresAt) : new Date(Date.now() + Number(form.expires) * 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
     return {
@@ -186,7 +187,7 @@
       team: form.team === NO_TEAM ? null : form.team,
       user: form.user.trim() || null,
       allowedModels: form.access === 'all' ? [] : form.models,
-      budget: amount ? { ...(base.budget ?? { hardLimit: true, warnAtPercent: [80] }), amount, period: form.period } : null,
+      budget: fromForm(form.budget, base.budget, 'tenant'),
       limits,
       expiresAt,
       payloadMode: (form.payloadMode || null) as S['PayloadMode'] | null,
@@ -341,27 +342,10 @@
         {/if}
       </fieldset>
 
-      <div class="grid grid-cols-[1fr_8rem] gap-3">
-        <Field label="Budget" optional hint="Leer = unbegrenzt; harte Grenze." error={errors.budget}>
-          {#snippet children({ id, describedby, invalid })}
-            <Input {id} bind:value={form.budget} inputmode="decimal" placeholder="z. B. 250" aria-describedby={describedby} aria-invalid={invalid || undefined} />
-          {/snippet}
-        </Field>
-        <Field label="Zeitraum">
-          {#snippet children({ id })}
-            <Select
-              {id}
-              bind:value={form.period}
-              items={[
-                { value: 'day', label: 'Tag' },
-                { value: 'week', label: 'Woche' },
-                { value: 'month', label: 'Monat' },
-                { value: 'total', label: 'gesamt' },
-              ]}
-            />
-          {/snippet}
-        </Field>
-      </div>
+      <fieldset class="flex flex-col gap-1.5 sm:col-span-2" data-testid="key-budget">
+        <legend class="mb-1 text-sm font-medium text-fg">Budget <span class="text-xs font-normal text-fg-subtle">(höchstens das Budget von Team bzw. Organisation gleichen Zeitraums)</span></legend>
+        <BudgetEditor bind:value={form.budget} errors={budgetErrors} />
+      </fieldset>
       <div class="grid grid-cols-2 gap-3">
         <Field label="RPM" optional error={errors.rpm}>
           {#snippet children({ id, describedby, invalid })}

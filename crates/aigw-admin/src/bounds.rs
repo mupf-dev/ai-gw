@@ -15,7 +15,9 @@
 
 use std::collections::HashMap;
 
-use aigw_core::resource::{ApiKeySpec, ModelGroupSpec, Object, OrganizationSpec, TeamSpec};
+use aigw_core::resource::{
+    ApiKeySpec, Budget, ModelGroupSpec, Object, OrganizationSpec, TeamSpec,
+};
 use aigw_core::validate::bounds::{self, Clamp, ModelNames, Node, Violation};
 use aigw_store::{Store, WriteExtras};
 use serde::Deserialize;
@@ -146,6 +148,13 @@ fn conclude(
     Ok(extras)
 }
 
+/// Inhaltliche Regeln des eigenen Budgets (AIGW-150: Betrag > 0, Warnschwellen 1–100);
+/// `force` hebt sie nicht auf.
+fn own_budget(b: Option<&Budget>) -> Result<(), Problem> {
+    b.map_or(Ok(()), aigw_core::validate::budget)
+        .map_err(Problem::invalid)
+}
+
 /// Prüft einen API-Key gegen sein Team und dessen Organisation.
 pub(crate) async fn api_key(
     store: &Store,
@@ -154,6 +163,7 @@ pub(crate) async fn api_key(
     spec: &ApiKeySpec,
     q: &KeyBoundsQuery,
 ) -> Result<WriteExtras, Problem> {
+    own_budget(spec.budget.as_ref())?;
     let force = force_of(p, q.force)?;
     let Some(team_name) = &spec.team else {
         // F3: Keys ohne Team stehen direkt unter ihrer Organisation.
@@ -249,6 +259,7 @@ pub(crate) async fn team(
     current: Option<&TeamSpec>,
     q: &BoundsQuery,
 ) -> Result<WriteExtras, Problem> {
+    own_budget(spec.budget.as_ref())?;
     let force = force_of(p, q.force)?;
     if q.cascade == Some(Cascade::Remove) {
         return Err(Problem::bad_request(
@@ -318,6 +329,7 @@ pub(crate) async fn organization(
     current: Option<&OrganizationSpec>,
     q: &BoundsQuery,
 ) -> Result<WriteExtras, Problem> {
+    own_budget(spec.budget.as_ref())?;
     let force = force_of(p, q.force)?;
     if q.cascade == Some(Cascade::Remove) {
         return Err(Problem::bad_request(

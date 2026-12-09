@@ -663,6 +663,112 @@ async fn payload_scenario(store: Store) {
     );
 }
 
+/// AIGW-150: inhaltliche Budgetregeln an Organisation, Team und Key (Betrag > 0,
+/// Warnschwellen 1–100) – auch mit `force`; alle Felder bleiben beim Lesen erhalten.
+#[tokio::test]
+async fn budget_rules_sqlite() {
+    let env = Env::start(Store::connect("sqlite::memory:").await.unwrap()).await;
+    let invalid = StatusCode::UNPROCESSABLE_ENTITY;
+    let full = json!({"amount": "500", "period": "week", "warnAtPercent": [50, 90],
+                      "hardLimit": true, "enforcement": "soft"});
+    let v = env
+        .post(
+            "admin",
+            "/organizations",
+            json!({"metadata": {"name": "acme"}, "spec": {"budget": full}}),
+        )
+        .await
+        .ok(StatusCode::CREATED);
+    assert_eq!(v["spec"]["budget"], full);
+    for (budget, hint) in [
+        (json!({"amount": "0", "period": "month"}), "budget.amount"),
+        (json!({"amount": "-5", "period": "month"}), "budget.amount"),
+        (
+            json!({"amount": "5", "period": "month", "warnAtPercent": [0]}),
+            "budget.warnAtPercent",
+        ),
+        (
+            json!({"amount": "5", "period": "month", "warnAtPercent": [80, 101]}),
+            "budget.warnAtPercent",
+        ),
+    ] {
+        for (path, body) in [
+            (
+                "/organizations?force=true",
+                json!({"metadata": {"name": "o2"}, "spec": {"budget": budget}}),
+            ),
+            ("/teams", team("t2", json!({"budget": budget}))),
+            (
+                "/api-keys",
+                json!({"metadata": {"name": "k9"},
+                       "spec": {"organization": "acme", "budget": budget}}),
+            ),
+        ] {
+            let (detail, _) = env
+                .post("admin", path, body)
+                .await
+                .problem(invalid, "validation-failed");
+            assert!(detail.contains(hint), "{path} {hint}: {detail}");
+        }
+    }
+    // Bearbeiten: nur weiche Grenze, Felder bleiben erhalten.
+    let soft = json!({"amount": "50", "period": "day", "warnAtPercent": [100],
+                      "hardLimit": false});
+    let v = env
+        .put(
+            "admin",
+            "/organizations/acme",
+            json!({"metadata": {"name": "acme"}, "spec": {"budget": soft}}),
+        )
+        .await
+        .ok(StatusCode::OK);
+    assert_eq!(v["spec"]["budget"], soft);
+
+    // GitOps: dieselben Regeln je Ebene.
+    use aigw_store::gitops::{self, ApplyOptions, GitopsError, ProcessSecrets};
+    let yaml = "\
+apiVersion: aigw/v1alpha1
+kind: Organization
+metadata: {name: o3}
+spec: {budget: {amount: '0', period: month}}
+---
+apiVersion: aigw/v1alpha1
+kind: Team
+metadata: {name: t3}
+spec: {organization: acme, budget: {amount: '5', period: month, warnAtPercent: [120]}}
+---
+apiVersion: aigw/v1alpha1
+kind: ApiKey
+metadata: {name: k3}
+spec: {organization: acme, budget: {amount: '-1', period: day}}
+";
+    let docs = gitops::parse_documents(yaml).unwrap();
+    let keyring = aigw_store::Keyring::new(aigw_store::MasterKey::generate().unwrap().0);
+    let err = gitops::plan(
+        &env.store,
+        &keyring,
+        &docs,
+        &ApplyOptions {
+            dry_run: true,
+            ..ApplyOptions::default()
+        },
+        &ProcessSecrets,
+    )
+    .await
+    .unwrap_err();
+    let GitopsError::Invalid(issues) = err else {
+        panic!("Validierungsfehler erwartet: {err}");
+    };
+    let text = issues
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    for hint in ["o3", "t3", "k3", "budget.amount", "budget.warnAtPercent"] {
+        assert!(text.contains(hint), "{hint}: {text}");
+    }
+}
+
 #[tokio::test]
 async fn payload_policy_sqlite() {
     payload_scenario(Store::connect("sqlite::memory:").await.unwrap()).await;

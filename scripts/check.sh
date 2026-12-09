@@ -4,7 +4,7 @@
 #
 # Ein Einstieg für alle Qualitätsprüfungen (lokal mit Toolchain, auf der Buildbox, in CI):
 #   Rust: fmt, clippy (-D warnings), Tests, cargo-deny
-#   UI:   pnpm install, OpenAPI-Abgleich, TS-Typen, svelte-check, vite build
+#   UI:   pnpm install, OpenAPI-Abgleich, TS-Typen, svelte-check, Unit-Tests (node --test), vite build
 #   REUSE-Lint (fehlt `reuse`, wird es in ein venv unter ${XDG_CACHE_HOME:-~/.cache}/aigw-reuse-venv installiert)
 #
 # Umgebungsvariablen:
@@ -182,9 +182,10 @@ if [[ "${AIGW_SKIP_UI:-0}" != 1 ]]; then
     pnpm install
   fi
 
-  step "UI: TS-Typen aus OpenAPI, svelte-check, build"
+  step "UI: TS-Typen aus OpenAPI, svelte-check, Unit-Tests, build"
   pnpm run gen:api
   pnpm run check
+  pnpm run test:unit
   pnpm run build
   cd "$ROOT"
 fi

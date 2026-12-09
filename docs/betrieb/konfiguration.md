@@ -157,6 +157,17 @@ anschließendem Snapshot-Aufbau. Wer ein Feld umbenennt, merkt es dort.
   erschöpft, kommt `429 deployment_budget_exhausted`. Nachladen: Betrag erhöhen (Hot Reload).
   Strategie `routing: budget-balanced` verteilt die Kosten gleichmäßig. Rezept mit vier
   Anthropic-Accounts: [rezept-accounts-rotieren.md](rezept-accounts-rotieren.md).
+- **Budgets in der Admin-UI (AIGW-150):** Organisation, Team, Key (Formular „Bearbeiten“ →
+  Abschnitt **Budget**) und Deployment bearbeiten alle Felder von `spec.budget`: an/aus, Betrag,
+  Zeitraum (`day|week|month|total`), Warnschwellen (1–100, sortiert, ohne Doppelte), harte
+  Grenze (`hardLimit`, nur Organisation/Team/Key) und Durchsetzung `strict|soft` (nur bei harter
+  Grenze; Deployment zusätzlich „Umschalten bei %“). Beim Speichern bleiben nicht angezeigte
+  Felder erhalten. Die Seite **Limits & Budgets** zeigt alle Budgets (auch je Deployment) mit
+  Verbrauch; „Bearbeiten“ je Zeile öffnet das Formular des Objekts. Im Nur-YAML-Modus und ohne
+  Schreibrecht gibt es keine Schreibaktionen – Budgets dann per YAML/GitOps (`spec.budget`)
+  pflegen. Admin-API und GitOps prüfen an Organisation, Team und Key dieselben Regeln wie am
+  Deployment: `budget.amount` > 0 (ohne Budget das Feld weglassen), `warnAtPercent` 1–100
+  (`422` bzw. Validierungsfehler beim Apply; `?force=true` hebt das nicht auf).
 - **Request-Body:** `server.data.max_body_bytes` (32 MiB), Audio `max_audio_bytes` (25 MiB).
 - **Mock-Anbieter:** `admin.allow_mock: true` ist Standard (Demos, Smoke-Tests). Für
   Produktion `false`, ebenso `admin.ui.mock: false`.

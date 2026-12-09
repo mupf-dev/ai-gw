@@ -7,6 +7,21 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **Budgets in der Admin-UI vollständig konfigurierbar** (AIGW-150): gemeinsamer Budget-Editor für
+  Organisation, Team, Key und Deployment – an/aus, Betrag, Zeitraum, Warnschwellen (1–100),
+  harte Grenze, Durchsetzung `strict|soft` (mit Erklärung), am Deployment „Umschalten bei %“.
+  Nicht angezeigte Felder bleiben beim Speichern erhalten. „Limits & Budgets“: Ebene
+  Deployments, „Bearbeiten“ je Zeile (öffnet das Formular des Objekts), Leerzustand mit Hinweis,
+  wo Budgets angelegt werden. UI-Unit-Tests (`pnpm run test:unit`, Teil von `scripts/check.sh`).
+
+### Geändert
+
+- **Budgetprüfung an Organisation, Team und Key** (AIGW-150): Admin-API und GitOps lehnen
+  `budget.amount` ≤ 0 und `warnAtPercent` außerhalb 1–100 ab (wie bisher schon am Deployment);
+  `?force=true` hebt das nicht auf. Solche Werte waren wirkungslos bzw. sperrten sofort.
+
 ## [0.4.0] – 2026-12-09
 
 ### Geändert

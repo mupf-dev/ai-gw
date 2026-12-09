@@ -18,7 +18,7 @@ use serde_json::Value;
 use time::OffsetDateTime;
 
 use crate::resource::{
-    Amount, ApiKeySpec, DeploymentBudget, DeploymentSpec, EntraAuth, EntraCredentialKind,
+    Amount, ApiKeySpec, Budget, DeploymentBudget, DeploymentSpec, EntraAuth, EntraCredentialKind,
     JsonObject, ModelGroupSpec, PriceSpec, Role, UserSpec,
 };
 use crate::types::ProviderKind;
@@ -400,15 +400,26 @@ pub fn deployment(upstreams: &UpstreamPolicy, spec: &DeploymentSpec) -> Res {
     Ok(())
 }
 
+/// Budget einer Organisation, eines Teams oder Keys (AIGW-150): Betrag > 0, Warnschwellen
+/// 1–100 – dieselben Regeln wie beim Deployment-Budget (Admin-API, GitOps und Admin-UI).
+pub fn budget(b: &Budget) -> Res {
+    budget_common(b.amount, &b.warn_at_percent)
+}
+
+fn budget_common(amount: Amount, warn_at_percent: &[u8]) -> Res {
+    if amount.nanos() <= 0 {
+        return Err("budget.amount: muss > 0 sein (ohne Budget weglassen)".into());
+    }
+    if let Some(p) = warn_at_percent.iter().find(|p| !(1..=100).contains(*p)) {
+        return Err(format!("budget.warnAtPercent: {p} liegt nicht in 1–100"));
+    }
+    Ok(())
+}
+
 /// Budget eines Deployments (AIGW-126): Betrag > 0, Warnschwellen und `switchAtPercent`
 /// 1–100.
 pub fn deployment_budget(b: &DeploymentBudget) -> Res {
-    if b.amount.nanos() <= 0 {
-        return Err("budget.amount: muss > 0 sein (ohne Budget weglassen)".into());
-    }
-    if let Some(p) = b.warn_at_percent.iter().find(|p| !(1..=100).contains(*p)) {
-        return Err(format!("budget.warnAtPercent: {p} liegt nicht in 1–100"));
-    }
+    budget_common(b.amount, &b.warn_at_percent)?;
     if let Some(p) = b.switch_at_percent
         && !(1..=100).contains(&p)
     {
@@ -1081,6 +1092,22 @@ mod tests {
         .unwrap();
         assert_eq!(b.switch_budget().amount, "196".parse::<Amount>().unwrap());
         assert_eq!(b.as_budget().amount, "200".parse::<Amount>().unwrap());
+    }
+
+    #[test]
+    fn budget_rules() {
+        let with = |b: Value| budget(&serde_json::from_value(b).unwrap());
+        assert!(with(json!({"amount": "100", "period": "month"})).is_ok());
+        assert!(
+            with(json!({"amount": "1.5", "period": "day", "warnAtPercent": [1, 50, 100],
+                        "hardLimit": false, "enforcement": "soft"}))
+            .is_ok()
+        );
+        assert!(with(json!({"amount": "0", "period": "total"})).is_err());
+        assert!(with(json!({"amount": "-1", "period": "week"})).is_err());
+        let e = with(json!({"amount": "10", "period": "month", "warnAtPercent": [0]}));
+        assert!(e.unwrap_err().starts_with("budget.warnAtPercent"));
+        assert!(with(json!({"amount": "10", "period": "month", "warnAtPercent": [101]})).is_err());
     }
 
     #[test]

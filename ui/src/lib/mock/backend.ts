@@ -72,8 +72,15 @@ function seed(): Record<Kind, Map<string, Entry>> {
   const t0 = '2026-09-01T08:00:00Z';
   const m = (name: string, labels: Record<string, string> = {}) => ({ name, labels, createdAt: t0, updatedAt: t0 });
   for (const o of ORGS) {
-    put('organizations', { id: uuid(), metadata: m(o.id, { plan: o.plan.toLowerCase() }), spec: { displayName: o.name, limits: [] } });
-    for (const t of o.teams) put('teams', { id: uuid(), metadata: m(t.id), spec: { organization: o.id, displayName: t.name, allowedModels: [], limits: [] } });
+    // AIGW-150: Beispielbudgets (Organisation acme mit allen Feldern) für Limits-Seite und Budget-Formular.
+    const orgBudget = o.id === 'acme' ? { amount: '5000', period: 'month', warnAtPercent: [50, 80, 95], hardLimit: true, enforcement: 'strict' } : undefined;
+    put('organizations', { id: uuid(), metadata: m(o.id, { plan: o.plan.toLowerCase() }), spec: { displayName: o.name, limits: [], ...(orgBudget ? { budget: orgBudget } : {}) } });
+    const teamBudget: Record<string, Obj> = {
+      platform: { amount: '1500', period: 'month', warnAtPercent: [80], hardLimit: true, enforcement: 'soft' },
+      support: { amount: '50', period: 'day', warnAtPercent: [80, 100], hardLimit: false },
+    };
+    for (const t of o.teams)
+      put('teams', { id: uuid(), metadata: m(t.id), spec: { organization: o.id, displayName: t.name, allowedModels: [], limits: [], ...(teamBudget[t.id] ? { budget: teamBudget[t.id] } : {}) } });
   }
   const users: [string, string, string, S['RoleBinding'][]][] = [
     ['anna', 'Anna Becker', 'a.becker@acme.example', [{ role: 'admin' }]],
@@ -199,7 +206,21 @@ function groupOf(nameOrAlias: string): string | null {
   return null;
 }
 
+/** Budget wie aigw_core::validate::budget / deployment_budget (AIGW-150). */
+function checkBudget(b: Obj | null | undefined, deployment = false) {
+  if (!b) return;
+  const a = String(b.amount ?? '').trim();
+  if (!/^\d*(\.\d{0,9})?$/.test(a) || !(Number(a) > 0)) throw invalid('budget.amount: muss > 0 sein (ohne Budget weglassen)');
+  const bad = ((b.warnAtPercent ?? []) as number[]).find((p) => !Number.isInteger(p) || p < 1 || p > 100);
+  if (bad !== undefined) throw invalid(`budget.warnAtPercent: ${bad} liegt nicht in 1–100`);
+  if (!['day', 'week', 'month', 'total'].includes(b.period)) throw invalid(`budget.period: unbekannt (${b.period})`);
+  if (b.enforcement != null && !['strict', 'soft'].includes(b.enforcement)) throw invalid(`budget.enforcement: unbekannt (${b.enforcement})`);
+  const sw = b.switchAtPercent;
+  if (deployment && sw != null && (!Number.isInteger(sw) || sw < 1 || sw > 100)) throw invalid(`budget.switchAtPercent: ${sw} liegt nicht in 1–100`);
+}
+
 function validate(kind: Kind, name: string, spec: Obj) {
+  if (kind === 'organizations' || kind === 'teams' || kind === 'api-keys' || kind === 'deployments') checkBudget(spec.budget, kind === 'deployments');
   const models = (list: string[] | undefined) => {
     for (const x of list ?? []) if (!groupOf(x)) throw invalid(`unbekannte Modellgruppe „${x}“ in allowedModels`);
   };
@@ -687,6 +708,13 @@ function budgetList(level: string | null) {
   for (const o of all('organizations')) add('organization', o);
   for (const o of all('teams')) add('team', o);
   for (const o of all('api-keys')) if (o.status.state === 'active') add('api-key', o);
+  if (!level || level === 'deployment')
+    for (const o of all('deployments'))
+      if (o.spec.budget) {
+        const n = items.length;
+        add('deployment', o);
+        Object.assign(items[n] ?? {}, { level: 'deployment', modelGroup: o.spec.modelGroup, switchAtPercent: o.spec.budget.switchAtPercent ?? null, hardLimit: true });
+      }
   return { at: new Date().toISOString(), timezone: 'Europe/Berlin', items };
 }
 

@@ -883,7 +883,13 @@ fn check_rules(
                 ResourceSpec::ApiKey(k) => validate::api_key_organization(
                     k,
                     k.team.as_deref().and_then(|t| team_orgs.get(t).copied()),
-                ),
+                )
+                .and_then(|()| k.budget.as_ref().map_or(Ok(()), validate::budget)),
+                // AIGW-150: Budget wie in der Admin-API (Betrag > 0, Warnschwellen 1–100).
+                ResourceSpec::Organization(o) => {
+                    o.budget.as_ref().map_or(Ok(()), validate::budget)
+                }
+                ResourceSpec::Team(t) => t.budget.as_ref().map_or(Ok(()), validate::budget),
                 ResourceSpec::ModelGroup(g) => validate::aliases(name, g)
                     .and_then(|()| validate::fallbacks(&groups, name, g))
                     .and_then(|()| opts.group_settings.map_or(Ok(()), |f| f(&g.settings))),

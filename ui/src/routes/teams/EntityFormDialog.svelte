@@ -7,13 +7,16 @@
 <script lang="ts">
   // Organisation, Team oder Nutzer anlegen/bearbeiten (ETag/If-Match). Organisation/Team: Anzeigename, Modelle
   // (Team), Limits (Fenster gleitend/Kalender, F25), Payload-Modus und Reasoning mit geerbtem Wert (F30/F185).
-  // Nutzer: E-Mail, OIDC-Issuer und -Kennung vorab (F90), Rollen.
+  // Nutzer: E-Mail, OIDC-Issuer und -Kennung vorab (F90), Rollen. Organisation/Team: Budget (AIGW-150, BudgetEditor;
+  // unbekannte Budgetfelder bleiben erhalten).
   import { untrack } from 'svelte';
   import { listPage } from '../../lib/api/client';
   import { modelGroups, organizations, teams, users, NAME_HINT, NAME_RE, type ModelGroup, type Organization, type RoleBinding, type S, type Team, type User } from '../../lib/api/resources';
   import { handleError, splitList } from '../../lib/admin/errors.svelte';
   import FormDialog from '../../lib/admin/FormDialog.svelte';
   import InheritFields from '../../lib/admin/InheritFields.svelte';
+  import { blankBudget, fromForm, toForm, validateBudget, type Budget, type BudgetErrors } from '../../lib/admin/budget';
+  import BudgetEditor from '../../lib/admin/BudgetEditor.svelte';
   import { fromRows, toRows, type LimitRow } from '../../lib/admin/limits';
   import LimitsEditor from '../../lib/admin/LimitsEditor.svelte';
   import RoleEditor from '../../lib/admin/RoleEditor.svelte';
@@ -48,6 +51,7 @@
     payloadModeMax: '',
     payloadModeLocked: 'false',
     limits: [] as LimitRow[],
+    budget: blankBudget(),
   });
   let f = $state(blank());
   let etag = $state<string | null>(null);
@@ -57,6 +61,7 @@
   let loading = $state(false);
   let formError = $state<string | null>(null);
   let errors = $state<Record<string, string>>({});
+  let budgetErrors = $state<BudgetErrors>({});
   let groups = $state<string[]>([]);
 
   const writableOrgs = () => catalog.orgs.map((o) => o.metadata.name).filter((o) => canWrite({ kind: 'team', organization: o, team: '\u0000neu' }));
@@ -68,6 +73,7 @@
     untrack(() => {
       formError = null;
       errors = {};
+      budgetErrors = {};
       etag = null;
       loadedSpec = {};
       labels = {};
@@ -104,6 +110,7 @@
         payloadModeMax: (s.payloadModeMax as string | null) ?? '',
         payloadModeLocked: String(s.payloadModeLocked === true),
         limits: toRows(s.limits as S['LimitSpec'][] | undefined),
+        budget: toForm(s.budget as Budget | null | undefined),
       };
     } catch (e) {
       handleError(e, { action: `${KIND_LABEL[kind]} laden` });
@@ -124,9 +131,12 @@
     }
     const limits = kind === 'user' ? [] : fromRows(f.limits);
     if (limits === null) e.limits = 'Grenzen müssen ganze Zahlen ≥ 1 sein.';
+    const be = kind === 'user' ? {} : validateBudget(f.budget);
     errors = e;
+    budgetErrors = be;
     formError = null;
-    if (Object.keys(e).length) return;
+    if (Object.keys(e).length || Object.keys(be).length) return;
+    const budget = fromForm(f.budget, loadedSpec.budget as Budget | null | undefined, 'tenant');
     const name = editName ?? f.name;
     const opt = (s: string) => s.trim() || null;
     const inherit = {
@@ -140,11 +150,11 @@
     busy = true;
     try {
       if (kind === 'org') {
-        const spec = { ...loadedSpec, displayName: opt(f.displayName), limits: limits ?? [], ...inherit };
+        const spec = { ...loadedSpec, displayName: opt(f.displayName), limits: limits ?? [], budget, ...inherit };
         if (editName) await organizations.update(name, { metadata, spec }, etag);
         else await organizations.create({ metadata, spec });
       } else if (kind === 'team') {
-        const spec = { ...loadedSpec, organization: f.organization, displayName: opt(f.displayName), allowedModels: splitList(f.allowedModels), limits: limits ?? [], ...inherit };
+        const spec = { ...loadedSpec, organization: f.organization, displayName: opt(f.displayName), allowedModels: splitList(f.allowedModels), limits: limits ?? [], budget, ...inherit };
         if (editName) await teams.update(name, { metadata, spec }, etag);
         else await teams.create({ metadata, spec });
       } else {
@@ -214,6 +224,12 @@
       <legend class="mb-1 text-sm font-medium text-fg">Limits <span class="text-xs font-normal text-fg-subtle">(gelten zusätzlich zu Limits darüber und darunter)</span></legend>
       <LimitsEditor bind:value={f.limits} {groups} />
       {#if errors.limits}<p class="flex items-center gap-1 text-xs text-danger-fg"><Icon name="alert" size={12} />{errors.limits}</p>{/if}
+    </fieldset>
+    <fieldset class="flex flex-col gap-1.5 sm:col-span-2" data-testid="entity-budget">
+      <legend class="mb-1 text-sm font-medium text-fg">
+        Budget <span class="text-xs font-normal text-fg-subtle">({kind === 'org' ? 'gilt für alle Teams und Keys der Organisation' : 'gilt für alle Keys des Teams; höchstens das Budget der Organisation gleichen Zeitraums'})</span>
+      </legend>
+      <BudgetEditor bind:value={f.budget} errors={budgetErrors} />
     </fieldset>
   {/if}
   {#if kind === 'user'}

@@ -9,6 +9,7 @@
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --threshold error",
+    "test:unit": "node --experimental-strip-types --test tests/unit/*.test.ts",
     "sizes": "node scripts/sizes.mjs dist",
     "e2e": "e2e/run.sh",
     "gen:api": "openapi-typescript openapi.json -o src/lib/api/schema.d.ts"
