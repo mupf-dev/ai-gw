@@ -1099,8 +1099,10 @@ mod tests {
         let with = |b: Value| budget(&serde_json::from_value(b).unwrap());
         assert!(with(json!({"amount": "100", "period": "month"})).is_ok());
         assert!(
-            with(json!({"amount": "1.5", "period": "day", "warnAtPercent": [1, 50, 100],
-                        "hardLimit": false, "enforcement": "soft"}))
+            with(
+                json!({"amount": "1.5", "period": "day", "warnAtPercent": [1, 50, 100],
+                        "hardLimit": false, "enforcement": "soft"})
+            )
             .is_ok()
         );
         assert!(with(json!({"amount": "0", "period": "total"})).is_err());

@@ -886,9 +886,7 @@ fn check_rules(
                 )
                 .and_then(|()| k.budget.as_ref().map_or(Ok(()), validate::budget)),
                 // AIGW-150: Budget wie in der Admin-API (Betrag > 0, Warnschwellen 1–100).
-                ResourceSpec::Organization(o) => {
-                    o.budget.as_ref().map_or(Ok(()), validate::budget)
-                }
+                ResourceSpec::Organization(o) => o.budget.as_ref().map_or(Ok(()), validate::budget),
                 ResourceSpec::Team(t) => t.budget.as_ref().map_or(Ok(()), validate::budget),
                 ResourceSpec::ModelGroup(g) => validate::aliases(name, g)
                     .and_then(|()| validate::fallbacks(&groups, name, g))

@@ -15,9 +15,7 @@
 
 use std::collections::HashMap;
 
-use aigw_core::resource::{
-    ApiKeySpec, Budget, ModelGroupSpec, Object, OrganizationSpec, TeamSpec,
-};
+use aigw_core::resource::{ApiKeySpec, Budget, ModelGroupSpec, Object, OrganizationSpec, TeamSpec};
 use aigw_core::validate::bounds::{self, Clamp, ModelNames, Node, Violation};
 use aigw_store::{Store, WriteExtras};
 use serde::Deserialize;
