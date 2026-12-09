@@ -2,7 +2,14 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 //! Upstream-Anmeldung der MCP-Server (AIGW-154, `docs/konzept/20-mcp-upstream-anmeldung.md`
-//! §5, §6, §10, Stufe 2).
+//! §5, §6, §10, Stufe 2; AIGW-156 Stufe 3: `entra-obo`).
+//!
+//! **Wirksamer Nutzer (§6.1, AIGW-156):** delegiertes JWT (`idtyp=user`) → `User` mit
+//! `oidcIssuer` = `user_issuer` des Ausstellers und `oidcSubject` = `oid`; sonst
+//! `ApiKey.spec.user`. Kein Auto-Provisioning. `entra-obo` braucht das eingehende Entra-Token
+//! ([`DelegatedToken`], nur im RAM) als Assertion, tauscht es gegen ein Token für die Scopes des
+//! Profils (Cache je Assertion-Hash, Nutzer und Profil im RAM) und hält eine Upstream-Verbindung
+//! je (Server, Profil, `tid`, `oid`).
 //!
 //! **Auflösung ([`resolve`], §6.2):** Bindungen des Servers in der Reihenfolge
 //! `api-key:K > team:T > organization:O` – die erste gewinnt. Ohne Bindung gilt `spec.auth`
@@ -29,13 +36,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use aigw_core::config::{McpAuthConfig, McpTokenTarget};
-use aigw_core::mcp_auth::{ambient_scope, scope_allowed};
+use aigw_core::mcp_auth::{scope_allowed, target_scopes};
 use aigw_core::resource::{
-    DEFAULT_PROFILE, McpAuth, McpAuthScheme, McpClientAuthMethod, McpDiscovery, McpEntraCredential,
-    McpIdentityKind, Scope, ScopeLevel, SecretString,
+    DEFAULT_PROFILE, McpAuth, McpAuthScheme, McpClientAuthMethod, McpDiscovery, McpEntraClient,
+    McpEntraCredential, McpIdentityKind, McpOboAuth, Scope, ScopeLevel, SecretString,
 };
 use aigw_core::snapshot::{KeyCtx, McpServerCtx, Snapshot};
 use aigw_core::upstream::UpstreamPolicy;
+use aigw_core::workload::{WorkloadPrincipal, WorkloadTokenKind};
 use aigw_oauth::client_credentials::{ClientAuth, ClientCredentials};
 use aigw_oauth::entra::{
     ClientCertificate, DEFAULT_AUTHORITY, EntraEnv, EntraFetcher, MiEndpoint, ambient_identity,
@@ -52,7 +60,68 @@ use crate::grants::Caller;
 // Auflösung
 // ---------------------------------------------------------------------------------------------
 
-/// Aufrufer für die Auflösung der Bindungen (Kopie aus dem Key-Kontext).
+/// Eingehendes Access-Token eines Nutzers (AIGW-156): nur im RAM, nie in Logs, Sessions oder
+/// Fehlertexten; dient ausschließlich als Assertion für `entra-obo` (§6.1).
+#[derive(Clone)]
+pub struct DelegatedToken {
+    /// Aussteller-Name aus `auth.jwt.issuers`.
+    pub issuer: String,
+    /// Art des Tokens (`delegated`, `agent-user`, `app` …).
+    pub kind: WorkloadTokenKind,
+    /// Tenant (`tid`).
+    pub tenant: Option<String>,
+    /// Nutzer (`oid`).
+    pub user: Option<String>,
+    /// Passende Zielgruppen (`aud`).
+    pub audiences: Vec<String>,
+    /// Ablauf (Unix-Sekunden).
+    pub expires_at: i64,
+    /// Das Token selbst.
+    pub token: SecretString,
+}
+
+impl fmt::Debug for DelegatedToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DelegatedToken")
+            .field("issuer", &self.issuer)
+            .field("kind", &self.kind)
+            .field("tenant", &self.tenant)
+            .field("user", &self.user)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for DelegatedToken {
+    fn eq(&self, other: &Self) -> bool {
+        self.issuer == other.issuer
+            && self.kind == other.kind
+            && self.tenant == other.tenant
+            && self.user == other.user
+            && self.audiences == other.audiences
+            && self.expires_at == other.expires_at
+            && self.token.expose() == other.token.expose()
+    }
+}
+
+impl Eq for DelegatedToken {}
+
+impl DelegatedToken {
+    /// Aus einer geprüften Identität und dem Token der Anfrage.
+    pub fn of(principal: &WorkloadPrincipal, token: SecretString) -> Self {
+        Self {
+            issuer: principal.issuer.clone(),
+            kind: principal.kind,
+            tenant: principal.tenant.clone(),
+            user: principal.user.clone(),
+            audiences: principal.audiences.clone(),
+            expires_at: principal.expires_at,
+            token,
+        }
+    }
+}
+
+/// Aufrufer für die Auflösung der Bindungen (Kopie aus dem Key-Kontext) samt wirksamem Nutzer
+/// und eingehendem Token (AIGW-156).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AuthCaller {
     /// API-Key (Name).
@@ -61,6 +130,15 @@ pub struct AuthCaller {
     pub team: Option<String>,
     /// Organisation des Keys (mit Team die des Teams).
     pub organization: Option<String>,
+    /// Wirksamer Nutzer (Name eines `User`, §6.1).
+    pub user: Option<String>,
+    /// Nutzer-Kennung eines delegierten Tokens (`<aussteller>/<tid>/<oid>`), auch wenn kein
+    /// `User` verknüpft ist – Grundlage der Session-Bindung (K13).
+    pub subject: Option<String>,
+    /// Workload-/Agent-Identität (`<aussteller>/<kennung>`) bei Anmeldung per Access-Token.
+    pub agent: Option<String>,
+    /// Eingehendes Token (nur bei Anmeldung per Access-Token).
+    pub delegated: Option<Arc<DelegatedToken>>,
 }
 
 impl AuthCaller {
@@ -71,7 +149,54 @@ impl AuthCaller {
             api_key: c.api_key.to_owned(),
             team: c.team.map(str::to_owned),
             organization: c.organization.map(str::to_owned),
+            user: key.key.spec.user.clone(),
+            ..Self::default()
         }
+    }
+
+    /// Aufrufer mit wirksamem Nutzer (§6.1): Ein delegiertes Token (`idtyp=user`) **gewinnt**
+    /// gegen den Besitzer des Keys – der Nutzer ist der `User` mit `oidcIssuer` = `user_issuer`
+    /// des Ausstellers und `oidcSubject` = Nutzer-Claim (Entra `oid`); ohne Treffer ist er
+    /// unbekannt (kein Auto-Provisioning). Ohne delegiertes Token gilt `ApiKey.spec.user`.
+    pub fn with_identity(
+        snap: &Snapshot,
+        key: &KeyCtx,
+        principal: Option<&WorkloadPrincipal>,
+        token: Option<&SecretString>,
+    ) -> Self {
+        let mut c = Self::of(key);
+        let Some(p) = principal else {
+            return c;
+        };
+        c.agent = Some(format!("{}/{}", p.issuer, p.subject));
+        if matches!(
+            p.kind,
+            WorkloadTokenKind::Delegated | WorkloadTokenKind::AgentUser
+        ) && let Some(oid) = &p.user
+        {
+            c.user = p
+                .user_issuer
+                .as_deref()
+                .and_then(|iss| snap.user_by_oidc(iss, oid))
+                .map(str::to_owned);
+            c.subject = Some(format!(
+                "{}/{}/{oid}",
+                p.issuer,
+                p.tenant.as_deref().unwrap_or("-")
+            ));
+        }
+        if let Some(t) = token {
+            c.delegated = Some(Arc::new(DelegatedToken::of(p, t.clone())));
+        }
+        c
+    }
+
+    /// Schlüssel der Session-Bindung an den Nutzer (K13): Kennung des delegierten Tokens bzw.
+    /// `user:<name>` (Besitzer des Keys).
+    pub fn session_user(&self) -> Option<String> {
+        self.subject
+            .clone()
+            .or_else(|| self.user.as_ref().map(|u| format!("user:{u}")))
     }
 
     /// Ziele in der Reihenfolge der Auflösung: `api-key`, `team`, `organization`.
@@ -132,8 +257,17 @@ pub struct AuthChoice {
     pub auth: Option<Arc<McpAuth>>,
     /// Werte der Secret-Verweise (Name, Feld) – nur im RAM.
     secrets: Arc<BTreeMap<(String, String), SecretString>>,
-    /// Konfigurationsfehler (Profil fehlt): Aufruf wird abgelehnt.
+    /// Konfigurationsfehler (Profil fehlt) bzw. nutzergebundener Fehler: Aufruf wird abgelehnt.
     pub error: Option<String>,
+    /// Code des Fehlers (`None` = `auth_misconfigured`; nutzergebunden z. B.
+    /// `obo_token_required`, AIGW-156).
+    pub reason: Option<&'static str>,
+    /// Nutzergebundenes Verfahren (Upstream-Identität je Nutzer, §10).
+    pub user_bound: bool,
+    /// Wirksamer Nutzer (Name, falls bekannt).
+    pub user: Option<String>,
+    /// Eingehendes Token für `entra-obo` (nur im RAM).
+    pub delegated: Option<Arc<DelegatedToken>>,
 }
 
 impl fmt::Debug for AuthChoice {
@@ -144,6 +278,8 @@ impl fmt::Debug for AuthChoice {
             .field("method", &self.method)
             .field("identity", &self.identity)
             .field("error", &self.error)
+            .field("reason", &self.reason)
+            .field("user_bound", &self.user_bound)
             .finish_non_exhaustive()
     }
 }
@@ -158,6 +294,10 @@ impl AuthChoice {
             auth: None,
             secrets: Arc::default(),
             error: None,
+            reason: None,
+            user_bound: false,
+            user: None,
+            delegated: None,
         }
     }
 
@@ -200,7 +340,97 @@ impl AuthChoice {
             auth: Some(Arc::new(auth)),
             secrets: Arc::new(secrets),
             error: None,
+            reason: None,
+            user_bound: false,
+            user: None,
+            delegated: None,
         }
+    }
+
+    /// Fehler der Auflösung als Client-Fehler (`None` = kein Fehler).
+    pub fn client_error(&self) -> Option<ClientError> {
+        let message = self.error.clone()?;
+        Some(match self.reason {
+            Some(code) => ClientError::UserAuth { code, message },
+            None => misconfigured(message),
+        })
+    }
+
+    /// Art der Upstream-Identität für Request-Log und Metriken (`shared`, `obo`).
+    pub fn identity_kind(&self) -> &'static str {
+        if self.user_bound { "obo" } else { "shared" }
+    }
+
+    /// Eintrag für das Request-Log (§15) – ohne Tokens.
+    pub fn record(&self) -> aigw_core::observe::McpCallAuth {
+        aigw_core::observe::McpCallAuth {
+            method: self.method.to_owned(),
+            profile: self.profile.clone(),
+            binding: self.binding().map(str::to_owned),
+            identity: self.identity_kind(),
+            user: self.user.clone(),
+        }
+    }
+
+    fn fail_user(&mut self, code: &'static str, message: impl Into<String>) {
+        self.error = Some(message.into());
+        self.reason = Some(code);
+    }
+
+    /// `entra-obo` (§6.2 Schritt 3): eingehendes Entra-Token des konfigurierten Ausstellers mit
+    /// `idtyp=user` und `aud` = Gateway-App nötig; Upstream-Identität je (Profil, `tid`, `oid`).
+    /// Ohne Token greift `fallback` (Stufe 3: nur `none` → `obo_token_required`). Kein stiller
+    /// Rückfall.
+    fn apply_obo(&mut self, a: &McpOboAuth, caller: Option<&AuthCaller>) {
+        self.user_bound = true;
+        self.user = caller.and_then(|c| c.user.clone());
+        let Some(d) = caller.and_then(|c| c.delegated.clone()) else {
+            self.fail_user(
+                "obo_token_required",
+                "Anmeldung je Nutzer per Entra On-Behalf-Of: Die Anfrage braucht ein Entra-Token \
+                 des Nutzers (Anmeldung per API-Key reicht nicht)",
+            );
+            return;
+        };
+        if d.issuer != a.issuer {
+            self.fail_user(
+                "obo_token_required",
+                format!(
+                    "Entra On-Behalf-Of: Token des Ausstellers {:?} erwartet",
+                    a.issuer
+                ),
+            );
+            return;
+        }
+        if !matches!(
+            d.kind,
+            WorkloadTokenKind::Delegated | WorkloadTokenKind::AgentUser
+        ) {
+            self.fail_user(
+                "obo_token_required",
+                "Entra On-Behalf-Of: App-Tokens (idtyp=app) lassen sich nicht im Auftrag eines \
+                 Nutzers tauschen",
+            );
+            return;
+        }
+        let (Some(tid), Some(oid)) = (d.tenant.as_deref(), d.user.as_deref()) else {
+            self.fail_user(
+                "obo_token_required",
+                "Entra On-Behalf-Of: Token ohne tid/oid",
+            );
+            return;
+        };
+        let accepted = a.accepted_audiences();
+        if !d.audiences.iter().any(|x| accepted.contains(x)) {
+            self.fail_user(
+                "obo_audience_mismatch",
+                "Entra On-Behalf-Of: Das Token ist nicht für die App-Registrierung des Gateways \
+                 ausgestellt (aud)",
+            );
+            return;
+        }
+        self.identity = format!("{}#obo:{tid}/{oid}", self.identity);
+        self.delegated = Some(d);
     }
 
     /// Name der Bindung (falls über eine Bindung gewählt).
@@ -243,8 +473,20 @@ impl AuthChoice {
     }
 }
 
-/// Wählt die Anmeldung für `ctx` und `caller` (§6.2, Stufe 2: ohne Ebene `agent`).
+/// Wählt die Anmeldung für `ctx` und `caller` (§6.2, ohne Ebene `agent`). Bei `entra-obo`
+/// kommt die Upstream-Identität je Nutzer hinzu (AIGW-156).
 pub fn resolve(snap: &Snapshot, ctx: &McpServerCtx, caller: Option<&AuthCaller>) -> AuthChoice {
+    let mut choice = select(snap, ctx, caller);
+    if choice.error.is_none()
+        && let Some(auth) = choice.auth.clone()
+        && let McpAuth::EntraObo(a) = auth.as_ref()
+    {
+        choice.apply_obo(a, caller);
+    }
+    choice
+}
+
+fn select(snap: &Snapshot, ctx: &McpServerCtx, caller: Option<&AuthCaller>) -> AuthChoice {
     let server = &ctx.server.metadata.name;
     if let Some(caller) = caller {
         for subject in caller.subjects() {
@@ -409,6 +651,8 @@ pub(crate) struct AuthRuntime {
     discovery_ttl: Duration,
     targets: Arc<[McpTokenTarget]>,
     registry: TokenRegistry<[u8; 32]>,
+    /// OBO-Tokens je (Profil, Nutzer, Assertion-Hash) – nur im RAM, LRU (AIGW-156, §8.3).
+    obo_registry: Arc<TokenRegistry<[u8; 32]>>,
     limiter: Arc<RefreshLimiter>,
     entra_env: Mutex<Option<EntraEnv>>,
     pub(crate) metrics: Arc<AuthMetrics>,
@@ -427,6 +671,125 @@ impl fmt::Debug for AuthRuntime {
 enum Source {
     Static(SecretString),
     Token(Arc<TokenCell>),
+    Obo(Arc<OboSource>),
+}
+
+/// Token-Quelle von `entra-obo` für **eine** Upstream-Identität (Server, Profil, Nutzer): tauscht
+/// das jeweils aktuelle Eingangstoken des Nutzers (AIGW-156, §7.2). Tokens liegen in der
+/// gemeinsamen LRU je (Profil, Nutzer, Assertion-Hash), nie in der Datenbank, ohne
+/// Refresh-Token.
+struct OboSource {
+    http: OutboundClient,
+    fetcher: Arc<EntraFetcher>,
+    /// Fingerabdruck des Profils (Client, Scopes, Geheimnisse gehasht) und der Identität.
+    profile: [u8; 32],
+    registry: Arc<TokenRegistry<[u8; 32]>>,
+    skew: Duration,
+    limiter: Arc<RefreshLimiter>,
+    /// Zuletzt gesehenes Eingangstoken dieses Nutzers (jede Anfrage setzt es neu).
+    current: Mutex<Option<Arc<DelegatedToken>>>,
+    /// `authorization_uri` für Claims-Challenges.
+    authorize_uri: String,
+}
+
+/// Token-Abruf per OBO mit einer festen Assertion.
+struct OboFetch {
+    http: OutboundClient,
+    fetcher: Arc<EntraFetcher>,
+    assertion: SecretString,
+}
+
+impl fmt::Debug for OboFetch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OboFetch")
+            .field("fetcher", &self.fetcher)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TokenFetch for OboFetch {
+    fn fetch(&self) -> aigw_oauth::cache::FetchFuture<'_> {
+        Box::pin(async move {
+            let client = self.fetcher.client_for(&self.http)?;
+            self.fetcher.on_behalf_of(&client, &self.assertion).await
+        })
+    }
+}
+
+impl OboSource {
+    fn current(&self) -> Result<Arc<DelegatedToken>, ClientError> {
+        let d = self
+            .current
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| ClientError::UserAuth {
+                code: "obo_token_required",
+                message: "Entra On-Behalf-Of: kein Token des Nutzers".into(),
+            })?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+        if d.expires_at <= now {
+            return Err(ClientError::UserAuth {
+                code: "obo_token_required",
+                message: "Entra On-Behalf-Of: Das Token des Nutzers ist abgelaufen".into(),
+            });
+        }
+        Ok(d)
+    }
+
+    /// Zelle für das aktuelle Eingangstoken (Schlüssel: Profil + SHA-256 der Assertion).
+    fn cell(&self) -> Result<Arc<TokenCell>, ClientError> {
+        let d = self.current()?;
+        let key = aigw_oauth::entra::fingerprint(&[&self.profile, d.token.expose().as_bytes()]);
+        self.registry.get_or_insert(&key, || {
+            Ok::<_, ClientError>(TokenCell::new(
+                Box::new(OboFetch {
+                    http: self.http.clone(),
+                    fetcher: Arc::clone(&self.fetcher),
+                    assertion: d.token.clone(),
+                }),
+                self.skew,
+                Some(Arc::clone(&self.limiter)),
+            ))
+        })
+    }
+}
+
+/// OBO-Fehler nach §11: Claims-Challenge an den Client, fehlende Zustimmung bzw. abgelehnte
+/// Zusicherung als nutzergebundener Fehler, sonst wie andere Token-Fehler.
+fn obo_client_error(e: &TokenError, authorize_uri: &str) -> ClientError {
+    match e.outcome {
+        TokenOutcome::InteractionRequired => match e.claims() {
+            Some(claims) => ClientError::ClaimsChallenge {
+                claims: claims.to_owned(),
+                authorization_uri: authorize_uri.to_owned(),
+            },
+            None => ClientError::UserAuth {
+                code: "consent_required",
+                message: "Entra On-Behalf-Of: Interaktion des Nutzers nötig (z. B. Zustimmung)"
+                    .into(),
+            },
+        },
+        TokenOutcome::ConsentRequired => ClientError::UserAuth {
+            code: "consent_required",
+            message: "Entra On-Behalf-Of: Zustimmung (Admin-Consent) für die Gateway-App fehlt"
+                .into(),
+        },
+        TokenOutcome::InvalidGrant if e.suberror() == Some("consent_required") => {
+            ClientError::UserAuth {
+                code: "consent_required",
+                message: "Entra On-Behalf-Of: Zustimmung für die Gateway-App fehlt".into(),
+            }
+        }
+        TokenOutcome::InvalidGrant => ClientError::UserAuth {
+            code: "obo_invalid_grant",
+            message: "Entra On-Behalf-Of: Token des Nutzers wurde nicht angenommen (invalid_grant)"
+                .into(),
+        },
+        _ => token_client_error(e),
+    }
 }
 
 /// Anmeldung einer Upstream-Verbindung: liefert den Header je Anfrage.
@@ -478,6 +841,28 @@ impl UpstreamAuth {
     pub(crate) async fn header(&self) -> Result<AuthHeader, ClientError> {
         let (token, generation) = match &self.source {
             Source::Static(s) => (s.clone(), None),
+            Source::Obo(obo) => {
+                let cell = obo.cell()?;
+                let started = Instant::now();
+                match cell.get().await {
+                    Ok(lease) => {
+                        if lease.cached {
+                            self.metrics.request(&self.server, self.method, "cache_hit");
+                        } else {
+                            self.metrics.request(&self.server, self.method, "ok");
+                            self.metrics.duration(self.method, started.elapsed());
+                        }
+                        (lease.token, Some(lease.generation))
+                    }
+                    Err(e) => {
+                        self.metrics
+                            .request(&self.server, self.method, e.outcome.as_str());
+                        // Kein Token, keine claims, keine Antworttexte im Log (§9).
+                        tracing::warn!(server = %self.server, method = self.method, outcome = e.outcome.as_str(), claims = e.claims().is_some(), "MCP-Upstream: OBO-Tausch fehlgeschlagen");
+                        return Err(obo_client_error(&e, &obo.authorize_uri));
+                    }
+                }
+            }
             Source::Token(cell) => {
                 let started = Instant::now();
                 match cell.get().await {
@@ -525,7 +910,24 @@ impl UpstreamAuth {
                 self.metrics.refresh(&self.server, "retry");
                 true
             }
+            (Source::Obo(obo), Some(g)) => match obo.cell() {
+                Ok(cell) => {
+                    cell.invalidate(g);
+                    self.metrics.refresh(&self.server, "retry");
+                    true
+                }
+                Err(_) => false,
+            },
             _ => false,
+        }
+    }
+
+    /// Setzt das aktuelle Eingangstoken des Nutzers (`entra-obo`; sonst ohne Wirkung). Die
+    /// Upstream-Identität ist je (Server, Profil, `tid`, `oid`) – jedes gültige Token dieses
+    /// Nutzers taugt als Assertion.
+    pub(crate) fn set_delegated(&self, token: Option<&Arc<DelegatedToken>>) {
+        if let (Source::Obo(obo), Some(t)) = (&self.source, token) {
+            *obo.current.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(t));
         }
     }
 }
@@ -652,6 +1054,7 @@ impl AuthRuntime {
             discovery_ttl: Duration::from_secs(cfg.discovery_cache_secs),
             targets: Arc::from(cfg.token_targets.clone()),
             registry: TokenRegistry::new(cfg.token_cache_entries),
+            obo_registry: Arc::new(TokenRegistry::new(cfg.token_cache_entries)),
             limiter: Arc::new(RefreshLimiter::new(cfg.max_refresh_per_minute)),
             entra_env: Mutex::new(None),
             metrics: Arc::new(AuthMetrics::default()),
@@ -694,8 +1097,8 @@ impl AuthRuntime {
         ctx: &McpServerCtx,
         choice: &AuthChoice,
     ) -> Result<Option<Arc<UpstreamAuth>>, ClientError> {
-        if let Some(e) = &choice.error {
-            return Err(misconfigured(e.clone()));
+        if let Some(e) = choice.client_error() {
+            return Err(e);
         }
         let Some(auth) = choice.auth.as_deref() else {
             return Ok(None);
@@ -704,16 +1107,17 @@ impl AuthRuntime {
         let header = HeaderName::from_bytes(auth.header_name().as_bytes())
             .map_err(|_| misconfigured("ungültiger Header-Name"))?;
         let bearer = auth.effective_scheme() == McpAuthScheme::Bearer;
-        // E47: Tokens der Gateway-Identität nur für freigegebene Ziele.
-        if let Some(scope) = ambient_scope(auth) {
-            let host = ctx
-                .server
-                .spec
-                .url
-                .parse::<Uri>()
-                .ok()
-                .and_then(|u| u.host().map(str::to_owned))
-                .unwrap_or_default();
+        // E47: Tokens der Gateway-Identität bzw. OBO-Tokens des Nutzers nur für freigegebene
+        // Ziele.
+        let host = ctx
+            .server
+            .spec
+            .url
+            .parse::<Uri>()
+            .ok()
+            .and_then(|u| u.host().map(str::to_owned))
+            .unwrap_or_default();
+        for scope in target_scopes(auth) {
             if !scope_allowed(&self.targets, scope, &host) {
                 self.metrics.request(&server, auth.method(), "blocked");
                 return Err(ClientError::Auth {
@@ -726,6 +1130,33 @@ impl AuthRuntime {
         }
         let source = match auth {
             McpAuth::Static(a) => Source::Static(choice.secret(&a.secret)?),
+            McpAuth::EntraObo(a) => {
+                let env = self.entra_env();
+                let (fetcher, authority, tenant) = self.entra_fetcher(
+                    &env,
+                    policy,
+                    choice,
+                    &a.entra,
+                    a.scopes.join(" "),
+                    "entra-obo",
+                )?;
+                Source::Obo(Arc::new(OboSource {
+                    http: http.clone(),
+                    fetcher: Arc::new(fetcher),
+                    profile: aigw_oauth::entra::fingerprint(&[
+                        ctx.server.metadata.name.as_bytes(),
+                        &choice.fingerprint(),
+                    ]),
+                    registry: Arc::clone(&self.obo_registry),
+                    skew: self.skew,
+                    limiter: Arc::clone(&self.limiter),
+                    current: Mutex::new(choice.delegated.clone()),
+                    authorize_uri: format!(
+                        "{}/{tenant}/oauth2/v2.0/authorize",
+                        authority.trim_end_matches('/')
+                    ),
+                }))
+            }
             _ => {
                 let key = choice.fingerprint();
                 let cell = self.registry.get_or_insert(&key, || {
@@ -747,6 +1178,111 @@ impl AuthRuntime {
             source,
             metrics: Arc::clone(&self.metrics),
         })))
+    }
+
+    /// Entra-Token-Quelle der App-Registrierung des Gateways (Client Credentials bzw. OBO):
+    /// Token-URL `{authority}/{tenant}/oauth2/v2.0/token`, Nachweis aus Secret, Zertifikat,
+    /// Workload Identity oder Managed Identity als Federated Credential. Liefert zusätzlich
+    /// Authority und Tenant (für `authorization_uri` der Claims-Challenge).
+    fn entra_fetcher(
+        &self,
+        env: &EntraEnv,
+        policy: &Arc<UpstreamPolicy>,
+        choice: &AuthChoice,
+        e: &McpEntraClient,
+        scope: String,
+        what: &str,
+    ) -> Result<(EntraFetcher, String, String), ClientError> {
+        let need_ambient = |cred: &str| {
+            if env.ambient_identity {
+                Ok(())
+            } else {
+                Err(ClientError::Auth {
+                    reason: "ambient_identity_disabled",
+                    message: format!(
+                        "{what} ({cred}) nutzt die Identität des Gateway-Prozesses und ist nicht \
+                         freigegeben (upstream.entra.ambient_identity: true)"
+                    ),
+                })
+            }
+        };
+        let token_url = |authority: &str, tenant: &str| -> Result<Uri, ClientError> {
+            let url = format!(
+                "{}/{tenant}/oauth2/v2.0/token",
+                authority.trim_end_matches('/')
+            );
+            policy
+                .check_endpoint(&url)
+                .map_err(|m| misconfigured(format!("Entra-Authority: {m}")))?;
+            url.parse()
+                .map_err(|_| misconfigured("Entra-Authority ungültig"))
+        };
+        let tenant = e.tenant_id.clone().or_else(|| {
+            (e.credential == McpEntraCredential::WorkloadIdentity)
+                .then(|| env.tenant_id.clone())
+                .flatten()
+        });
+        let client_id = e.client_id.clone().or_else(|| {
+            (e.credential == McpEntraCredential::WorkloadIdentity)
+                .then(|| env.client_id.clone())
+                .flatten()
+        });
+        let tenant = tenant.ok_or_else(|| misconfigured("entra.tenantId fehlt"))?;
+        let client_id = client_id.ok_or_else(|| misconfigured("entra.clientId fehlt"))?;
+        let authority = if e.credential.is_ambient() {
+            env.authority_host
+                .clone()
+                .unwrap_or_else(|| DEFAULT_AUTHORITY.to_owned())
+        } else {
+            e.authority
+                .clone()
+                .unwrap_or_else(|| DEFAULT_AUTHORITY.to_owned())
+        };
+        let url = token_url(&authority, &tenant)?;
+        let f = match e.credential {
+            McpEntraCredential::ClientSecret => {
+                let s = e
+                    .secret
+                    .as_ref()
+                    .ok_or_else(|| misconfigured("entra.secret fehlt"))?;
+                EntraFetcher::client_secret(url, client_id, scope, choice.secret(s)?)
+            }
+            McpEntraCredential::ClientCertificate => {
+                let s = e
+                    .secret
+                    .as_ref()
+                    .ok_or_else(|| misconfigured("entra.secret fehlt"))?;
+                let pem = choice.secret(s)?;
+                let password = match &e.password {
+                    Some(p) => Some(choice.secret(p)?),
+                    None => None,
+                };
+                let cert = ClientCertificate::from_pem(
+                    pem.expose(),
+                    password.as_ref().map(SecretString::expose),
+                    e.send_x5c.unwrap_or(false),
+                )
+                .map_err(misconfigured)?;
+                EntraFetcher::client_certificate(url, client_id, scope, cert)
+            }
+            McpEntraCredential::WorkloadIdentity => {
+                need_ambient("workloadIdentity")?;
+                let file = env.federated_token_file.clone().ok_or_else(|| {
+                    misconfigured("Workload Identity: AZURE_FEDERATED_TOKEN_FILE fehlt")
+                })?;
+                EntraFetcher::workload_identity(url, client_id, scope, file)
+            }
+            McpEntraCredential::FederatedManagedIdentity => {
+                need_ambient("federatedManagedIdentity")?;
+                let mi = e
+                    .managed_identity_client_id
+                    .clone()
+                    .ok_or_else(|| misconfigured("entra.managedIdentityClientId fehlt"))?;
+                let (endpoint, _) = MiEndpoint::from_env(env, true).map_err(misconfigured)?;
+                EntraFetcher::federated_managed_identity(url, client_id, scope, endpoint, mi)
+            }
+        };
+        Ok((f, authority, tenant))
     }
 
     fn fetcher(
@@ -826,77 +1362,18 @@ impl AuthRuntime {
                     }
                 }
             }
+            McpAuth::EntraObo(_) => Err(misconfigured("entra-obo hat eine eigene Token-Quelle")),
             McpAuth::OAuth2ClientCredentials(a) => {
                 if let Some(e) = &a.entra {
                     let scope = a.scopes.first().cloned().unwrap_or_default();
-                    let tenant = e.tenant_id.clone().or_else(|| {
-                        (e.credential == McpEntraCredential::WorkloadIdentity)
-                            .then(|| env.tenant_id.clone())
-                            .flatten()
-                    });
-                    let client_id = e.client_id.clone().or_else(|| {
-                        (e.credential == McpEntraCredential::WorkloadIdentity)
-                            .then(|| env.client_id.clone())
-                            .flatten()
-                    });
-                    let tenant = tenant.ok_or_else(|| misconfigured("entra.tenantId fehlt"))?;
-                    let client_id =
-                        client_id.ok_or_else(|| misconfigured("entra.clientId fehlt"))?;
-                    let authority = if e.credential.is_ambient() {
-                        env.authority_host
-                            .clone()
-                            .unwrap_or_else(|| DEFAULT_AUTHORITY.to_owned())
-                    } else {
-                        e.authority
-                            .clone()
-                            .unwrap_or_else(|| DEFAULT_AUTHORITY.to_owned())
-                    };
-                    let url = token_url(&authority, &tenant)?;
-                    let f = match e.credential {
-                        McpEntraCredential::ClientSecret => {
-                            let s = e
-                                .secret
-                                .as_ref()
-                                .ok_or_else(|| misconfigured("entra.secret fehlt"))?;
-                            EntraFetcher::client_secret(url, client_id, scope, choice.secret(s)?)
-                        }
-                        McpEntraCredential::ClientCertificate => {
-                            let s = e
-                                .secret
-                                .as_ref()
-                                .ok_or_else(|| misconfigured("entra.secret fehlt"))?;
-                            let pem = choice.secret(s)?;
-                            let password = match &e.password {
-                                Some(p) => Some(choice.secret(p)?),
-                                None => None,
-                            };
-                            let cert = ClientCertificate::from_pem(
-                                pem.expose(),
-                                password.as_ref().map(SecretString::expose),
-                                e.send_x5c.unwrap_or(false),
-                            )
-                            .map_err(misconfigured)?;
-                            EntraFetcher::client_certificate(url, client_id, scope, cert)
-                        }
-                        McpEntraCredential::WorkloadIdentity => {
-                            need_ambient("workloadIdentity")?;
-                            let file = env.federated_token_file.clone().ok_or_else(|| {
-                                misconfigured("Workload Identity: AZURE_FEDERATED_TOKEN_FILE fehlt")
-                            })?;
-                            EntraFetcher::workload_identity(url, client_id, scope, file)
-                        }
-                        McpEntraCredential::FederatedManagedIdentity => {
-                            need_ambient("federatedManagedIdentity")?;
-                            let mi = e.managed_identity_client_id.clone().ok_or_else(|| {
-                                misconfigured("entra.managedIdentityClientId fehlt")
-                            })?;
-                            let (endpoint, _) =
-                                MiEndpoint::from_env(&env, true).map_err(misconfigured)?;
-                            EntraFetcher::federated_managed_identity(
-                                url, client_id, scope, endpoint, mi,
-                            )
-                        }
-                    };
+                    let (f, _, _) = self.entra_fetcher(
+                        &env,
+                        policy,
+                        choice,
+                        e,
+                        scope,
+                        "oauth2-client-credentials",
+                    )?;
                     return Ok(entra(f));
                 }
                 let (Some(asv), Some(client)) = (&a.authorization_server, &a.client) else {
@@ -1017,6 +1494,7 @@ mod tests {
             api_key: key.into(),
             team: team.map(str::to_owned),
             organization: Some(org.into()),
+            ..AuthCaller::default()
         }
     }
 

@@ -34,7 +34,7 @@ use std::collections::HashMap;
 use aigw_core::mcp::ToolPattern;
 use aigw_core::resource::{
     Id, McpCredentialBindingSpec, McpGrantMode, McpGrantSpec, McpServerSpec, McpTransport, Object,
-    ObjectMeta, OrganizationSpec, ResourceKind, Scope, ScopeLevel, TeamSpec,
+    ObjectMeta, OrganizationSpec, ResourceKind, Scope, ScopeLevel, TeamSpec, UserSpec,
 };
 use aigw_store::{ListFilter, StoreError};
 use axum::Json;
@@ -778,6 +778,9 @@ pub struct McpEffectiveQuery {
     pub api_key: String,
     /// Zu prüfende Tool-Namen (beim Upstream), kommagetrennt (höchstens 100).
     pub tools: Option<String>,
+    /// Wirksamer Nutzer (AIGW-156): Aufruf im Auftrag dieses Nutzers mit delegiertem
+    /// Entra-Token (nutzergebundene Verfahren wie `entra-obo`).
+    pub user: Option<String>,
 }
 
 /// Rolle einer anwendbaren Freigabe in der Auswertung.
@@ -913,9 +916,18 @@ pub struct McpEffectiveAuth {
     pub method: String,
     /// Upstream-Identität (Verbindung je Server und Profil).
     pub identity: String,
-    /// Konfigurationsfehler (z. B. Profil fehlt) – Aufrufe werden abgelehnt.
+    /// Konfigurationsfehler (z. B. Profil fehlt) bzw. nutzergebundener Fehler – Aufrufe werden
+    /// abgelehnt.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Code des Fehlers (`auth_misconfigured`, `obo_token_required` …; AIGW-156).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    /// Nutzergebundenes Verfahren: Upstream-Identität je Nutzer (AIGW-156, §10).
+    pub user_bound: bool,
+    /// Ausgewerteter Nutzer (`?user=`, nur bei nutzergebundenen Verfahren).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
     /// Anwendbare Bindungen (api-key > team > organization).
     pub bindings: Vec<McpEffectiveBinding>,
 }
@@ -990,9 +1002,33 @@ fn effective_auth(
         profile: choice.profile.clone(),
         method: choice.method.to_owned(),
         identity: choice.identity.clone(),
+        error_code: choice
+            .error
+            .as_ref()
+            .map(|_| choice.reason.unwrap_or("auth_misconfigured").to_owned()),
         error: choice.error.clone(),
+        user_bound: choice.user_bound,
+        user: None,
         bindings: applicable.into_iter().map(|(_, b)| b).collect(),
     }
+}
+
+/// „Wirksam für …“ mit Nutzer (AIGW-156): Bei nutzergebundenen Verfahren gilt die Annahme,
+/// dass der Nutzer mit einem passenden delegierten Entra-Token aufruft – die Upstream-Identität
+/// ist dann je Nutzer. Ohne `?user=` bleibt der Fehler der Anmeldung per API-Key sichtbar
+/// (`obo_token_required`).
+fn with_user(mut auth: McpEffectiveAuth, user: Option<&str>) -> McpEffectiveAuth {
+    if let (true, Some(u)) = (auth.user_bound, user) {
+        if auth.error_code.as_deref() == Some("obo_token_required") {
+            auth.error = None;
+            auth.error_code = None;
+        }
+        if auth.error.is_none() {
+            auth.identity = format!("{}#obo:{u}", auth.identity);
+        }
+        auth.user = Some(u.to_owned());
+    }
+    auth
 }
 
 fn level_rank(l: ScopeLevel) -> u8 {
@@ -1097,14 +1133,27 @@ pub(crate) async fn effective_mcp_server(
             }
         })
         .collect();
-    let auth = effective_auth(
-        server_obj,
-        st.store.list::<McpCredentialBindingSpec>().await?,
-        &aigw_mcp::AuthCaller {
-            api_key: q.api_key.clone(),
-            team: team.clone(),
-            organization: Some(organization.clone()),
-        },
+    if let Some(u) = &q.user {
+        // Der Nutzer muss existieren (422); er ist nur Annahme der Auswertung.
+        if st.store.get::<UserSpec>(u).await.is_err() {
+            return Err(Problem::invalid(format!(
+                "user: Nutzer {u:?} existiert nicht"
+            )));
+        }
+    }
+    let auth = with_user(
+        effective_auth(
+            server_obj,
+            st.store.list::<McpCredentialBindingSpec>().await?,
+            &aigw_mcp::AuthCaller {
+                api_key: q.api_key.clone(),
+                team: team.clone(),
+                organization: Some(organization.clone()),
+                user: q.user.clone(),
+                ..aigw_mcp::AuthCaller::default()
+            },
+        ),
+        q.user.as_deref(),
     );
     let body = McpEffective {
         server_allowed: access.server_allowed(&name),

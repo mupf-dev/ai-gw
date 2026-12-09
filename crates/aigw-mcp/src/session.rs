@@ -9,9 +9,13 @@
 //! (aggregierter Endpunkt) und einen Kanal für Benachrichtigungen an `GET`-Ströme. Sessions
 //! liegen im Speicher der Instanz (Load-Balancer: Sticky Sessions, siehe Doku).
 //!
-//! Grenzen (S-28): `max_sessions` je Instanz, zusätzlich `max_sessions_per_key` und
-//! `max_sessions_per_team`, damit ein einzelner Key bzw. ein Team die Instanz nicht für alle
-//! anderen sperrt. Der Benachrichtigungskanal ist begrenzt (`notification_buffer`); langsame
+//! AIGW-156 (K13): Zusätzlich an den wirksamen Nutzer und die Workload-/Agent-Identität gebunden
+//! – ein Client-Key mit delegierten Tokens bedient viele Nutzer; eine Session-ID unter dem Token
+//! eines anderen Nutzers ergibt `404`.
+//!
+//! Grenzen (S-28): `max_sessions` je Instanz, zusätzlich `max_sessions_per_key`,
+//! `max_sessions_per_team` und `max_sessions_per_user`, damit ein einzelner Key, ein Team bzw.
+//! ein Nutzer die Instanz nicht für alle anderen sperrt. Der Benachrichtigungskanal ist begrenzt (`notification_buffer`); langsame
 //! `GET`-Ströme verlieren die ältesten Meldungen (mit Log), die Session bleibt bestehen.
 
 use std::collections::HashMap;
@@ -42,6 +46,10 @@ pub struct Session {
     pub key: Option<Id>,
     /// Team des Keys (Grenze `max_sessions_per_team`).
     pub team: Option<Id>,
+    /// Wirksamer Nutzer bzw. Kennung des delegierten Tokens (K13, `max_sessions_per_user`).
+    pub user: Option<String>,
+    /// Workload-/Agent-Identität (`<aussteller>/<kennung>`, K13).
+    pub agent: Option<String>,
     /// Endpunkt.
     pub scope: Scope,
     /// Ausgehandelte Protokollversion.
@@ -145,8 +153,29 @@ pub struct Sessions {
     max: usize,
     per_key: usize,
     per_team: usize,
+    per_user: usize,
     buffer: usize,
     idle: Duration,
+}
+
+/// Besitzer einer Session (K13): Key, Team, wirksamer Nutzer, Workload-/Agent-Identität.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionOwner {
+    /// API-Key.
+    pub key: Option<Id>,
+    /// Team des Keys.
+    pub team: Option<Id>,
+    /// Wirksamer Nutzer bzw. Kennung des delegierten Tokens.
+    pub user: Option<String>,
+    /// Workload-/Agent-Identität.
+    pub agent: Option<String>,
+}
+
+impl Session {
+    /// Gehört die Session diesem Besitzer (Key, Nutzer, Agent; K13)?
+    pub fn owned_by(&self, key: Option<Id>, user: Option<&str>, agent: Option<&str>) -> bool {
+        self.key == key && self.user.as_deref() == user && self.agent.as_deref() == agent
+    }
 }
 
 /// Grenzen für [`Sessions`] (S-28).
@@ -158,6 +187,8 @@ pub struct SessionLimits {
     pub per_key: usize,
     /// Höchstzahl je Team.
     pub per_team: usize,
+    /// Höchstzahl je wirksamem Nutzer (AIGW-156).
+    pub per_user: usize,
     /// Puffer des Benachrichtigungskanals je Session (Nachrichten).
     pub notification_buffer: usize,
 }
@@ -169,6 +200,7 @@ impl SessionLimits {
             max,
             per_key: usize::MAX,
             per_team: usize::MAX,
+            per_user: usize::MAX,
             notification_buffer: 64,
         }
     }
@@ -198,14 +230,13 @@ impl Sessions {
             max: limits.max.max(1),
             per_key: limits.per_key.max(1),
             per_team: limits.per_team.max(1),
+            per_user: limits.per_user.max(1),
             buffer: limits.notification_buffer.clamp(1, 65_536),
             idle,
         }
     }
 
-    /// Legt eine Session an. Fehler bei Erreichen von `max_sessions` (`503`) bzw. der Grenze
-    /// je Key/Team (`429`, Code `too_many_sessions`); abgelaufene Sessions werden vorher
-    /// entfernt.
+    /// Legt eine Session an (ohne Nutzerbindung). Siehe [`Sessions::create_for`].
     pub fn create(
         &self,
         key: Option<Id>,
@@ -213,21 +244,48 @@ impl Sessions {
         scope: Scope,
         protocol_version: &'static str,
     ) -> Result<Arc<Session>, RpcError> {
+        self.create_for(
+            SessionOwner {
+                key,
+                team,
+                ..SessionOwner::default()
+            },
+            scope,
+            protocol_version,
+        )
+    }
+
+    /// Legt eine Session für `owner` an. Fehler bei Erreichen von `max_sessions` (`503`) bzw.
+    /// der Grenze je Key/Team/Nutzer (`429`, Code `too_many_sessions`); abgelaufene Sessions
+    /// werden vorher entfernt.
+    pub fn create_for(
+        &self,
+        owner: SessionOwner,
+        scope: Scope,
+        protocol_version: &'static str,
+    ) -> Result<Arc<Session>, RpcError> {
+        let SessionOwner {
+            key,
+            team,
+            user,
+            agent,
+        } = owner;
         let mut map = self
             .map
             .lock()
             .map_err(|_| RpcError::new(INTERNAL_ERROR, "Sessions gesperrt"))?;
         let count = |map: &HashMap<String, Arc<Session>>| {
-            let (mut k, mut t) = (0usize, 0usize);
+            let (mut k, mut t, mut u) = (0usize, 0usize, 0usize);
             for s in map.values() {
                 k += usize::from(key.is_some() && s.key == key);
                 t += usize::from(team.is_some() && s.team == team);
+                u += usize::from(user.is_some() && s.user == user);
             }
-            (k, t)
+            (k, t, u)
         };
         let over = |map: &HashMap<String, Arc<Session>>| {
-            let (k, t) = count(map);
-            map.len() >= self.max || k >= self.per_key || t >= self.per_team
+            let (k, t, u) = count(map);
+            map.len() >= self.max || k >= self.per_key || t >= self.per_team || u >= self.per_user
         };
         if over(&map) {
             // Zuerst abgelaufene entfernen.
@@ -241,7 +299,7 @@ impl Sessions {
                     "Zu viele MCP-Sessions auf dieser Instanz",
                 ));
             }
-            let (k, t) = count(&map);
+            let (k, t, u) = count(&map);
             if k >= self.per_key {
                 return Err(RpcError::gateway(
                     crate::jsonrpc::RATE_LIMITED,
@@ -265,12 +323,25 @@ impl Sessions {
                     ),
                 ));
             }
+            if u >= self.per_user {
+                return Err(RpcError::gateway(
+                    crate::jsonrpc::RATE_LIMITED,
+                    429,
+                    "too_many_sessions",
+                    format!(
+                        "Zu viele MCP-Sessions für diesen Nutzer (höchstens {})",
+                        self.per_user
+                    ),
+                ));
+            }
         }
         let (notify, _) = broadcast::channel(self.buffer);
         let s = Arc::new(Session {
             id: random_id()?,
             key,
             team,
+            user,
+            agent,
             scope,
             protocol_version,
             last_seen: Mutex::new(Instant::now()),
@@ -373,6 +444,7 @@ mod tests {
                 max: 100,
                 per_key: 2,
                 per_team: 3,
+                per_user: usize::MAX,
                 notification_buffer: 4,
             },
             Duration::from_secs(60),
@@ -426,5 +498,40 @@ mod tests {
             Err(broadcast::error::TryRecvError::Lagged(8))
         ));
         assert_eq!(rx.try_recv().unwrap(), serde_json::json!(8));
+    }
+
+    /// K13 (AIGW-156): Bindung an Nutzer und Agent, Grenze je Nutzer.
+    #[test]
+    fn user_binding_and_limit() {
+        let s = Sessions::with_limits(
+            SessionLimits {
+                per_user: 2,
+                ..SessionLimits::total(100)
+            },
+            Duration::from_secs(60),
+        );
+        let k = Some(aigw_core::resource::new_id());
+        let owner = |u: &str| SessionOwner {
+            key: k,
+            team: None,
+            user: Some(u.to_owned()),
+            agent: Some("entra/app".into()),
+        };
+        let v = "2025-06-18";
+        let a = s.create_for(owner("anna"), Scope::Aggregate, v).unwrap();
+        assert!(a.owned_by(k, Some("anna"), Some("entra/app")));
+        assert!(
+            !a.owned_by(k, Some("bob"), Some("entra/app")),
+            "anderer Nutzer"
+        );
+        assert!(!a.owned_by(k, Some("anna"), None), "anderer Agent");
+        assert!(!a.owned_by(k, None, Some("entra/app")));
+        s.create_for(owner("anna"), Scope::Aggregate, v).unwrap();
+        let e = s
+            .create_for(owner("anna"), Scope::Aggregate, v)
+            .unwrap_err();
+        assert_eq!(e.kind(), Some("too_many_sessions"));
+        // Andere Nutzer desselben Keys sind nicht betroffen.
+        s.create_for(owner("bob"), Scope::Aggregate, v).unwrap();
     }
 }

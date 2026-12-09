@@ -27,4 +27,4 @@ pub mod jwt;
 pub mod token;
 
 pub use cache::{RefreshLimiter, TokenCell, TokenFetch, TokenLease, TokenRegistry};
-pub use token::{FetchedToken, TokenError, TokenOutcome};
+pub use token::{FetchedToken, TokenError, TokenErrorDetail, TokenOutcome};

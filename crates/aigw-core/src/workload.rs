@@ -190,6 +190,12 @@ pub struct JwtIssuerConfig {
     pub required_scopes: Vec<String>,
     /// Entra: nur Tokens von Agent-Identitäten annehmen (`xms_act_fct` enthält `11`).
     pub require_agent: bool,
+    /// OIDC-Issuer der Admin-Nutzer, unter dem der Nutzer-Claim (`user_claim`) als
+    /// `User.spec.oidcSubject` gesucht wird – Grundlage des **wirksamen Nutzers** (AIGW-156,
+    /// Konzept 20 §6.1). Entra: Standard `<authority>/<tid>/v2.0` (wie der Admin-Login mit
+    /// Profil `entra`); generic: keiner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_issuer: Option<String>,
 }
 
 /// Aufgelöster Aussteller (Standardwerte eingesetzt, geprüft).
@@ -219,6 +225,8 @@ pub struct ResolvedIssuer {
     pub required_scopes: Vec<String>,
     /// Nur Agent-Identitäten.
     pub require_agent: bool,
+    /// OIDC-Issuer der Nutzer (wirksamer Nutzer, AIGW-156).
+    pub user_issuer: Option<String>,
 }
 
 /// Woher das JWKS kommt.
@@ -289,6 +297,15 @@ impl JwtIssuerConfig {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
+        let mut user_issuer = self
+            .user_issuer
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if let Some(u) = &user_issuer {
+            check_https_url(u, "user_issuer")?;
+        }
         let (tenant_id, jwks) = match self.profile {
             JwtProfile::Entra => {
                 let tid = self
@@ -321,6 +338,9 @@ impl JwtIssuerConfig {
                 }
                 if user_claim.is_none() {
                     user_claim = Some("oid".into());
+                }
+                if user_issuer.is_none() {
+                    user_issuer = Some(format!("{authority}/{tid}/v2.0"));
                 }
                 let jwks = JwksSource::Uri(
                     self.jwks_uri
@@ -366,6 +386,7 @@ impl JwtIssuerConfig {
             required_roles: trimmed(&self.required_roles),
             required_scopes: trimmed(&self.required_scopes),
             require_agent: self.require_agent,
+            user_issuer,
         })
     }
 }
@@ -509,6 +530,13 @@ pub struct WorkloadPrincipal {
     /// Ablauf des Tokens (Unix-Sekunden).
     #[serde(skip)]
     pub expires_at: i64,
+    /// Zielgruppen (`aud`) des Tokens, die zur Konfiguration passten (AIGW-156: Prüfung der
+    /// Gateway-App vor einem OBO-Tausch). Nicht protokolliert.
+    #[serde(skip)]
+    pub audiences: Vec<String>,
+    /// OIDC-Issuer des Nutzers aus der Aussteller-Konfiguration (`user_issuer`, AIGW-156).
+    #[serde(skip)]
+    pub user_issuer: Option<String>,
 }
 
 impl WorkloadPrincipal {
@@ -545,6 +573,10 @@ mod tests {
         );
         assert_eq!(r.identity_claims, vec!["azp", "appid"]);
         assert_eq!(r.user_claim.as_deref(), Some("oid"));
+        assert_eq!(
+            r.user_issuer.as_deref(),
+            Some("https://login.microsoftonline.com/aaaabbbb-0000-cccc-1111-dddd2222eeee/v2.0")
+        );
         assert_eq!(r.algorithms, vec!["RS256", "ES256"]);
         assert_eq!(
             r.jwks,

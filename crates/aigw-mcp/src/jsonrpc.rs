@@ -31,6 +31,12 @@ pub const RATE_LIMITED: i64 = -32004;
 pub const UPSTREAM_ERROR: i64 = -32005;
 /// `-32006`: Zeitlimit des Upstreams überschritten (Gateway).
 pub const UPSTREAM_TIMEOUT: i64 = -32006;
+/// `-32001`: nicht angemeldet bzw. neue Anmeldung des Clients nötig (Claims-Challenge,
+/// AIGW-156).
+pub const UNAUTHORIZED: i64 = -32001;
+/// `-32007`: nutzergebundene Upstream-Anmeldung nötig (Zustimmung fehlt, Zusicherung
+/// abgelehnt; Konzept 20 §11, AIGW-156).
+pub const UPSTREAM_AUTH: i64 = -32007;
 
 /// Request-ID (Zahl oder Text).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

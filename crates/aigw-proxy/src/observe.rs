@@ -449,6 +449,7 @@ impl Recorder {
                 server: server.to_owned(),
                 tool: tool.to_owned(),
                 outcome,
+                auth: None,
             }));
         }
         if !self.span.is_disabled() {
@@ -459,6 +460,20 @@ impl Recorder {
                     aigw_core::mcp::NAMESPACE_SEP
                 ),
             );
+        }
+    }
+
+    /// Gewählte Upstream-Anmeldung eines MCP-Tool-Aufrufs (AIGW-156, Konzept 20 §15): Verfahren,
+    /// Profil, Bindung, Art der Identität und wirksamer Nutzer – nie Tokens.
+    pub(crate) fn set_mcp_auth(&mut self, auth: aigw_core::observe::McpCallAuth) {
+        if !self.span.is_disabled() {
+            self.span
+                .record("aigw.mcp.auth.method", auth.method.as_str());
+        }
+        if let Some(r) = self.rec()
+            && let Some(m) = r.mcp.as_mut()
+        {
+            m.auth = Some(auth);
         }
     }
 

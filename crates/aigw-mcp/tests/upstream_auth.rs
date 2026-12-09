@@ -297,6 +297,7 @@ fn view(snap: &Arc<Snapshot>, key: &str, team: Option<&str>) -> View {
             api_key: key.into(),
             team: team.map(str::to_owned),
             organization: Some("acme".into()),
+            ..AuthCaller::default()
         }),
     }
 }

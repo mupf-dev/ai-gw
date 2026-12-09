@@ -229,6 +229,11 @@ pub struct Snapshot {
     pub mcp_grants: Vec<Arc<McpGrant>>,
     /// Anmelde-Bindungen der MCP-Server (AIGW-154), nach Name sortiert.
     pub mcp_credential_bindings: Vec<Arc<crate::resource::McpCredentialBinding>>,
+    /// Nutzer (AIGW-156), nach Name sortiert.
+    pub users: Vec<Arc<crate::resource::User>>,
+    /// (OIDC-Issuer, OIDC-Kennung) → Nutzername (wirksamer Nutzer, Konzept 20 §6.1). Gepflegt
+    /// von [`Snapshot::from_parts`] und [`Snapshot::apply_patch`].
+    pub user_oidc: HashMap<(String, String), String>,
     /// Aktive Tool-Richtlinien (AIGW-87), nach Name sortiert.
     pub tool_policies: Vec<Arc<crate::tools::ToolPolicy>>,
     /// Vorberechneter Index der Tool-Richtlinien (Hot Path). Gepflegt von
@@ -249,6 +254,14 @@ impl Snapshot {
     /// Schlägt einen Key über seinen Hash nach.
     pub fn key(&self, hash: &KeyHash) -> Option<&Arc<KeyCtx>> {
         self.keys.get(hash)
+    }
+
+    /// Nutzer zu einer OIDC-Verknüpfung (Issuer, Kennung) – wirksamer Nutzer delegierter
+    /// Tokens (AIGW-156). Es wird kein Nutzer automatisch angelegt.
+    pub fn user_by_oidc(&self, issuer: &str, subject: &str) -> Option<&str> {
+        self.user_oidc
+            .get(&(issuer.to_owned(), subject.to_owned()))
+            .map(String::as_str)
     }
 
     /// Schlägt den Key einer Workload-/Agent-Identität nach (AIGW-115).

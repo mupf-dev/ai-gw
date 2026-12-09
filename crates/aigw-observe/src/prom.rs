@@ -1383,6 +1383,7 @@ mod tests {
             server: "gh".into(),
             tool: "search".into(),
             outcome: aigw_core::observe::McpOutcome::Ok,
+            auth: None,
         }));
         m.request_started();
         m.observe(&r);

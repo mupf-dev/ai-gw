@@ -450,6 +450,9 @@ pub enum McpOutcome {
     Timeout,
     /// Upstream-Anmeldung fehlgeschlagen (Token-Abruf, Profil, Token-Ziel; AIGW-154).
     AuthFailed,
+    /// Nutzergebundene Anmeldung nötig bzw. nicht möglich (kein Entra-Token des Nutzers,
+    /// Claims-Challenge, Zustimmung fehlt; AIGW-156, Konzept 20 §11/§15).
+    AuthRequired,
     /// Vom Client abgebrochen (`notifications/cancelled` oder Verbindungsabbruch).
     Cancelled,
 }
@@ -466,6 +469,7 @@ impl McpOutcome {
             Self::UpstreamError => "upstream_error",
             Self::Timeout => "timeout",
             Self::AuthFailed => "auth_failed",
+            Self::AuthRequired => "auth_required",
             Self::Cancelled => "cancelled",
         }
     }
@@ -480,6 +484,24 @@ pub struct McpCall {
     pub tool: String,
     /// Ergebnis.
     pub outcome: McpOutcome,
+    /// Gewählte Upstream-Anmeldung (AIGW-156, Konzept 20 §15) – ohne Tokenwerte.
+    pub auth: Option<McpCallAuth>,
+}
+
+/// Upstream-Anmeldung eines MCP-Aufrufs (Request-Log, Konzept 20 §15).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpCallAuth {
+    /// Verfahren (`static`, `oauth2-client-credentials`, `entra-managed-identity`,
+    /// `entra-obo`, `none`).
+    pub method: String,
+    /// Profil (falls über ein Profil gewählt).
+    pub profile: Option<String>,
+    /// Bindung (falls über eine Bindung gewählt).
+    pub binding: Option<String>,
+    /// Art der Upstream-Identität: `shared` (geteilt) oder `obo` (Nutzer per OBO).
+    pub identity: &'static str,
+    /// Wirksamer Nutzer (Name, falls bekannt; nur für `admin`/`auditor` sichtbar).
+    pub user: Option<String>,
 }
 
 impl RequestRecord {

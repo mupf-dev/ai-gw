@@ -61,6 +61,8 @@ pub struct SnapshotParts {
     pub mcp_grants: Vec<McpGrant>,
     /// Anmelde-Bindungen (AIGW-154).
     pub mcp_credential_bindings: Vec<crate::resource::McpCredentialBinding>,
+    /// Nutzer (AIGW-156: wirksamer Nutzer delegierter Tokens über die OIDC-Verknüpfung).
+    pub users: Vec<crate::resource::User>,
     /// Tool-Richtlinien (AIGW-87).
     pub tool_policies: Vec<ToolPolicy>,
     /// WASM-Module (AIGW-63).
@@ -115,6 +117,8 @@ pub struct SnapshotPatch {
     pub mcp_credential_bindings: Vec<Change<crate::resource::McpCredentialBinding>>,
     /// Alle Anmelde-Bindungen neu (wie `replace_mcp_grants`).
     pub replace_mcp_credential_bindings: Option<Vec<crate::resource::McpCredentialBinding>>,
+    /// Nutzer (einzelne Änderungen, AIGW-156).
+    pub users: Vec<Change<crate::resource::User>>,
     /// Tool-Richtlinien (einzelne Änderungen, AIGW-87).
     pub tool_policies: Vec<Change<ToolPolicy>>,
     /// Alle Tool-Richtlinien neu (wie `replace_plugin_bindings`).
@@ -140,6 +144,7 @@ impl SnapshotPatch {
             + self.mcp_servers.len()
             + self.mcp_grants.len()
             + self.mcp_credential_bindings.len()
+            + self.users.len()
             + self.tool_policies.len()
             + self.wasm_modules.len()
     }
@@ -182,6 +187,21 @@ fn sort_bindings(b: &mut [Arc<PluginBinding>]) {
 
 fn sort_grants(g: &mut [Arc<McpGrant>]) {
     g.sort_by(|a, b| a.metadata.name.cmp(&b.metadata.name));
+}
+
+/// Nutzer sortieren und den OIDC-Index neu bauen (AIGW-156).
+fn set_users(snap: &mut Snapshot, mut list: Vec<Arc<crate::resource::User>>) {
+    list.sort_by(|a, b| a.metadata.name.cmp(&b.metadata.name));
+    snap.user_oidc = list
+        .iter()
+        .filter_map(|u| {
+            Some((
+                (u.spec.oidc_issuer.clone()?, u.spec.oidc_subject.clone()?),
+                u.metadata.name.clone(),
+            ))
+        })
+        .collect();
+    snap.users = list;
 }
 
 fn sort_credential_bindings(b: &mut [Arc<crate::resource::McpCredentialBinding>]) {
@@ -376,6 +396,7 @@ impl Snapshot {
         }
         snap.mcp_grants = parts.mcp_grants.into_iter().map(Arc::new).collect();
         sort_grants(&mut snap.mcp_grants);
+        set_users(&mut snap, parts.users.into_iter().map(Arc::new).collect());
         snap.mcp_credential_bindings = parts
             .mcp_credential_bindings
             .into_iter()
@@ -451,6 +472,7 @@ impl Snapshot {
                 s.id
             }),
             mcp_grants: sorted(self.mcp_grants.iter().map(|g| (**g).clone()), |g| g.id),
+            users: sorted(self.users.iter().map(|u| (**u).clone()), |u| u.id),
             mcp_credential_bindings: sorted(
                 self.mcp_credential_bindings.iter().map(|b| (**b).clone()),
                 |b| b.id,
@@ -775,6 +797,10 @@ impl Snapshot {
             |_| true,
         );
         sort_grants(&mut s.mcp_grants);
+
+        // Nutzer (AIGW-156).
+        let users = apply_list(&self.users, None, patch.users, |u| u.id, |_| true);
+        set_users(&mut s, users);
 
         // Anmelde-Bindungen (AIGW-154).
         s.mcp_credential_bindings = apply_list(

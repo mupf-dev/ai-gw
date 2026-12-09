@@ -1028,6 +1028,68 @@ pub struct McpConfig {
     pub guard: McpGuardConfig,
     /// Upstream-Anmeldung (AIGW-154, `docs/konzept/20-mcp-upstream-anmeldung.md` §12).
     pub auth: McpAuthConfig,
+    /// Upstream-Verbindungen je Identität (AIGW-156, Konzept 20 §10).
+    pub upstream: McpUpstreamConfig,
+    /// Höchstzahl Client-Sessions je wirksamem Nutzer und Instanz (AIGW-156, K13).
+    pub max_sessions_per_user: usize,
+}
+
+/// Verhalten bei einer Claims-Challenge von Entra (OBO `interaction_required` mit `claims`,
+/// Konzept 20 §11).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClaimsChallengeMode {
+    /// HTTP `401` mit `WWW-Authenticate: Bearer error="insufficient_claims", claims=…` und
+    /// JSON-RPC-Fehler `-32001` (Standard, wie von Microsoft für Middle-Tier-APIs beschrieben).
+    #[default]
+    Http401,
+    /// Tool-Ergebnis `isError` mit `_meta.aigw.code = claims_challenge` (für Clients, die
+    /// `401` nicht auswerten); andere Methoden weiter `401`.
+    ToolError,
+}
+
+/// `mcp.upstream` (AIGW-156, Konzept 20 §10): Grenzen der nutzergebundenen
+/// Upstream-Verbindungen (eine je Server, Profil und Nutzer).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct McpUpstreamConfig {
+    /// Höchstzahl nutzergebundener Verbindungen je Instanz (darüber werden die am längsten
+    /// ungenutzten abgebaut).
+    pub max_identity_connections: usize,
+    /// Höchstzahl nutzergebundener Verbindungen je Server und Instanz.
+    pub max_identity_connections_per_server: usize,
+    /// Nutzergebundene Verbindungen nach so vielen Sekunden ohne Nutzung abbauen.
+    pub identity_idle_secs: u64,
+}
+
+impl Default for McpUpstreamConfig {
+    fn default() -> Self {
+        Self {
+            max_identity_connections: 2000,
+            max_identity_connections_per_server: 500,
+            identity_idle_secs: 300,
+        }
+    }
+}
+
+impl McpUpstreamConfig {
+    /// Prüft die Werte.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.max_identity_connections == 0 || self.max_identity_connections > 1_000_000 {
+            return Err("mcp.upstream.max_identity_connections: 1–1000000".into());
+        }
+        if self.max_identity_connections_per_server == 0
+            || self.max_identity_connections_per_server > self.max_identity_connections
+        {
+            return Err("mcp.upstream.max_identity_connections_per_server: 1 bis \
+                 max_identity_connections"
+                .into());
+        }
+        if !(10..=86_400).contains(&self.identity_idle_secs) {
+            return Err("mcp.upstream.identity_idle_secs: 10–86400".into());
+        }
+        Ok(())
+    }
 }
 
 /// `mcp.auth` (AIGW-154): Token-Cache, Discovery und die Positivliste der Token-Ziele.
@@ -1045,8 +1107,10 @@ pub struct McpAuthConfig {
     /// Höchstzahl Token-Abrufe je Minute und Instanz (Schutz der Authorization Server).
     pub max_refresh_per_minute: u32,
     /// Erlaubte Ziele für Tokens der Gateway-Identität (`entra-managed-identity`, Entra mit
-    /// Workload/Managed Identity, E47): Scope-Präfix ↔ Hosts der MCP-Server.
+    /// Workload/Managed Identity, `entra-obo`, E47): Scope-Präfix ↔ Hosts der MCP-Server.
     pub token_targets: Vec<McpTokenTarget>,
+    /// Antwort auf eine Claims-Challenge beim OBO-Tausch (AIGW-156, §11).
+    pub claims_challenge: ClaimsChallengeMode,
 }
 
 impl Default for McpAuthConfig {
@@ -1057,6 +1121,7 @@ impl Default for McpAuthConfig {
             discovery_cache_secs: 3600,
             max_refresh_per_minute: 600,
             token_targets: Vec::new(),
+            claims_challenge: ClaimsChallengeMode::default(),
         }
     }
 }
@@ -1401,6 +1466,8 @@ impl Default for McpConfig {
             builtin: McpBuiltinConfig::default(),
             guard: McpGuardConfig::default(),
             auth: McpAuthConfig::default(),
+            upstream: McpUpstreamConfig::default(),
+            max_sessions_per_user: 100,
         }
     }
 }

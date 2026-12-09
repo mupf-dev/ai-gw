@@ -257,6 +257,63 @@ pub fn validate_auth(
                 }
             }
         }
+        McpAuth::EntraObo(a) => {
+            check_header(path, a.header.as_deref())?;
+            check_assignable(path, &a.assignable_to)?;
+            if a.scopes.is_empty()
+                || a.scopes.len() > MAX_SCOPES
+                || a.scopes.iter().any(|s| !valid_scope(s))
+            {
+                return Err(format!(
+                    "{path}.scopes: 1–{MAX_SCOPES} delegierte Scopes ohne Leer- und Steuerzeichen \
+                     (z. B. https://graph.microsoft.com/Mail.Read)"
+                ));
+            }
+            if a.scopes.iter().any(|s| {
+                matches!(
+                    s.to_ascii_lowercase().as_str(),
+                    "offline_access" | "openid" | "profile" | "email"
+                )
+            }) {
+                return Err(format!(
+                    "{path}.scopes: nur Scopes der Ressource (kein offline_access/openid – \
+                     OBO-Tokens werden nicht erneuert, nur im RAM gehalten)"
+                ));
+            }
+            validate_name(&a.issuer).map_err(|m| {
+                format!("{path}.issuer: Name eines Ausstellers aus auth.jwt.issuers: {m}")
+            })?;
+            if a.audiences.len() > MAX_SCOPES
+                || a.audiences
+                    .iter()
+                    .any(|x| x.is_empty() || x.len() > 512 || x.chars().any(char::is_control))
+            {
+                return Err(format!(
+                    "{path}.audiences: höchstens {MAX_SCOPES} Werte (aud des Eingangstokens)"
+                ));
+            }
+            match a.fallback.as_deref() {
+                None | Some(crate::resource::OBO_FALLBACK_NONE) => {}
+                Some(f) if f.starts_with("oauth2-user:") => {
+                    return Err(format!(
+                        "{path}.fallback: oauth2-user folgt mit Stufe 4 (bis dahin nur `none`)"
+                    ));
+                }
+                Some(_) => {
+                    return Err(format!(
+                        "{path}.fallback: `none` (Stufe 4: `oauth2-user:<profil>`)"
+                    ));
+                }
+            }
+            let e = &a.entra;
+            if e.client_id.is_none() {
+                return Err(format!(
+                    "{path}.entra.clientId: Pflicht (App-Registrierung des Gateways, an die das \
+                     Eingangstoken ausgestellt ist)"
+                ));
+            }
+            validate_entra(upstreams, &format!("{path}.entra"), e)?;
+        }
         McpAuth::EntraManagedIdentity(a) => {
             check_header(path, a.header.as_deref())?;
             check_assignable(path, &a.assignable_to)?;
@@ -457,6 +514,16 @@ pub fn ambient_scope(auth: &McpAuth) -> Option<&str> {
     }
 }
 
+/// Alle Scopes eines Profils, die in `mcp.auth.token_targets` stehen müssen (E47): der Scope
+/// der Gateway-Identität ([`ambient_scope`]) bzw. alle Scopes von `entra-obo` (ein Token des
+/// **Nutzers** an einem fremden Host wäre ein Datenabfluss).
+pub fn target_scopes(auth: &McpAuth) -> Vec<&str> {
+    match auth {
+        McpAuth::EntraObo(a) => a.scopes.iter().map(String::as_str).collect(),
+        other => ambient_scope(other).into_iter().collect(),
+    }
+}
+
 /// Darf ein Token mit `scope` an den Host `host` gehen (`mcp.auth.token_targets`)?
 pub fn scope_allowed(targets: &[McpTokenTarget], scope: &str, host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
@@ -483,22 +550,20 @@ pub fn check_token_target(
     server_url: &str,
     auth: &McpAuth,
 ) -> Result<(), String> {
-    let Some(scope) = ambient_scope(auth) else {
-        return Ok(());
-    };
     let host = server_url
         .parse::<http::Uri>()
         .ok()
         .and_then(|u| u.host().map(str::to_owned))
         .unwrap_or_default();
-    if scope_allowed(targets, scope, &host) {
-        Ok(())
-    } else {
-        Err(format!(
-            "{path}: Scope {scope:?} ist für den Host {host:?} nicht in mcp.auth.token_targets \
-             freigegeben (Startkonfiguration, E47)"
-        ))
+    for scope in target_scopes(auth) {
+        if !scope_allowed(targets, scope, &host) {
+            return Err(format!(
+                "{path}: Scope {scope:?} ist für den Host {host:?} nicht in \
+                 mcp.auth.token_targets freigegeben (Startkonfiguration, E47)"
+            ));
+        }
     }
+    Ok(())
 }
 
 /// Alle Profile eines Servers gegen `mcp.auth.token_targets` prüfen.
@@ -679,6 +744,66 @@ mod tests {
         assert!(check_token_target(&[], "x", "https://mcp.intern.example.org/", &mi).is_err());
         let st = auth(json!({"method": "static", "secret": {"name": "s"}}));
         check_token_target(&[], "x", "https://a.example.org/", &st).unwrap();
+    }
+
+    #[test]
+    fn entra_obo_rules_and_token_targets() {
+        let ok = json!({"method": "entra-obo", "issuer": "entra-prod",
+            "entra": {"credential": "clientSecret", "tenantId": "t", "clientId": "gw",
+                "secret": {"name": "gw", "field": "clientSecret"}},
+            "scopes": ["https://graph.microsoft.com/Mail.Read", "https://graph.microsoft.com/User.Read"]});
+        let a = auth(ok.clone());
+        validate_auth(&policy(), "spec.auth", McpTransport::StreamableHttp, &a).unwrap();
+        assert_eq!(target_scopes(&a).len(), 2);
+        let targets = vec![McpTokenTarget {
+            scope_prefix: "https://graph.microsoft.com/".into(),
+            hosts: vec!["graph.microsoft.com".into()],
+        }];
+        check_token_target(&targets, "spec.auth", "https://graph.microsoft.com/mcp", &a).unwrap();
+        // Graph-Token des Nutzers an einen fremden Host: abgelehnt.
+        assert!(
+            check_token_target(&targets, "spec.auth", "https://evil.example.org/mcp", &a)
+                .unwrap_err()
+                .contains("token_targets")
+        );
+        assert!(check_token_target(&[], "x", "https://graph.microsoft.com/mcp", &a).is_err());
+        let bad = |patch: serde_json::Value| {
+            let mut v = ok.clone();
+            for (k, val) in patch.as_object().unwrap() {
+                v[k] = val.clone();
+            }
+            validate_auth(
+                &policy(),
+                "spec.auth",
+                McpTransport::StreamableHttp,
+                &auth(v),
+            )
+            .unwrap_err()
+        };
+        assert!(bad(json!({"scopes": []})).contains("scopes"));
+        assert!(bad(json!({"scopes": ["offline_access"]})).contains("offline_access"));
+        assert!(bad(json!({"fallback": "oauth2-user:graph"})).contains("Stufe 4"));
+        assert!(bad(json!({"fallback": "irgendwas"})).contains("fallback"));
+        assert!(bad(json!({"issuer": "Böse Name"})).contains("issuer"));
+        assert!(
+            bad(
+                json!({"entra": {"credential": "clientSecret", "tenantId": "t",
+                "secret": {"name": "gw"}}})
+            )
+            .contains("clientId")
+        );
+        let none = auth(
+            json!({"method": "entra-obo", "issuer": "e", "fallback": "none",
+            "entra": {"credential": "federatedManagedIdentity", "tenantId": "t", "clientId": "gw",
+                "managedIdentityClientId": "mi"},
+            "scopes": ["api://m365/.default"]}),
+        );
+        validate_auth(&policy(), "a", McpTransport::StreamableHttp, &none).unwrap();
+        assert!(none.uses_ambient_identity());
+        assert!(
+            validate_auth(&policy(), "a", McpTransport::Stdio, &none).is_err(),
+            "nur HTTP"
+        );
     }
 
     #[test]

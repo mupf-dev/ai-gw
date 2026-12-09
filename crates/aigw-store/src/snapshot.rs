@@ -31,6 +31,7 @@ use std::collections::{HashMap, HashSet};
 use aigw_core::resource::{
     ApiKeySpec, DeploymentSpec, Id, McpCredentialBindingSpec, McpGrantSpec, McpServerSpec,
     ModelGroupSpec, Object, OrganizationSpec, PluginBindingSpec, PriceSpec, ResourceKind, TeamSpec,
+    UserSpec,
 };
 use aigw_core::runtime_settings::{
     EgressPolicySpec, GatewaySettingsSpec, RuntimeResources, WebhookSpec,
@@ -113,6 +114,7 @@ async fn read_all(
         mcp_servers: store.list::<McpServerSpec>().await?,
         mcp_grants: store.list::<McpGrantSpec>().await?,
         mcp_credential_bindings: store.list::<McpCredentialBindingSpec>().await?,
+        users: store.list::<UserSpec>().await?,
         tool_policies: store.list::<ToolPolicySpec>().await?,
         wasm_modules: store.all_wasm_modules().await?,
         runtime: runtime_resources(store).await?,
@@ -279,15 +281,15 @@ async fn read_journal(
 
 /// Art eines Journal-Eintrags mit Bezug zum Snapshot.
 ///
-/// Keine Ressourcenart (`admin-api-key`, `admin-session`, `bootstrap-token` …) und Nutzer
-/// gehören nicht zum Snapshot. Der `match` ist erschöpfend: Eine neue Ressourcenart muss hier
+/// Keine Ressourcenart (`admin-api-key`, `admin-session`, `bootstrap-token` …) gehört nicht
+/// zum Snapshot. Nutzer gehören seit AIGW-156 dazu (wirksamer Nutzer, OIDC-Index). Der `match` ist erschöpfend: Eine neue Ressourcenart muss hier
 /// (und im Patch) bewusst eingeordnet werden.
 fn snapshot_kind(s: &str) -> Option<ResourceKind> {
     // F115: Arten im Audit-Log kebab-case (`api-key`); ältere Einträge in YAML-Schreibweise.
     let kind = ResourceKind::parse_any(s)?;
     match kind {
-        ResourceKind::User => None,
-        ResourceKind::Organization
+        ResourceKind::User
+        | ResourceKind::Organization
         | ResourceKind::Team
         | ResourceKind::ApiKey
         | ResourceKind::ProviderCredential
@@ -365,6 +367,7 @@ async fn fetch_patch(
         mcp_servers: changes_of::<McpServerSpec>(store, changed).await?,
         mcp_grants: changes_of::<McpGrantSpec>(store, changed).await?,
         mcp_credential_bindings: changes_of::<McpCredentialBindingSpec>(store, changed).await?,
+        users: changes_of::<UserSpec>(store, changed).await?,
         tool_policies: changes_of::<ToolPolicySpec>(store, changed).await?,
         ..SnapshotPatch::default()
     };

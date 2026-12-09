@@ -7,7 +7,8 @@
 //!
 //! Verfahren der Stufe 2 (geteilt, alle Aufrufer eines Profils handeln mit derselben
 //! Upstream-Identität): `static`, `oauth2-client-credentials` (generisch oder Entra) und
-//! `entra-managed-identity`. Geheimnisse sind immer Verweise auf ein `Secret` mit Feld
+//! `entra-managed-identity`. Stufe 3 (AIGW-156): `entra-obo` (nutzergebunden, Entra
+//! On-Behalf-Of mit dem eingehenden Entra-Token des Nutzers als Assertion). Geheimnisse sind immer Verweise auf ein `Secret` mit Feld
 //! ([`McpSecretRef`]) – nie Werte. Die Prüfung steht in [`crate::mcp_auth`].
 
 use std::collections::BTreeMap;
@@ -308,6 +309,57 @@ fn is_managed(k: &McpIdentityKind) -> bool {
     *k == McpIdentityKind::Managed
 }
 
+/// Rückfall von `entra-obo`, wenn kein Entra-Token des Nutzers vorliegt (Konzept 20 §6.2).
+pub const OBO_FALLBACK_NONE: &str = "none";
+
+/// `entra-obo` (AIGW-156, Konzept 20 §5.3, §7.2): Das Gateway tauscht das **eingehende**
+/// Entra-Token des Nutzers (Aussteller `issuer` aus `auth.jwt.issuers`, `idtyp=user`,
+/// `aud` = Gateway-App) per On-Behalf-Of gegen ein Token für `scopes`. Das Eingangstoken wird
+/// nie weitergereicht; `scopes` müssen in `mcp.auth.token_targets` für den Host des Servers
+/// stehen (E47).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpOboAuth {
+    /// App-Registrierung des Gateways (Middle-Tier) und ihre Anmeldung bei Entra.
+    pub entra: McpEntraClient,
+    /// Delegierte Scopes beim Upstream (z. B. `https://graph.microsoft.com/Mail.Read` oder
+    /// `api://<app>/.default`), alle aus `mcp.auth.token_targets`.
+    pub scopes: Vec<String>,
+    /// Name des Ausstellers aus `auth.jwt.issuers` (Profil `entra`), dessen Tokens getauscht
+    /// werden.
+    pub issuer: String,
+    /// Erlaubte `aud`-Werte des Eingangstokens (Standard: `entra.clientId` und
+    /// `api://<entra.clientId>`). Entra tauscht nur Tokens mit `aud` = Gateway-App.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audiences: Vec<String>,
+    /// Rückfall ohne Entra-Token: `none` (Standard, Fehler `obo_token_required`);
+    /// `oauth2-user:<profil>` folgt mit Stufe 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<String>,
+    /// Header (Standard `authorization`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    /// Schema (Standard `Bearer` beim Header `authorization`, sonst `none`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<McpAuthScheme>,
+    /// Zuordenbar an (für Bindungen eingeschränkter Rollen).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignable_to: Vec<Scope>,
+}
+
+impl McpOboAuth {
+    /// Wirksame erlaubte Zielgruppen des Eingangstokens.
+    pub fn accepted_audiences(&self) -> Vec<String> {
+        if !self.audiences.is_empty() {
+            return self.audiences.clone();
+        }
+        match &self.entra.client_id {
+            Some(c) => vec![c.clone(), format!("api://{c}")],
+            None => Vec::new(),
+        }
+    }
+}
+
 /// Anmeldeprofil: Verfahren (`method`) und seine Felder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "method")]
@@ -321,6 +373,9 @@ pub enum McpAuth {
     /// Managed bzw. Workload Identity des Gateways.
     #[serde(rename = "entra-managed-identity")]
     EntraManagedIdentity(McpManagedIdentityAuth),
+    /// Entra On-Behalf-Of mit dem Token des Nutzers (nutzergebunden, AIGW-156).
+    #[serde(rename = "entra-obo")]
+    EntraObo(Box<McpOboAuth>),
 }
 
 impl McpAuth {
@@ -330,7 +385,13 @@ impl McpAuth {
             Self::Static(_) => "static",
             Self::OAuth2ClientCredentials(_) => "oauth2-client-credentials",
             Self::EntraManagedIdentity(_) => "entra-managed-identity",
+            Self::EntraObo(_) => "entra-obo",
         }
+    }
+
+    /// Nutzergebundenes Verfahren (Upstream-Identität je wirksamem Nutzer, §10)?
+    pub fn is_user_bound(&self) -> bool {
+        matches!(self, Self::EntraObo(_))
     }
 
     fn common(&self) -> &dyn McpAuthCommon {
@@ -338,6 +399,7 @@ impl McpAuth {
             Self::Static(a) => a,
             Self::OAuth2ClientCredentials(a) => a.as_ref(),
             Self::EntraManagedIdentity(a) => a,
+            Self::EntraObo(a) => a.as_ref(),
         }
     }
 
@@ -381,6 +443,10 @@ impl McpAuth {
                 }
             }
             Self::EntraManagedIdentity(_) => {}
+            Self::EntraObo(a) => {
+                out.extend(a.entra.secret.as_ref().map(|s| ("entra.secret", s)));
+                out.extend(a.entra.password.as_ref().map(|s| ("entra.password", s)));
+            }
         }
         out
     }
@@ -393,6 +459,7 @@ impl McpAuth {
                 a.entra.as_ref().is_some_and(|e| e.credential.is_ambient())
             }
             Self::EntraManagedIdentity(_) => true,
+            Self::EntraObo(a) => a.entra.credential.is_ambient(),
         }
     }
 }
@@ -415,6 +482,7 @@ macro_rules! common_impl {
 common_impl!(McpStaticAuth);
 common_impl!(McpClientCredentialsAuth);
 common_impl!(McpManagedIdentityAuth);
+common_impl!(McpOboAuth);
 
 /// Benannte Anmeldeprofile eines Servers (`spec.authProfiles`).
 pub type McpAuthProfiles = BTreeMap<String, McpAuth>;
@@ -451,6 +519,20 @@ mod tests {
         assert_eq!(serde_json::to_value(&a).unwrap(), v);
         let bad = json!({"method": "static", "secret": {"name": "pat"}, "bogus": 1});
         assert!(serde_json::from_value::<McpAuth>(bad).is_err());
+        let obo: McpAuth = serde_json::from_value(json!({
+            "method": "entra-obo", "issuer": "entra-prod",
+            "entra": {"credential": "clientSecret", "tenantId": "t", "clientId": "gw",
+                "secret": {"name": "gw-secret"}},
+            "scopes": ["https://graph.microsoft.com/Mail.Read"]
+        }))
+        .unwrap();
+        assert!(obo.is_user_bound());
+        assert!(!obo.uses_ambient_identity());
+        assert_eq!(obo.secret_refs().len(), 1);
+        let McpAuth::EntraObo(o) = &obo else {
+            unreachable!()
+        };
+        assert_eq!(o.accepted_audiences(), ["gw", "api://gw"]);
         let unknown = json!({"method": "oauth2-user"});
         assert!(serde_json::from_value::<McpAuth>(unknown).is_err());
         let mi: McpAuth = serde_json::from_value(json!({

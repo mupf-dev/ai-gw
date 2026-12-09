@@ -379,15 +379,17 @@ pub fn check_claims(
         Some(i) if cfg.issuers.iter().any(|x| x == i) => {}
         _ => return Err(invalid("iss passt nicht")),
     }
-    let aud_ok = match c.get("aud") {
-        Some(Value::String(a)) => cfg.audiences.contains(a),
+    let audiences: Vec<String> = match c.get("aud") {
+        Some(Value::String(a)) if cfg.audiences.contains(a) => vec![a.clone()],
         Some(Value::Array(a)) => a
             .iter()
             .filter_map(Value::as_str)
-            .any(|x| cfg.audiences.iter().any(|y| y == x)),
-        _ => false,
+            .filter(|x| cfg.audiences.iter().any(|y| y == x))
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
     };
-    if !aud_ok {
+    if audiences.is_empty() {
         return Err(invalid("aud passt nicht zum Gateway"));
     }
     let exp = c
@@ -478,6 +480,8 @@ pub fn check_claims(
             .map(str::to_owned),
         tenant,
         expires_at: exp,
+        audiences,
+        user_issuer: cfg.user_issuer.clone(),
     })
 }
 

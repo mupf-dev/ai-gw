@@ -68,6 +68,8 @@ const ARC_MAX_KEY_FILE: u64 = 4096;
 /// Lebensdauer der Client-Assertion (Entra: höchstens 10 Minuten sinnvoll).
 const ASSERTION_LIFETIME_SECS: u64 = 600;
 const CLIENT_ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+/// `grant_type` des On-Behalf-Of-Flows (RFC 7523 JWT-Bearer).
+pub const JWT_BEARER_GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
 /// Werte aus der Prozessumgebung (einmal gelesen; Tests setzen sie direkt).
 #[derive(Clone, Default)]
@@ -505,15 +507,6 @@ impl EntraFetcher {
         )
     }
 
-    fn with_assertion(&self, assertion: &str) -> String {
-        format!(
-            "{}&client_assertion_type={}&client_assertion={}",
-            self.grant(),
-            uri_encode(CLIENT_ASSERTION_TYPE, false),
-            uri_encode(assertion, false)
-        )
-    }
-
     async fn fetch_managed_identity(
         &self,
         client: &OutboundClient,
@@ -683,56 +676,94 @@ impl EntraFetcher {
 
     /// Holt ein Token mit dem Client aus [`EntraFetcher::client_for`].
     pub async fn fetch(&self, client: &OutboundClient) -> Result<FetchedToken, TokenError> {
-        {
-            let internal = TokenError::internal;
-            match &self.method {
-                Grant::ClientSecret(secret) => {
-                    let body = format!(
-                        "{}&client_secret={}",
-                        self.grant(),
-                        uri_encode(secret.expose(), false)
-                    );
-                    post_token_form(client, &self.token_url, body).await
-                }
-                Grant::ClientCertificate(cert) => {
-                    let assertion = cert
-                        .assertion(self.client_id(), &self.token_url.to_string(), unix_now())
-                        .map_err(internal)?;
-                    post_token_form(client, &self.token_url, self.with_assertion(&assertion)).await
-                }
-                Grant::WorkloadIdentity(file) => {
-                    // Das föderierte Token rotiert (kubelet): bei jedem Abruf neu lesen.
-                    let path = file.clone();
-                    let read = tokio::task::spawn_blocking(move || std::fs::read_to_string(path))
-                        .await
-                        .map_err(|e| internal(e.to_string()))?;
-                    let assertion = read.map_err(|e| {
-                        tracing::warn!(file = %file.display(), error = %e, "Workload Identity: Token-Datei nicht lesbar");
-                        TokenError::auth("Workload Identity: föderiertes Token nicht lesbar")
-                    })?;
-                    let assertion = assertion.trim();
-                    if assertion.is_empty() {
-                        return Err(TokenError::auth(
-                            "Workload Identity: föderiertes Token ist leer",
-                        ));
-                    }
-                    post_token_form(client, &self.token_url, self.with_assertion(assertion)).await
-                }
-                Grant::ManagedIdentity(ep) => self.fetch_managed_identity(client, ep).await,
-                Grant::FederatedManagedIdentity(mi) => {
-                    // Erst das Token der Managed Identity (nur deren Endpunkt freigeschaltet),
-                    // dann Client Credentials der App-Registrierung damit als Assertion.
-                    let mi_client = mi.client_for(client)?;
-                    let assertion = Box::pin(mi.fetch(&mi_client)).await?;
-                    post_token_form(
-                        client,
-                        &self.token_url,
-                        self.with_assertion(assertion.token.expose()),
-                    )
-                    .await
-                }
-            }
+        if let Grant::ManagedIdentity(ep) = &self.method {
+            return self.fetch_managed_identity(client, ep).await;
         }
+        let credential = self.client_credential(client).await?;
+        post_token_form(
+            client,
+            &self.token_url,
+            format!("{}{credential}", self.grant()),
+        )
+        .await
+    }
+
+    /// Nachweis der App-Registrierung am Token-Endpunkt als Formularteil (`&client_secret=…`
+    /// bzw. `&client_assertion_type=…&client_assertion=…`). Managed Identity hat keinen.
+    async fn client_credential(&self, client: &OutboundClient) -> Result<String, TokenError> {
+        let internal = TokenError::internal;
+        let assertion = |a: &str| {
+            format!(
+                "&client_assertion_type={}&client_assertion={}",
+                uri_encode(CLIENT_ASSERTION_TYPE, false),
+                uri_encode(a, false)
+            )
+        };
+        match &self.method {
+            Grant::ClientSecret(secret) => Ok(format!(
+                "&client_secret={}",
+                uri_encode(secret.expose(), false)
+            )),
+            Grant::ClientCertificate(cert) => {
+                let a = cert
+                    .assertion(self.client_id(), &self.token_url.to_string(), unix_now())
+                    .map_err(internal)?;
+                Ok(assertion(&a))
+            }
+            Grant::WorkloadIdentity(file) => {
+                // Das föderierte Token rotiert (kubelet): bei jedem Abruf neu lesen.
+                let path = file.clone();
+                let read = tokio::task::spawn_blocking(move || std::fs::read_to_string(path))
+                    .await
+                    .map_err(|e| internal(e.to_string()))?;
+                let a = read.map_err(|e| {
+                    tracing::warn!(file = %file.display(), error = %e, "Workload Identity: Token-Datei nicht lesbar");
+                    TokenError::auth("Workload Identity: föderiertes Token nicht lesbar")
+                })?;
+                let a = a.trim();
+                if a.is_empty() {
+                    return Err(TokenError::auth(
+                        "Workload Identity: föderiertes Token ist leer",
+                    ));
+                }
+                Ok(assertion(a))
+            }
+            Grant::FederatedManagedIdentity(mi) => {
+                // Erst das Token der Managed Identity (nur deren Endpunkt freigeschaltet), dann
+                // damit als Assertion der App-Registrierung.
+                let mi_client = mi.client_for(client)?;
+                let a = Box::pin(mi.fetch(&mi_client)).await?;
+                Ok(assertion(a.token.expose()))
+            }
+            Grant::ManagedIdentity(_) => Err(TokenError::internal(
+                "Managed Identity hat keinen Client-Nachweis für den Token-Endpunkt",
+            )),
+        }
+    }
+
+    /// On-Behalf-Of (AIGW-156, Konzept 20 §7.2; Microsoft „v2-oauth2-on-behalf-of-flow“):
+    /// tauscht `assertion` (das Access-Token des Nutzers mit `aud` = diese App-Registrierung)
+    /// gegen ein Token für den Scope dieser Token-Quelle (mehrere Scopes durch Leerzeichen
+    /// getrennt). Anmeldung der App wie beim Client-Credentials-Grant (Secret, Zertifikat,
+    /// Workload Identity, Managed Identity als Federated Credential).
+    ///
+    /// Formular: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`, `client_id`,
+    /// `assertion`, `scope`, `requested_token_use=on_behalf_of` plus Client-Nachweis.
+    /// Fehler tragen Ergebnisklasse, `claims` (Claims-Challenge) und `suberror`.
+    pub async fn on_behalf_of(
+        &self,
+        client: &OutboundClient,
+        assertion: &SecretString,
+    ) -> Result<FetchedToken, TokenError> {
+        let credential = self.client_credential(client).await?;
+        let body = format!(
+            "grant_type={}&client_id={}&assertion={}&scope={}&requested_token_use=on_behalf_of{credential}",
+            uri_encode(JWT_BEARER_GRANT, false),
+            uri_encode(self.client_id(), false),
+            uri_encode(assertion.expose(), false),
+            uri_encode(&self.scope, false),
+        );
+        post_token_form(client, &self.token_url, body).await
     }
 }
 

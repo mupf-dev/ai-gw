@@ -84,6 +84,9 @@ impl TokenOutcome {
     }
 }
 
+/// Höchstgröße einer Claims-Challenge (JSON, Konzept 20 §9: ≤ 4 KiB).
+pub const MAX_CLAIMS: usize = 4096;
+
 /// Fehler eines Token-Abrufs.
 #[derive(Debug, Clone)]
 pub struct TokenError {
@@ -91,6 +94,18 @@ pub struct TokenError {
     pub outcome: TokenOutcome,
     /// Fehler im Format der Anbieter-Adapter.
     pub error: UpstreamError,
+    /// Zusatzangaben der Fehlerantwort (AIGW-156; geboxt, der Fehler bleibt klein).
+    pub detail: Option<Box<TokenErrorDetail>>,
+}
+
+/// Zusatzangaben einer OAuth-Fehlerantwort (AIGW-156).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TokenErrorDetail {
+    /// Claims-Challenge des Authorization Servers (Entra `claims`, JSON-Text, höchstens
+    /// [`MAX_CLAIMS`]). Wird unverändert an den Client weitergegeben, nie geloggt.
+    pub claims: Option<String>,
+    /// Feinerer Grund (Entra/MSAL `suberror`, z. B. `consent_required`; nur `[a-z_]`).
+    pub suberror: Option<String>,
 }
 
 impl fmt::Display for TokenError {
@@ -118,6 +133,7 @@ impl TokenError {
         Self {
             outcome,
             error: token_error(class, message, status),
+            detail: None,
         }
     }
 
@@ -139,6 +155,16 @@ impl TokenError {
     /// Meldung.
     pub fn message(&self) -> &str {
         &self.error.error.message
+    }
+
+    /// Claims-Challenge (JSON-Text), falls die Antwort eine enthielt.
+    pub fn claims(&self) -> Option<&str> {
+        self.detail.as_ref()?.claims.as_deref()
+    }
+
+    /// `suberror` der Antwort.
+    pub fn suberror(&self) -> Option<&str> {
+        self.detail.as_ref()?.suberror.as_deref()
     }
 }
 
@@ -259,10 +285,22 @@ pub async fn post_token_form(
 
 /// OAuth-Fehlercode aus einer Antwort (nur `[a-z_]`, höchstens 64 Zeichen).
 fn error_code(v: &Value) -> Option<String> {
-    v.get("error")
+    code_field(v, "error")
+}
+
+fn code_field(v: &Value, key: &str) -> Option<String> {
+    v.get(key)
         .and_then(Value::as_str)
         .filter(|c| c.len() <= 64 && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
         .map(str::to_owned)
+}
+
+/// Claims-Challenge einer Fehlerantwort (`claims`, JSON-Text): nur gültiges JSON-Objekt bis
+/// [`MAX_CLAIMS`] Byte, sonst verworfen.
+fn claims_field(v: &Value) -> Option<String> {
+    let c = v.get("claims").and_then(Value::as_str)?;
+    (c.len() <= MAX_CLAIMS && serde_json::from_str::<Value>(c).is_ok_and(|j| j.is_object()))
+        .then(|| c.to_owned())
 }
 
 /// Wertet eine Token-Antwort aus (`access_token`, `expires_in` bzw. `expires_on`).
@@ -296,6 +334,13 @@ pub fn parse_token_reply(
                 format!("Token-Austausch beim Anbieter fehlgeschlagen (HTTP {status})"),
                 Some(status.as_u16()),
             ),
+            detail: parsed.as_ref().and_then(|v| {
+                let d = TokenErrorDetail {
+                    claims: claims_field(v),
+                    suberror: code_field(v, "suberror"),
+                };
+                (d != TokenErrorDetail::default()).then(|| Box::new(d))
+            }),
         });
     }
     let protocol =
@@ -357,6 +402,27 @@ mod tests {
         assert_eq!(e.outcome, TokenOutcome::InvalidClient);
         assert_eq!(e.error.upstream_status, Some(400));
         assert!(!e.message().contains("bad secret"));
+        assert!(e.claims().is_none());
+        // OBO mit Conditional Access (Microsoft-Beispiel): `claims` als JSON-Text.
+        let e = parse_token_reply(
+            http::StatusCode::BAD_REQUEST,
+            br#"{"error":"interaction_required","error_description":"AADSTS50079: x","claims":"{\"access_token\":{\"polids\":{\"essential\":true,\"values\":[\"p1\"]}}}"}"#,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(e.outcome, TokenOutcome::InteractionRequired);
+        assert_eq!(
+            e.claims(),
+            Some(r#"{"access_token":{"polids":{"essential":true,"values":["p1"]}}}"#)
+        );
+        let e = parse_token_reply(
+            http::StatusCode::BAD_REQUEST,
+            br#"{"error":"invalid_grant","suberror":"consent_required","claims":"kein json"}"#,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(e.suberror(), Some("consent_required"));
+        assert!(e.claims().is_none(), "ungültige claims werden verworfen");
         let e = parse_token_reply(http::StatusCode::BAD_GATEWAY, b"<html>", None).unwrap_err();
         assert_eq!(e.outcome, TokenOutcome::Error);
         assert_eq!(e.error.class, ErrorClass::ServerError);

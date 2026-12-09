@@ -69,7 +69,33 @@ pub enum ClientError {
         /// Meldung ohne Geheimnisse.
         message: String,
     },
+    /// Nutzergebundene Anmeldung nicht möglich (AIGW-156, Konzept 20 §11): kein Entra-Token
+    /// des Nutzers (`obo_token_required`), falsche Zielgruppe (`obo_audience_mismatch`),
+    /// Zustimmung fehlt (`consent_required`), Zusicherung abgelehnt (`obo_invalid_grant`).
+    /// Nie stiller Rückfall auf eine andere Identität.
+    UserAuth {
+        /// Maschinenlesbarer Code (`_meta.aigw.code`).
+        code: &'static str,
+        /// Meldung ohne Geheimnisse.
+        message: String,
+    },
+    /// Claims-Challenge von Entra ID beim OBO-Tausch (Conditional Access, MFA): der Client
+    /// muss ein neues Token mit diesen Claims holen (AIGW-156, §11).
+    ClaimsChallenge {
+        /// Claims (JSON-Text, unverändert vom Authorization Server, ≤ 4 KiB).
+        claims: String,
+        /// Autorisierungs-Endpunkt des Tenants (`authorization_uri` im `WWW-Authenticate`).
+        authorization_uri: String,
+    },
 }
+
+/// Codes nutzergebundener Fehler, die einem `403` entsprechen (kein Token bzw. nicht
+/// tauschbar; §11 Zeile 2).
+const USER_FORBIDDEN: [&str; 3] = [
+    "obo_token_required",
+    "obo_audience_mismatch",
+    "user_required",
+];
 
 impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -81,7 +107,10 @@ impl fmt::Display for ClientError {
             Self::Timeout => f.write_str("Zeitlimit überschritten"),
             Self::Blocked(m) => write!(f, "gesperrt: {m}"),
             Self::Closed => f.write_str("Verbindung geschlossen"),
-            Self::Auth { message, .. } => f.write_str(message),
+            Self::Auth { message, .. } | Self::UserAuth { message, .. } => f.write_str(message),
+            Self::ClaimsChallenge { .. } => f.write_str(
+                "Claims-Challenge: neues Token des Nutzers mit zusätzlichen Claims nötig",
+            ),
         }
     }
 }
@@ -92,7 +121,12 @@ impl ClientError {
         match self {
             Self::SessionExpired | Self::Transport(_) | Self::Closed => true,
             Self::Status(s, _) => *s >= 500 || *s == 401 || *s == 403,
-            Self::Rpc(_) | Self::Timeout | Self::Blocked(_) | Self::Auth { .. } => false,
+            Self::Rpc(_)
+            | Self::Timeout
+            | Self::Blocked(_)
+            | Self::Auth { .. }
+            | Self::UserAuth { .. }
+            | Self::ClaimsChallenge { .. } => false,
         }
     }
 
@@ -113,12 +147,74 @@ impl ClientError {
                 reason,
                 format!("MCP-Server {server:?}: {message}"),
             ),
+            // §11: kein Token des Nutzers → -32003/403; Zustimmung/Zusicherung → -32007/401.
+            Self::UserAuth { code, message } => {
+                let (rpc, status) = if USER_FORBIDDEN.contains(code) {
+                    (crate::jsonrpc::FORBIDDEN, 403)
+                } else {
+                    (crate::jsonrpc::UPSTREAM_AUTH, 401)
+                };
+                let mut e = RpcError::gateway(
+                    rpc,
+                    status,
+                    code,
+                    format!("MCP-Server {server:?}: {message}"),
+                );
+                if let Some(d) = e.data.as_mut() {
+                    d["reason"] = Value::String((*code).to_owned());
+                    d["server"] = Value::String(server.to_owned());
+                }
+                e
+            }
+            // §11: Claims-Challenge → -32001 mit `data.claims` (Base64 wie im WWW-Authenticate).
+            Self::ClaimsChallenge {
+                claims,
+                authorization_uri,
+            } => {
+                let mut e = RpcError::gateway(
+                    crate::jsonrpc::UNAUTHORIZED,
+                    401,
+                    "claims_challenge",
+                    format!(
+                        "MCP-Server {server:?}: Entra verlangt eine erneute Anmeldung des Nutzers \
+                         (Claims-Challenge, z. B. MFA) – neues Token mit den Claims holen"
+                    ),
+                );
+                if let Some(d) = e.data.as_mut() {
+                    d["reason"] = Value::String("claims_challenge".into());
+                    d["server"] = Value::String(server.to_owned());
+                    d["claims"] = Value::String(aigw_oauth::codec::base64(claims.as_bytes()));
+                    d["authorizationUri"] = Value::String(authorization_uri.clone());
+                }
+                e
+            }
             other => RpcError::gateway(
                 UPSTREAM_ERROR,
                 502,
                 "upstream_error",
                 format!("MCP-Server {server:?} nicht verfügbar: {other}"),
             ),
+        }
+    }
+}
+
+/// Grenzen der nutzergebundenen Upstream-Verbindungen (`mcp.upstream`, Konzept 20 §10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct IdentityLimits {
+    /// Höchstzahl je Instanz.
+    pub(crate) max: usize,
+    /// Höchstzahl je Server.
+    pub(crate) per_server: usize,
+    /// Abbau nach Leerlauf.
+    pub(crate) idle: Duration,
+}
+
+impl Default for IdentityLimits {
+    fn default() -> Self {
+        Self {
+            max: 2000,
+            per_server: 500,
+            idle: Duration::from_secs(300),
         }
     }
 }
@@ -196,6 +292,8 @@ pub struct ClientEnv {
     pub list_ttl: Duration,
     /// Upstream-Anmeldung: Token-Cache, Token-Ziele, Metriken (AIGW-154).
     pub(crate) auth: Arc<AuthRuntime>,
+    /// Grenzen der nutzergebundenen Verbindungen (AIGW-156, §10).
+    pub(crate) identity: IdentityLimits,
 }
 
 /// Bricht den Task beim Fallenlassen ab.
@@ -834,6 +932,8 @@ pub struct Upstream {
     list_ttl: Duration,
     /// Ergebnis von `initialize`.
     pub info: InitInfo,
+    /// Anmeldung (AIGW-156: bei `entra-obo` setzt jede Anfrage das aktuelle Eingangstoken).
+    auth: Option<Arc<UpstreamAuth>>,
     _tasks: Vec<AbortOnDrop>,
 }
 
@@ -892,6 +992,15 @@ fn list_kind_of(m: &str) -> Option<ListKind> {
 const MAX_PAGES: usize = 50;
 
 impl Upstream {
+    /// Prüft, ob für die nächste Anfrage ein Anmelde-Header bereitsteht (Token aus dem Cache
+    /// bzw. neu geholt; AIGW-156).
+    pub async fn check_auth(&self) -> Result<(), ClientError> {
+        match &self.auth {
+            Some(a) => a.header().await.map(|_| ()),
+            None => Ok(()),
+        }
+    }
+
     /// Baut die Verbindung auf und initialisiert sie.
     pub(crate) async fn connect(
         ctx: &McpServerCtx,
@@ -977,6 +1086,7 @@ impl Upstream {
             timeout,
             list_ttl: env.list_ttl,
             info: InitInfo::default(),
+            auth: auth.clone(),
             _tasks: tasks,
         };
         let init = up
@@ -1369,6 +1479,34 @@ enum SlotState {
 struct Slot {
     fingerprint: u64,
     state: tokio::sync::Mutex<SlotState>,
+    /// Nutzergebundene Verbindung (Grenzen und Leerlauf-Abbau, §10).
+    user_bound: bool,
+    /// Letzte Nutzung.
+    last_used: Mutex<Instant>,
+}
+
+impl Slot {
+    fn new(fingerprint: u64, user_bound: bool) -> Self {
+        Self {
+            fingerprint,
+            state: tokio::sync::Mutex::new(SlotState::Empty),
+            user_bound,
+            last_used: Mutex::new(Instant::now()),
+        }
+    }
+
+    fn touch(&self) {
+        if let Ok(mut t) = self.last_used.lock() {
+            *t = Instant::now();
+        }
+    }
+
+    fn idle_for(&self) -> Duration {
+        self.last_used
+            .lock()
+            .map(|t| t.elapsed())
+            .unwrap_or_default()
+    }
 }
 
 /// Schlüssel einer Verbindung: (Server, Upstream-Identität, §10).
@@ -1440,12 +1578,10 @@ impl Pool {
         ctx: &McpServerCtx,
         choice: &AuthChoice,
     ) -> Result<Arc<Upstream>, ClientError> {
-        // Fehlkonfiguration (Profil fehlt): ablehnen, nie still ohne Anmeldung verbinden.
-        if let Some(e) = &choice.error {
-            return Err(ClientError::Auth {
-                reason: "auth_misconfigured",
-                message: e.clone(),
-            });
+        // Fehlkonfiguration (Profil fehlt) bzw. nutzergebundener Fehler (kein Entra-Token):
+        // ablehnen, nie still ohne bzw. mit anderer Anmeldung verbinden.
+        if let Some(e) = choice.client_error() {
+            return Err(e);
         }
         let fp = fingerprint(ctx, choice);
         let name = &ctx.server.metadata.name;
@@ -1455,23 +1591,27 @@ impl Pool {
                 .slots
                 .lock()
                 .map_err(|_| ClientError::Transport("Pool gesperrt".into()))?;
-            let slot = slots.entry(key).or_insert_with(|| {
-                Arc::new(Slot {
-                    fingerprint: fp,
-                    state: tokio::sync::Mutex::new(SlotState::Empty),
-                })
-            });
-            if slot.fingerprint != fp {
-                *slot = Arc::new(Slot {
-                    fingerprint: fp,
-                    state: tokio::sync::Mutex::new(SlotState::Empty),
-                });
+            if choice.user_bound && !slots.contains_key(&key) {
+                self.make_room(&mut slots, name);
             }
+            let slot = slots
+                .entry(key)
+                .or_insert_with(|| Arc::new(Slot::new(fp, choice.user_bound)));
+            if slot.fingerprint != fp {
+                *slot = Arc::new(Slot::new(fp, choice.user_bound));
+            }
+            slot.touch();
             Arc::clone(slot)
         };
         let mut st = slot.state.lock().await;
         let failures = match &*st {
-            SlotState::Up(u) if !u.is_dead() => return Ok(Arc::clone(u)),
+            SlotState::Up(u) if !u.is_dead() => {
+                // AIGW-156: aktuelles Eingangstoken des Nutzers für die nächsten Anfragen.
+                if let Some(a) = &u.auth {
+                    a.set_delegated(choice.delegated.as_ref());
+                }
+                return Ok(Arc::clone(u));
+            }
             SlotState::Down { until, error, .. } if Instant::now() < *until => {
                 return Err(error.clone());
             }
@@ -1494,6 +1634,13 @@ impl Pool {
                 *st = SlotState::Up(Arc::clone(&u));
                 Ok(u)
             }
+            // AIGW-156: Fehler der nutzergebundenen Anmeldung (Claims-Challenge, kein Token,
+            // Zustimmung fehlt) ohne Backoff – der Client holt ein neues Token und versucht es
+            // sofort wieder; der Server gilt dadurch nicht als gestört.
+            Err(e @ (ClientError::UserAuth { .. } | ClientError::ClaimsChallenge { .. })) => {
+                *st = SlotState::Empty;
+                Err(e)
+            }
             Err(e) => {
                 let backoff =
                     Duration::from_secs(1u64 << failures.min(6)).min(Duration::from_secs(60));
@@ -1506,6 +1653,55 @@ impl Pool {
                 Err(e)
             }
         }
+    }
+
+    /// Platz für eine neue nutzergebundene Verbindung zu `server` schaffen: über
+    /// `max_identity_connections` bzw. `…_per_server` werden die am längsten ungenutzten
+    /// nutzergebundenen Verbindungen abgebaut (die Upstream-Session wird beim Abbau beendet).
+    fn make_room(&self, slots: &mut HashMap<SlotKey, Arc<Slot>>, server: &str) {
+        let limits = self.env.identity;
+        loop {
+            let (mut total, mut here) = (0usize, 0usize);
+            let mut oldest_any: Option<(SlotKey, Duration)> = None;
+            let mut oldest_here: Option<(SlotKey, Duration)> = None;
+            for (k, s) in slots.iter().filter(|(_, s)| s.user_bound) {
+                total += 1;
+                let idle = s.idle_for();
+                if oldest_any.as_ref().is_none_or(|(_, d)| idle > *d) {
+                    oldest_any = Some((k.clone(), idle));
+                }
+                if k.0 == server {
+                    here += 1;
+                    if oldest_here.as_ref().is_none_or(|(_, d)| idle > *d) {
+                        oldest_here = Some((k.clone(), idle));
+                    }
+                }
+            }
+            let victim = if here >= limits.per_server {
+                oldest_here
+            } else if total >= limits.max {
+                oldest_any
+            } else {
+                return;
+            };
+            let Some((k, _)) = victim else {
+                return;
+            };
+            tracing::debug!(server = %k.0, "MCP: nutzergebundene Verbindung abgebaut (Grenze)");
+            slots.remove(&k);
+        }
+    }
+
+    /// Baut nutzergebundene Verbindungen ab, die länger als `mcp.upstream.identity_idle_secs`
+    /// ungenutzt sind (§10). Liefert die Anzahl.
+    pub fn evict_idle_identities(&self) -> usize {
+        let idle = self.env.identity.idle;
+        let Ok(mut slots) = self.slots.lock() else {
+            return 0;
+        };
+        let before = slots.len();
+        slots.retain(|_, s| !(s.user_bound && s.idle_for() >= idle));
+        before - slots.len()
     }
 
     /// Entfernt Verbindungen zu Servern, für die `keep` `false` liefert (gelöscht/deaktiviert).
@@ -1530,6 +1726,11 @@ impl Pool {
             .into_iter()
             .filter_map(|(server, slot)| {
                 let st = slot.state.try_lock().ok()?;
+                // §10: Fehler einer nutzergebundenen Verbindung (z. B. Token des Nutzers
+                // abgelaufen) markieren nicht den ganzen Server als gestört.
+                if slot.user_bound && !matches!(&*st, SlotState::Up(u) if !u.is_dead()) {
+                    return None;
+                }
                 Some(match &*st {
                     SlotState::Up(u) => ServerStatus {
                         server,
@@ -1561,18 +1762,24 @@ impl Pool {
         out
     }
 
-    /// Verbindungen je Server (`aigw_mcp_upstream_connections{kind="shared"}`).
-    pub fn connections(&self) -> Vec<(String, usize)> {
-        let mut m: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    /// Verbindungen je Server und Art (`aigw_mcp_upstream_connections{kind="shared"|"identity"}`).
+    pub fn connections(&self) -> Vec<(String, &'static str, usize)> {
+        let mut m: std::collections::BTreeMap<(String, &'static str), usize> =
+            std::collections::BTreeMap::new();
         if let Ok(s) = self.slots.lock() {
             for ((server, _), slot) in s.iter() {
                 let up = slot
                     .state
                     .try_lock()
                     .is_ok_and(|st| matches!(&*st, SlotState::Up(u) if !u.is_dead()));
-                *m.entry(server.clone()).or_default() += usize::from(up);
+                let kind = if slot.user_bound {
+                    "identity"
+                } else {
+                    "shared"
+                };
+                *m.entry((server.clone(), kind)).or_default() += usize::from(up);
             }
         }
-        m.into_iter().collect()
+        m.into_iter().map(|((s, k), n)| (s, k, n)).collect()
     }
 }

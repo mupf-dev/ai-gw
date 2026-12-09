@@ -167,6 +167,8 @@ pub struct McpGateway {
     notification_buffer: usize,
     /// Eingebauter Server `aigw` (AIGW-133; zur Laufzeit austauschbar, AIGW-144).
     builtin: arc_swap::ArcSwap<Builtins>,
+    /// Antwort auf Claims-Challenges (`mcp.auth.claims_challenge`, AIGW-156).
+    claims_challenge: aigw_core::config::ClaimsChallengeMode,
 }
 
 /// Fingerabdruck der MCP-relevanten Konfiguration (Server, Freigaben).
@@ -209,6 +211,11 @@ impl McpGateway {
             max_message_bytes: cfg.max_message_bytes.max(1024),
             list_ttl: Duration::from_secs(cfg.list_cache_secs),
             auth: Arc::new(AuthRuntime::new(&cfg.auth)),
+            identity: crate::client::IdentityLimits {
+                max: cfg.upstream.max_identity_connections.max(1),
+                per_server: cfg.upstream.max_identity_connections_per_server.max(1),
+                idle: Duration::from_secs(cfg.upstream.identity_idle_secs.max(1)),
+            },
         };
         if !cfg.allow_stdio_commands.is_empty() {
             tracing::warn!(
@@ -223,6 +230,7 @@ impl McpGateway {
                     max: cfg.max_sessions,
                     per_key: cfg.max_sessions_per_key,
                     per_team: cfg.max_sessions_per_team,
+                    per_user: cfg.max_sessions_per_user,
                     notification_buffer: cfg.notification_buffer,
                 },
                 Duration::from_secs(cfg.session_idle_timeout_secs.max(1)),
@@ -230,7 +238,24 @@ impl McpGateway {
             notification_buffer: cfg.notification_buffer.clamp(1, 65_536),
             progress_seq: AtomicU64::new(1),
             builtin: arc_swap::ArcSwap::from_pointee(Builtins::new(&cfg.builtin)?),
+            claims_challenge: cfg.auth.claims_challenge,
         })
+    }
+
+    /// Antwort auf Claims-Challenges (`mcp.auth.claims_challenge`, AIGW-156).
+    pub fn claims_challenge_mode(&self) -> aigw_core::config::ClaimsChallengeMode {
+        self.claims_challenge
+    }
+
+    /// Stellt vor einem `tools/call` sicher, dass die Upstream-Anmeldung steht (Verbindung und
+    /// Token, AIGW-156): Fehler wie eine Claims-Challenge treten so **vor** dem Antwortstrom auf
+    /// und können als HTTP 401 an den Client gehen. Ohne Wirkung für den eingebauten Server.
+    pub async fn prepare_call(&self, target: &ToolTarget) -> Result<(), ClientError> {
+        if target.is_builtin() {
+            return Ok(());
+        }
+        let up = self.upstream(&target.ctx, &target.auth).await?;
+        up.check_auth().await
     }
 
     /// Sessions.
@@ -274,13 +299,19 @@ impl McpGateway {
             "# HELP aigw_mcp_upstream_connections Initialisierte Upstream-Verbindungen je Server.\n\
              # TYPE aigw_mcp_upstream_connections gauge\n",
         );
-        for (server, n) in self.pool.connections() {
+        for (server, kind, n) in self.pool.connections() {
             let _ = writeln!(
                 out,
-                "aigw_mcp_upstream_connections{{server=\"{}\",kind=\"shared\"}} {n}",
+                "aigw_mcp_upstream_connections{{server=\"{}\",kind=\"{kind}\"}} {n}",
                 server.replace('\\', "\\\\").replace('"', "\\\"")
             );
         }
+    }
+
+    /// Baut nutzergebundene Upstream-Verbindungen nach Leerlauf ab (§10; läuft auch im
+    /// Hintergrund-Task jede Minute). Liefert die Anzahl.
+    pub fn evict_idle_identities(&self) -> usize {
+        self.pool.evict_idle_identities()
     }
 
     /// Eingebaute Werkzeuge (AIGW-133).
@@ -328,6 +359,10 @@ impl McpGateway {
                         let n = me.sessions.evict_idle();
                         if n > 0 {
                             tracing::debug!(sessions = n, "MCP: abgelaufene Sessions entfernt");
+                        }
+                        let n = me.pool.evict_idle_identities();
+                        if n > 0 {
+                            tracing::debug!(connections = n, "MCP: ungenutzte nutzergebundene Verbindungen abgebaut");
                         }
                     }
                 }
@@ -401,6 +436,7 @@ impl McpGateway {
     /// Einzel-Endpunkt ist das ein Fehler.
     pub async fn list_tools(&self, view: &View) -> Result<Value, RpcError> {
         let mut out = Vec::new();
+        let mut unavailable = Vec::new();
         for ctx in view.servers() {
             let server = ctx.server.metadata.name.clone();
             let tools = match self
@@ -408,6 +444,19 @@ impl McpGateway {
                 .await
             {
                 Ok(t) => t,
+                // §10 (AIGW-156): Server ohne Anmeldung des Nutzers fehlen im aggregierten
+                // Ergebnis, mit Grund in `_meta.aigw.unavailable`.
+                Err(e @ (ClientError::UserAuth { .. } | ClientError::ClaimsChallenge { .. }))
+                    if view.aggregate() =>
+                {
+                    let code = e
+                        .to_rpc(&server)
+                        .kind()
+                        .unwrap_or("auth_required")
+                        .to_owned();
+                    unavailable.push(json!({"server": server, "code": code}));
+                    continue;
+                }
                 Err(e) if view.aggregate() => {
                     tracing::warn!(server = %server, error = %e, "MCP: tools/list fehlgeschlagen, Server ausgelassen");
                     continue;
@@ -428,7 +477,11 @@ impl McpGateway {
                 out.push(t);
             }
         }
-        Ok(json!({ "tools": out }))
+        if unavailable.is_empty() {
+            Ok(json!({ "tools": out }))
+        } else {
+            Ok(json!({ "tools": out, "_meta": {"aigw": {"unavailable": unavailable}} }))
+        }
     }
 
     /// Löst ein Tool auf und prüft die Rechte: unbekannter Server/Tool → `404`

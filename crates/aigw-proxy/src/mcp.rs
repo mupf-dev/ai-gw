@@ -10,7 +10,7 @@
 //! Je Endpunkt: `POST` (eine JSON-RPC-Nachricht; Antwort JSON bzw. SSE bei `tools/call`),
 //! `GET` (SSE-Strom für Benachrichtigungen der Session, z. B. `…/list_changed`), `DELETE`
 //! (Session beenden). Anmeldung wie auf `/v1/*` (API-Key über [`Authenticator`]); Sessions
-//! sind an den Key gebunden. Jeder `tools/call` durchläuft die Limits des Keys (eine Anfrage)
+//! sind an Key, wirksamen Nutzer und Workload-/Agent-Identität gebunden (AIGW-156, K13). Jeder `tools/call` durchläuft die Limits des Keys (eine Anfrage)
 //! und erzeugt einen Eintrag im Request-Log ([`WireFormat::Mcp`], `aigw_mcp_calls_total`).
 //! Auch `initialize`, Listen, Ressourcen und Prompts durchlaufen die Limits (S-28: Anfragen,
 //! `concurrency`), Sessions sind je Key/Team begrenzt, Benachrichtigungskanäle sind begrenzt.
@@ -27,6 +27,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use aigw_core::config::ClaimsChallengeMode;
 use aigw_core::ir::ErrorKind;
 use aigw_core::observe::McpOutcome;
 use aigw_core::snapshot::Snapshot;
@@ -67,7 +68,7 @@ pub use guard::{
 };
 
 /// `-32001`: nicht angemeldet.
-const UNAUTHORIZED: i64 = -32001;
+const UNAUTHORIZED: i64 = aigw_mcp::jsonrpc::UNAUTHORIZED;
 /// Abstand der Keep-Alive-Kommentare in SSE-Strömen.
 const KEEPALIVE: Duration = Duration::from_secs(15);
 
@@ -206,10 +207,11 @@ fn authenticate(
     headers: &HeaderMap,
     server: Option<&str>,
 ) -> Result<Caller, Response> {
+    let presented = extract_api_key(headers);
     let auth = st
         .proxy
         .auth
-        .authenticate(extract_api_key(headers).as_ref())
+        .authenticate(presented.as_ref())
         .map_err(|e| {
             // AIGW-115: gültiges Access-Token ohne zugeordneten Key → 403.
             if e.kind == ErrorKind::PermissionDenied {
@@ -231,6 +233,14 @@ fn authenticate(
                 )
             }
         })?;
+    // AIGW-156: Das geprüfte Access-Token des Nutzers bleibt nur in dieser Anfrage (Assertion
+    // für `entra-obo`); es wird nie an einen Upstream gereicht, geloggt oder gespeichert.
+    let assertion = match (&auth.workload, presented) {
+        (Some(_), Some(k)) if k.source == crate::auth::KeySource::Bearer => {
+            Some(aigw_core::resource::SecretString::new(k.secret))
+        }
+        _ => None,
+    };
     // AIGW-129: Laufkennung (gesperrt, abgelaufen, fremd → 403 für alle Methoden).
     let run = match &st.proxy.runs {
         Some(runs) => runs.verify(headers, &auth).map_err(|r| {
@@ -251,8 +261,11 @@ fn authenticate(
         // Ohne Schlüsselprüfung (AllowAll, Tests): alle Server des Snapshots.
         None => Access::all(&snap),
     };
-    // AIGW-154: Aufrufer für die Auflösung der Upstream-Anmeldung (Bindungen).
-    let mcp_caller = auth.key.as_deref().map(aigw_mcp::AuthCaller::of);
+    // AIGW-154/156: Aufrufer für die Auflösung der Upstream-Anmeldung (Bindungen) mit
+    // wirksamem Nutzer (§6.1) und Eingangstoken.
+    let mcp_caller = auth.key.as_deref().map(|k| {
+        aigw_mcp::AuthCaller::with_identity(&snap, k, auth.workload.as_deref(), assertion.as_ref())
+    });
     let scope = match server {
         Some(s) => {
             View::check_scope(&snap, &access, s).map_err(|e| http_error(status_of(&e), None, e))?;
@@ -289,8 +302,16 @@ fn session_of(
             ),
         ));
     };
+    let user = caller.view.caller.as_ref().and_then(|c| c.session_user());
+    let agent = caller.view.caller.as_ref().and_then(|c| c.agent.clone());
     match st.gateway.sessions().get(id) {
-        Some(s) if s.key == caller.auth.api_key_id() && s.scope == caller.view.scope => Ok(s),
+        // K13: Key, wirksamer Nutzer und Agent müssen passen, sonst 404 (neu initialisieren).
+        Some(s)
+            if s.owned_by(caller.auth.api_key_id(), user.as_deref(), agent.as_deref())
+                && s.scope == caller.view.scope =>
+        {
+            Ok(s)
+        }
         _ => Err(http_error(
             StatusCode::NOT_FOUND,
             None,
@@ -505,9 +526,109 @@ async fn post(
     };
     let msg = match result {
         Ok(r) => Message::result(id, r),
+        // §11: Claims-Challenge → HTTP 401 mit WWW-Authenticate (alle Methoden).
+        Err(e) if e.kind() == Some(CLAIMS_CHALLENGE) => return claims_response(Some(id), e),
         Err(e) => Message::error(Some(id), e),
     };
     json_body(StatusCode::OK, &msg)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Nutzergebundene Anmeldung (AIGW-156, Konzept 20 §11)
+// ---------------------------------------------------------------------------------------------
+
+/// Kennung der Claims-Challenge in `data.code`.
+const CLAIMS_CHALLENGE: &str = "claims_challenge";
+
+/// Codes nutzergebundener Anmeldefehler, die `tools/call` als Tool-Ergebnis meldet.
+const USER_AUTH_CODES: [&str; 5] = [
+    "obo_token_required",
+    "obo_audience_mismatch",
+    "user_required",
+    "consent_required",
+    "obo_invalid_grant",
+];
+
+/// HTTP 401 mit `WWW-Authenticate: Bearer realm="", authorization_uri="…",
+/// error="insufficient_claims", claims="<base64>"` (Microsoft „claims challenge“) und dem
+/// JSON-RPC-Fehler `-32001` mit `data.claims`. Die Session bleibt bestehen.
+fn claims_response(id: Option<RequestId>, err: RpcError) -> Response {
+    let field = |k: &str| {
+        err.data
+            .as_ref()
+            .and_then(|d| d.get(k))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    // Base64 und eine https-URL enthalten weder Anführungszeichen noch Steuerzeichen.
+    let claims = field("claims");
+    let uri = field("authorizationUri");
+    let challenge = format!(
+        "Bearer realm=\"\", authorization_uri=\"{uri}\", error=\"insufficient_claims\", \
+         claims=\"{claims}\""
+    );
+    let mut res = json_body(StatusCode::UNAUTHORIZED, &Message::error(id, err));
+    if let Ok(v) = HeaderValue::from_str(&challenge) {
+        res.headers_mut().insert(header::WWW_AUTHENTICATE, v);
+    }
+    res
+}
+
+/// Nutzergebundener Anmeldefehler eines `tools/call` als Tool-Ergebnis `isError` mit
+/// `_meta.aigw = {code, server}` (§11, Muster aus E23); Claims-Challenge nur mit
+/// `mcp.auth.claims_challenge: tool-error` (dann mit `claims`). `None` = anderer Fehler.
+fn user_auth_result(err: &RpcError, server: &str, claims_as_tool_error: bool) -> Option<Value> {
+    let code = err.kind()?;
+    let mut meta = json!({"code": code, "server": server});
+    if code == CLAIMS_CHALLENGE {
+        if !claims_as_tool_error {
+            return None;
+        }
+        if let Some(d) = &err.data {
+            meta["claims"] = d.get("claims").cloned().unwrap_or(Value::Null);
+            meta["authorizationUri"] = d.get("authorizationUri").cloned().unwrap_or(Value::Null);
+        }
+    } else if !USER_AUTH_CODES.contains(&code) {
+        return None;
+    }
+    Some(json!({
+        "content": [{"type": "text", "text": format!("Anmeldung beim MCP-Server {server:?} nicht möglich: {}", err.message)}],
+        "isError": true,
+        "_meta": {"aigw": meta},
+    }))
+}
+
+/// Antwort auf einen nutzergebundenen Anmeldefehler im `tools/call` (vor der Ausführung):
+/// Claims-Challenge → HTTP 401, sonst Tool-Ergebnis; `None` = anderer Fehler.
+fn user_auth_reply(
+    st: &McpState,
+    rec: &mut Recorder,
+    id: &RequestId,
+    err: &RpcError,
+    server: &str,
+) -> Option<Response> {
+    let tool_error = st.gateway.claims_challenge_mode() == ClaimsChallengeMode::ToolError;
+    if err.kind() == Some(CLAIMS_CHALLENGE) && !tool_error {
+        rec.set_mcp_outcome(
+            McpOutcome::AuthRequired,
+            401,
+            Some(ErrorKind::Authentication),
+        );
+        rec.finish(false);
+        return Some(claims_response(Some(id.clone()), err.clone()));
+    }
+    let result = user_auth_result(err, server, tool_error)?;
+    rec.set_mcp_outcome(
+        McpOutcome::AuthRequired,
+        401,
+        Some(ErrorKind::Authentication),
+    );
+    rec.finish(false);
+    Some(json_body(
+        StatusCode::OK,
+        &Message::result(id.clone(), result),
+    ))
 }
 
 fn initialize(st: &McpState, caller: &Caller, id: RequestId, params: Option<&Value>) -> Response {
@@ -516,12 +637,17 @@ fn initialize(st: &McpState, caller: &Caller, id: RequestId, params: Option<&Val
         .and_then(Value::as_str)
         .unwrap_or(protocol::LATEST_VERSION);
     let version = protocol::negotiate(requested);
-    let session = match st.gateway.sessions().create(
-        caller.auth.api_key_id(),
-        caller.auth.team_id(),
-        caller.view.scope.clone(),
-        version,
-    ) {
+    let owner = aigw_mcp::SessionOwner {
+        key: caller.auth.api_key_id(),
+        team: caller.auth.team_id(),
+        user: caller.view.caller.as_ref().and_then(|c| c.session_user()),
+        agent: caller.view.caller.as_ref().and_then(|c| c.agent.clone()),
+    };
+    let session = match st
+        .gateway
+        .sessions()
+        .create_for(owner, caller.view.scope.clone(), version)
+    {
         Ok(s) => s,
         Err(e) => return http_error(status_of(&e), Some(id), e),
     };
@@ -611,6 +737,13 @@ async fn tool_call(
     {
         Ok(t) => t,
         Err(e) => {
+            // AIGW-156 (§11): nutzergebundene Anmeldung fehlt bzw. Claims-Challenge.
+            if let Some(server) = e.server.as_deref() {
+                rec.set_mcp(server, &e.tool, McpOutcome::AuthRequired);
+                if let Some(res) = user_auth_reply(st, &mut rec, &id, &e.error, server) {
+                    return res;
+                }
+            }
             let (outcome, status, kind) = outcome_of(&e.error);
             rec.set_mcp(e.server.as_deref().unwrap_or(""), &e.tool, outcome);
             rec.set_mcp_outcome(outcome, status, Some(kind));
@@ -619,6 +752,7 @@ async fn tool_call(
         }
     };
     rec.set_mcp(&target.server, &target.tool, McpOutcome::Cancelled);
+    rec.set_mcp_auth(target.auth.record());
     // AIGW-140: Status-Werkzeug des eingebauten Servers (liest nur, löst nie eine Freigabe aus).
     let status_tool =
         target.is_builtin() && target.tool == aigw_mcp::builtin::approval_status::TOOL;
@@ -685,6 +819,29 @@ async fn tool_call(
             rec.finish(false);
             return json_body(StatusCode::OK, &reply.into_message(id));
         }
+    }
+
+    // AIGW-156: Bei nutzergebundener Anmeldung das Upstream-Token vor dem Antwortstrom holen –
+    // eine Claims-Challenge muss als HTTP 401 an den Client gehen können (§11).
+    if target.auth.user_bound
+        && let Err(e) = st
+            .gateway
+            .prepare_call(&target)
+            .instrument(span.clone())
+            .await
+    {
+        let err = e.to_rpc(&target.server);
+        if let Some(res) = user_auth_reply(st, &mut rec, &id, &err, &target.server) {
+            return res;
+        }
+        let (o, status, kind) = match &e {
+            ClientError::Timeout => (McpOutcome::Timeout, 504, ErrorKind::Timeout),
+            ClientError::Auth { .. } => (McpOutcome::AuthFailed, 502, ErrorKind::BadGateway),
+            _ => (McpOutcome::UpstreamError, 502, ErrorKind::BadGateway),
+        };
+        rec.set_mcp_outcome(o, status, Some(kind));
+        rec.finish(false);
+        return json_body(StatusCode::OK, &Message::error(Some(id), err));
     }
 
     // Bis zum Ergebnis gilt der Aufruf als abgebrochen (Verbindungsabbruch verwirft ihn).
@@ -805,10 +962,23 @@ async fn tool_call(
             }
             Some(Err(e)) => {
                 let err = e.to_rpc(&target.server);
+                // AIGW-156: nutzergebundener Fehler während des Aufrufs → Tool-Ergebnis (eine
+                // Claims-Challenge hier nur noch als JSON-RPC-Fehler -32001, der Antwortstrom
+                // kann bereits laufen).
+                if let Some(result) = user_auth_result(&err, &target.server, true)
+                    && !matches!(e, ClientError::ClaimsChallenge { .. })
+                {
+                    rec.set_mcp_outcome(McpOutcome::AuthRequired, 401, Some(ErrorKind::Authentication));
+                    rec.finish(false);
+                    return Some(Message::result(id, result));
+                }
                 let (o, status, kind) = match &e {
                     ClientError::Timeout => (McpOutcome::Timeout, 504, ErrorKind::Timeout),
                     ClientError::Auth { .. } => {
                         (McpOutcome::AuthFailed, 502, ErrorKind::BadGateway)
+                    }
+                    ClientError::UserAuth { .. } | ClientError::ClaimsChallenge { .. } => {
+                        (McpOutcome::AuthRequired, 401, ErrorKind::Authentication)
                     }
                     _ => (McpOutcome::UpstreamError, 502, ErrorKind::BadGateway),
                 };
