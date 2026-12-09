@@ -317,16 +317,26 @@ pub fn validate_grant(spec: &McpGrantSpec) -> Result<(), String> {
                 ));
             }
         }
+        ScopeLevel::Agent => {
+            // AIGW-157: `<aussteller>/<kennung>` einer Workload-/Agent-Identität (K3).
+            let t = spec.subject.target.as_deref().unwrap_or_default();
+            crate::workload::WorkloadKey::parse_target(t)
+                .map_err(|m| format!("subject.target: {m}"))?;
+        }
         ScopeLevel::ModelGroup => {
             return Err(
-                "subject.level: nur `global`, `organization`, `team` oder `api-key` erlaubt".into(),
+                "subject.level: nur `global`, `organization`, `team`, `api-key` oder `agent` \
+                 erlaubt"
+                    .into(),
             );
         }
     }
-    if spec.mode == McpGrantMode::Limit && spec.subject.level == ScopeLevel::ApiKey {
+    if spec.mode == McpGrantMode::Limit
+        && matches!(spec.subject.level, ScopeLevel::ApiKey | ScopeLevel::Agent)
+    {
         return Err(
-            "mode: `limit` ist nur auf `global`, `organization` und `team` erlaubt – Key-Freigaben \
-             schränken ohnehin ein"
+            "mode: `limit` ist nur auf `global`, `organization` und `team` erlaubt – Key- und \
+             Agent-Freigaben schränken ohnehin ein"
                 .into(),
         );
     }
@@ -626,5 +636,17 @@ mod tests {
         g.subject.level = ScopeLevel::Organization;
         g.subject.target = None;
         assert!(validate_grant(&g).is_err(), "Organisation braucht Ziel");
+        // AIGW-157: Ebene `agent` mit `<aussteller>/<kennung>`, nur `allow`.
+        g.subject = Scope {
+            level: ScopeLevel::Agent,
+            target: Some("entra-prod/11112222-bbbb-3333-cccc-4444dddd5555".into()),
+        };
+        assert!(validate_grant(&g).unwrap_err().contains("limit"));
+        g.mode = McpGrantMode::Allow;
+        validate_grant(&g).unwrap();
+        g.subject.target = Some("ohne-schraegstrich".into());
+        assert!(validate_grant(&g).is_err());
+        g.subject.target = None;
+        assert!(validate_grant(&g).is_err());
     }
 }

@@ -11,7 +11,8 @@
 //! On-Behalf-Of mit dem eingehenden Entra-Token des Nutzers als Assertion). Stufe 4 (AIGW-155):
 //! `oauth2-user` (Authorization Code + PKCE je Nutzer) und `user-token` (eigenes Token des
 //! Nutzers, im Self-Service hinterlegt); die Tokens liegen verschlüsselt im Token-Speicher
-//! (`mcp_user_token`), nie in der Ressource. Geheimnisse sind immer Verweise auf ein `Secret`
+//! (`mcp_user_token`), nie in der Ressource. Stufe 5 (AIGW-157): `entra-agent-id` (Gateway als
+//! Agent-Host mit dem Credential des Agent Identity Blueprints, `mode: app | obo`). Geheimnisse sind immer Verweise auf ein `Secret`
 //! mit Feld ([`McpSecretRef`]) – nie Werte. Die Prüfung steht in [`crate::mcp_auth`].
 
 use std::collections::BTreeMap;
@@ -439,6 +440,86 @@ pub struct McpUserTokenAuth {
     pub assignable_to: Vec<Scope>,
 }
 
+/// Modus von `entra-agent-id` (AIGW-157, Konzept 20 §7.4).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, ToSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum McpAgentMode {
+    /// Autonom: Token **als** Agent-Identität mit deren App-Rechten (Eingangstoken `idtyp=app`).
+    App,
+    /// Im Auftrag des Nutzers, für den der Agent handelt (Agent-OBO; Eingangstoken
+    /// `idtyp=user` mit `aud` = Blueprint).
+    Obo,
+}
+
+impl McpAgentMode {
+    /// Bezeichner wie in YAML.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Obo => "obo",
+        }
+    }
+}
+
+/// `entra-agent-id` (AIGW-157, Konzept 20 §5.3, §7.4, E44): Das Gateway ist **Agent-Host** und
+/// hält das Credential des Agent Identity Blueprints. Für eine anmeldende Agent-Identität aus
+/// `agents` holt es erst das Blueprint-Token T1 (`fmi_path` = Agent-Identität) und damit das
+/// Token **als** Agent-Identität – autonom (`mode: app`) oder im Auftrag des Nutzers
+/// (`mode: obo`). Nur, wenn der Blueprint in `mcp.auth.agent_blueprints` (YAML) freigegeben ist;
+/// das Eingangstoken wird nie weitergereicht.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpAgentIdAuth {
+    /// `app` (eigenes Token des Agenten) oder `obo` (im Auftrag des Nutzers).
+    pub mode: McpAgentMode,
+    /// Agent Identity Blueprint: `clientId` (App-ID des Blueprints), `tenantId` und Nachweis
+    /// (`credential` wie bei `entra`; empfohlen `federatedManagedIdentity` bzw.
+    /// `clientCertificate`).
+    pub blueprint: McpEntraClient,
+    /// Positivliste der Agent-Identitäten (App-ID, Claim `azp`/`appid`) dieses Blueprints, für
+    /// die das Gateway Tokens holt.
+    pub agents: Vec<String>,
+    /// Scopes beim Upstream: `app` genau einer (`…/.default`), `obo` 1–32 delegierte Scopes;
+    /// alle aus `mcp.auth.token_targets` (E47).
+    pub scopes: Vec<String>,
+    /// Name des Ausstellers aus `auth.jwt.issuers` (Profil `entra`), dessen Agent-Tokens gelten.
+    pub issuer: String,
+    /// Nur `obo`: erlaubte `aud` des Eingangstokens (Standard: `blueprint.clientId` und
+    /// `api://<blueprint.clientId>`; Entra tauscht nur Tokens mit `aud` = Blueprint).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audiences: Vec<String>,
+    /// Header (Standard `authorization`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    /// Schema (Standard `Bearer` beim Header `authorization`, sonst `none`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<McpAuthScheme>,
+    /// Zuordenbar an (für Bindungen eingeschränkter Rollen).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignable_to: Vec<Scope>,
+}
+
+impl McpAgentIdAuth {
+    /// Wirksame erlaubte Zielgruppen des Eingangstokens (`mode: obo`).
+    pub fn accepted_audiences(&self) -> Vec<String> {
+        if !self.audiences.is_empty() {
+            return self.audiences.clone();
+        }
+        match &self.blueprint.client_id {
+            Some(c) => vec![c.clone(), format!("api://{c}")],
+            None => Vec::new(),
+        }
+    }
+
+    /// Steht die Agent-Identität `agent` (App-ID) in der Positivliste? GUIDs ohne Rücksicht auf
+    /// Groß-/Kleinschreibung.
+    pub fn allows_agent(&self, agent: &str) -> bool {
+        self.agents.iter().any(|a| a.eq_ignore_ascii_case(agent))
+    }
+}
+
 /// Anmeldeprofil: Verfahren (`method`) und seine Felder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "method")]
@@ -461,6 +542,9 @@ pub enum McpAuth {
     /// Eigenes Token des Nutzers (Self-Service, AIGW-155).
     #[serde(rename = "user-token")]
     UserToken(McpUserTokenAuth),
+    /// Microsoft Entra Agent ID, Gateway als Agent-Host (AIGW-157).
+    #[serde(rename = "entra-agent-id")]
+    EntraAgentId(Box<McpAgentIdAuth>),
 }
 
 impl McpAuth {
@@ -473,14 +557,16 @@ impl McpAuth {
             Self::EntraObo(_) => "entra-obo",
             Self::OAuth2User(_) => "oauth2-user",
             Self::UserToken(_) => "user-token",
+            Self::EntraAgentId(_) => "entra-agent-id",
         }
     }
 
-    /// Nutzergebundenes Verfahren (Upstream-Identität je wirksamem Nutzer, §10)?
+    /// Identitätsgebundenes Verfahren (Upstream-Identität je wirksamem Nutzer bzw. je
+    /// Agent-Identität, §10)?
     pub fn is_user_bound(&self) -> bool {
         matches!(
             self,
-            Self::EntraObo(_) | Self::OAuth2User(_) | Self::UserToken(_)
+            Self::EntraObo(_) | Self::OAuth2User(_) | Self::UserToken(_) | Self::EntraAgentId(_)
         )
     }
 
@@ -498,6 +584,7 @@ impl McpAuth {
             Self::EntraObo(a) => a.as_ref(),
             Self::OAuth2User(a) => a.as_ref(),
             Self::UserToken(a) => a,
+            Self::EntraAgentId(a) => a.as_ref(),
         }
     }
 
@@ -550,6 +637,15 @@ impl McpAuth {
                 out.extend(a.client.key.as_ref().map(|s| ("client.key", s)));
             }
             Self::UserToken(_) => {}
+            Self::EntraAgentId(a) => {
+                out.extend(a.blueprint.secret.as_ref().map(|s| ("blueprint.secret", s)));
+                out.extend(
+                    a.blueprint
+                        .password
+                        .as_ref()
+                        .map(|s| ("blueprint.password", s)),
+                );
+            }
         }
         out
     }
@@ -564,6 +660,7 @@ impl McpAuth {
             Self::EntraManagedIdentity(_) => true,
             Self::EntraObo(a) => a.entra.credential.is_ambient(),
             Self::OAuth2User(_) | Self::UserToken(_) => false,
+            Self::EntraAgentId(a) => a.blueprint.credential.is_ambient(),
         }
     }
 }
@@ -589,18 +686,19 @@ common_impl!(McpManagedIdentityAuth);
 common_impl!(McpOboAuth);
 common_impl!(McpOAuthUserAuth);
 common_impl!(McpUserTokenAuth);
+common_impl!(McpAgentIdAuth);
 
 /// Benannte Anmeldeprofile eines Servers (`spec.authProfiles`).
 pub type McpAuthProfiles = BTreeMap<String, McpAuth>;
 
-/// Zuordnung eines Anmeldeprofils zu einer Ebene (Konzept 20 §8.1): `organization`, `team`
-/// oder `api-key`. Je (Server, Ebene, Ziel) höchstens eine Bindung.
+/// Zuordnung eines Anmeldeprofils zu einer Ebene (Konzept 20 §8.1): `organization`, `team`,
+/// `api-key` oder `agent` (AIGW-157). Je (Server, Ebene, Ziel) höchstens eine Bindung.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpCredentialBindingSpec {
     /// MCP-Server (Name).
     pub server: String,
-    /// Ebene und Ziel (`organization`, `team`, `api-key`).
+    /// Ebene und Ziel (`organization`, `team`, `api-key`, `agent` mit `<aussteller>/<kennung>`).
     pub subject: Scope,
     /// Profil des Servers (`default` = `spec.auth`); genau eines von `profile`/`auth`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -676,5 +774,24 @@ mod tests {
         .unwrap();
         assert_eq!(cc.secret_refs().len(), 1);
         assert_eq!(cc.secret_refs()[0].1.field(), "clientSecret");
+        let agent: McpAuth = serde_json::from_value(json!({
+            "method": "entra-agent-id", "mode": "obo", "issuer": "entra-prod",
+            "blueprint": {"credential": "clientCertificate", "tenantId": "t", "clientId": "bp",
+                "secret": {"name": "bp-cert"}},
+            "agents": ["AAAA-1"], "scopes": ["https://graph.microsoft.com/Mail.Read"]
+        }))
+        .unwrap();
+        assert_eq!(agent.method(), "entra-agent-id");
+        assert!(agent.is_user_bound() && !agent.is_stored_connection());
+        assert_eq!(agent.secret_refs()[0].0, "blueprint.secret");
+        let McpAuth::EntraAgentId(a) = &agent else {
+            unreachable!()
+        };
+        assert_eq!(a.accepted_audiences(), ["bp", "api://bp"]);
+        assert!(a.allows_agent("aaaa-1") && !a.allows_agent("bbbb"));
+        assert!(
+            serde_json::from_value::<McpAuth>(json!({"method": "entra-agent-id", "mode": "x"}))
+                .is_err()
+        );
     }
 }

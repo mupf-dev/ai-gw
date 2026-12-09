@@ -9,6 +9,7 @@
 //!   möglich, die Datenbank prüft Ebene, Modus und Ziel.
 //! - GitOps-Rundreise mit `global`/`organization`/`limit` (Export ohne `mode: allow`).
 //! - Geltungsbereich der Liste und Löschen der Organisation (Freigaben fallen mit).
+//! - AIGW-157 (Migration 0025): Ebene `agent` mit Ziel als Text (`subject_text`).
 //!
 //! SQLite (Datei) und – mit `AIGW_TEST_POSTGRES_URL` – Postgres (Wegwerf-Datenbank).
 
@@ -348,6 +349,68 @@ async fn migration(store: &Store, raw: &Raw) {
     };
     assert!(raw.exists(index).await, "Index (Server, Ebene, Ziel)");
 
+    // --- AIGW-157: Ebene `agent` (Migration 0025, Ziel als Text) ---------------------------
+    let agent = "entra-prod/11112222-bbbb-3333-cccc-4444dddd5555";
+    let g = store
+        .create(
+            ACTOR,
+            ObjectMeta::named("gh-agent"),
+            spec(
+                ScopeLevel::Agent,
+                Some(agent),
+                McpGrantMode::Allow,
+                &["get_*"],
+            ),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get::<McpGrantSpec>("gh-agent").await.unwrap().spec,
+        g.spec
+    );
+    let l = store
+        .list_page::<McpGrantSpec>(&ListQuery {
+            limit: 50,
+            filters: vec![ListFilter::Subject(ScopeLevel::Agent, agent.into())],
+            scope: AuditScope::All,
+            ..ListQuery::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(l.items.len(), 1);
+    // Store prüft Form und Modus; die Datenbank verlangt das Ziel als Text.
+    for bad in [
+        spec(ScopeLevel::Agent, Some(agent), McpGrantMode::Limit, &[]),
+        spec(
+            ScopeLevel::Agent,
+            Some("ohne-aussteller"),
+            McpGrantMode::Allow,
+            &[],
+        ),
+        spec(ScopeLevel::Agent, None, McpGrantMode::Allow, &[]),
+    ] {
+        assert!(
+            store
+                .create(ACTOR, ObjectMeta::named("bad-agent"), bad)
+                .await
+                .is_err()
+        );
+    }
+    let r = raw
+        .exec(&format!(
+            "INSERT INTO mcp_grant (id, name, mcp_server_id, subject_level, subject_id, \
+             created_at, updated_at, mode) VALUES ('{}', 'chk-agent', \
+             (SELECT id FROM mcp_server WHERE name = 'github'), 'agent', NULL, {now}, {now}, \
+             'allow')",
+            new_id()
+        ))
+        .await;
+    assert!(r.is_err(), "agent ohne subject_text muss scheitern");
+    store
+        .delete(ACTOR, ResourceKind::McpGrant, "gh-agent")
+        .await
+        .unwrap();
+
     // --- Liste: Filter und Geltungsbereich -------------------------------------------------
     let names = |items: Vec<aigw_core::resource::Object<McpGrantSpec>>| -> Vec<String> {
         items.into_iter().map(|o| o.metadata.name).collect()
@@ -548,6 +611,89 @@ spec: {server: docs, subject: {level: team, target: gx-team}, mode: limit, tools
         };
         assert!(rejected, "{bad}");
     }
+
+    // AIGW-157: Ebene `agent` (Freigabe und Bindung) und `entra-agent-id` nur mit YAML-Opt-in
+    // des Blueprints – gleiche Prüfung wie die Admin-API.
+    let agent_yaml = "\
+apiVersion: aigw/v1alpha1
+kind: Secret
+metadata: {name: bp-cred}
+spec: {data: {value: {valueFrom: {env: PATH}}}}
+---
+apiVersion: aigw/v1alpha1
+kind: McpServer
+metadata: {name: agentsrv}
+spec:
+  url: 'https://agent-mcp.example.com/mcp'
+  auth:
+    method: entra-agent-id
+    mode: app
+    issuer: entra-prod
+    blueprint: {credential: clientSecret, tenantId: t-1, clientId: bp-app, secret: {name: bp-cred}}
+    agents: [a9e00000-0000-0000-0000-00000000000a]
+    scopes: ['api://agent-mcp/.default']
+---
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: agentsrv-agent}
+spec: {server: agentsrv, subject: {level: agent, target: entra-prod/a9e00000-0000-0000-0000-00000000000a}, tools: ['get_*']}
+---
+apiVersion: aigw/v1alpha1
+kind: McpCredentialBinding
+metadata: {name: agentsrv-agent}
+spec: {server: agentsrv, subject: {level: agent, target: entra-prod/a9e00000-0000-0000-0000-00000000000a}, profile: default}
+";
+    let mut agent_docs = parse_documents(yaml).unwrap();
+    agent_docs.extend(parse_documents(agent_yaml).unwrap());
+    let targets = vec![aigw_core::config::McpTokenTarget {
+        scope_prefix: "api://agent-mcp/".into(),
+        hosts: vec!["agent-mcp.example.com".into()],
+    }];
+    let closed = ApplyOptions {
+        api_keys: ApiKeyMode::Ignore,
+        mcp_token_targets: targets.clone(),
+        ..ApplyOptions::default()
+    };
+    let e = apply(
+        store,
+        &ring,
+        &agent_docs,
+        &closed,
+        &aigw_store::gitops::ProcessSecrets,
+    )
+    .await
+    .map(|r| r.plan.to_text(true))
+    .err()
+    .map(|e| e.to_string())
+    .unwrap_or_default();
+    assert!(e.contains("agent_blueprints"), "Opt-in fehlt: {e}");
+    let open = ApplyOptions {
+        mcp_agent_blueprints: vec![aigw_core::config::McpAgentBlueprint {
+            client_id: "bp-app".into(),
+            modes: Vec::new(),
+            agents: Vec::new(),
+        }],
+        ..closed
+    };
+    let r = apply(
+        store,
+        &ring,
+        &agent_docs,
+        &open,
+        &aigw_store::gitops::ProcessSecrets,
+    )
+    .await
+    .unwrap();
+    assert!(r.applied, "{}", r.plan.to_text(true));
+    let g = store.get::<McpGrantSpec>("agentsrv-agent").await.unwrap();
+    assert_eq!(g.spec.subject.level, ScopeLevel::Agent);
+    let exported = export_yaml(store, ApiKeyMode::Ignore).await.unwrap();
+    assert!(exported.contains("level: agent"), "{exported}");
+    assert!(exported.contains("method: entra-agent-id"), "{exported}");
+    assert!(
+        !exported.contains(&std::env::var("PATH").unwrap_or_else(|_| "§".into())),
+        "kein Geheimnis im Export"
+    );
 }
 
 #[tokio::test]

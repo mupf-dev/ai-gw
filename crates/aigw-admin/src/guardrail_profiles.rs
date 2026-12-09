@@ -697,7 +697,7 @@ async fn logging_plan(
             ));
             Ok(Vec::new())
         }
-        ScopeLevel::ApiKey | ScopeLevel::ModelGroup => {
+        ScopeLevel::ApiKey | ScopeLevel::ModelGroup | ScopeLevel::Agent => {
             warnings.push(hint(
                 "auf dieser Ebene nicht als Obergrenze setzbar – payloadModeMax an Organisation bzw. Team setzen",
             ));

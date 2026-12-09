@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use aigw_admin::admin_keys::AdminKeyAuthenticator;
 use aigw_admin::{AdminState, AuthChain, BootstrapToken, UpstreamPolicy};
-use aigw_core::config::{AdminConfig, McpConfig, McpTokenTarget};
+use aigw_core::config::{AdminConfig, McpAgentBlueprint, McpConfig, McpTokenTarget};
 use aigw_core::resource::new_id;
 use aigw_core::snapshot::SnapshotHandle;
 use aigw_proxy::{McpGateway, ProxyState, SnapshotAuthenticator};
@@ -205,7 +205,20 @@ impl Env {
                 .with_mcp_token_targets(vec![McpTokenTarget {
                     scope_prefix: "api://m365-mcp/".into(),
                     hosts: vec!["127.0.0.1".into()],
-                }]),
+                }])
+                // AIGW-157: YAML-Opt-in für Agent-Blueprints (einer nur mit mode: obo).
+                .with_mcp_agent_blueprints(vec![
+                    McpAgentBlueprint {
+                        client_id: "bp-app".into(),
+                        modes: Vec::new(),
+                        agents: Vec::new(),
+                    },
+                    McpAgentBlueprint {
+                        client_id: "bp-obo".into(),
+                        modes: vec![aigw_core::resource::McpAgentMode::Obo],
+                        agents: Vec::new(),
+                    },
+                ]),
         )
         .merge(aigw_admin::mcp_status::router(
             aigw_admin::mcp_status::McpStatusState {
@@ -693,6 +706,7 @@ async fn scenario(store: Store) {
     levels_and_modes(&env, &key_solo, &key_team, &ta).await;
     credential_bindings(&env, &key_team, &ta).await;
     obo_profiles(&env).await;
+    agent_profiles(&env, &ta).await;
     env.admin(Method::DELETE, "/mcp-servers/fake", None)
         .await
         .expect(StatusCode::NO_CONTENT);
@@ -1016,6 +1030,297 @@ async fn obo_profiles(env: &Env) {
     env.admin(Method::DELETE, "/mcp-servers/m365", None)
         .await
         .expect(StatusCode::NO_CONTENT);
+}
+
+/// AIGW-157 (Konzept 20 §3/§4/§5.3/§6, E44, Stufe 5): `entra-agent-id` (Prüfung, YAML-Opt-in
+/// des Blueprints), Ebene `agent` für Freigaben und Bindungen (Rechte wie der Key, an dem die
+/// Identität hängt) und „Wirksam für …“ mit Agent.
+async fn agent_profiles(env: &Env, ta: &str) {
+    const AGENT: &str = "a9e00000-0000-0000-0000-00000000000a";
+    const SOLO_AGENT: &str = "a9e00000-0000-0000-0000-00000000000c";
+    let url = format!("http://{}/mcp", env.fake);
+    env.admin(
+        Method::POST,
+        "/secrets",
+        Some(json!({"metadata": {"name": "bp-cred"}, "spec": {"data": {"value": {"value": "bp-s3cret"}}}})),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    // Agent-Identitäten an Keys: eine im Team t1, eine am Key ohne Team.
+    for (name, team, agent) in [
+        ("agent-key", Some("t1"), AGENT),
+        ("agent-solo", None, SOLO_AGENT),
+    ] {
+        let mut spec = json!({"organization": "o1", "workloadIdentities": [
+            {"issuer": "entra-prod", "subject": agent}]});
+        if let Some(t) = team {
+            spec["team"] = json!(t);
+        }
+        env.admin(
+            Method::POST,
+            "/api-keys",
+            Some(json!({"metadata": {"name": name}, "spec": spec})),
+        )
+        .await
+        .expect(StatusCode::CREATED);
+    }
+    let profile = |mode: &str, bp: &str, scopes: Value, extra: Value| {
+        let mut a = json!({"method": "entra-agent-id", "mode": mode, "issuer": "entra-prod",
+            "blueprint": {"credential": "clientSecret", "tenantId": "t-1", "clientId": bp,
+                "secret": {"name": "bp-cred"}},
+            "agents": [AGENT], "scopes": scopes});
+        for (k, v) in extra.as_object().unwrap() {
+            a[k] = v.clone();
+        }
+        a
+    };
+    let server = |auth: Value| {
+        json!({"metadata": {"name": "agentsrv"}, "spec": {"url": url, "auth": {"method": "static",
+            "secret": {"name": "bp-cred"}}, "authProfiles": {"agent": auth}}})
+    };
+    for (auth, needle) in [
+        // Opt-in verweigert: Blueprint nicht in mcp.auth.agent_blueprints.
+        (
+            profile(
+                "app",
+                "bp-fremd",
+                json!(["api://m365-mcp/.default"]),
+                json!({}),
+            ),
+            "agent_blueprints",
+        ),
+        // Modus nicht freigegeben.
+        (
+            profile(
+                "app",
+                "bp-obo",
+                json!(["api://m365-mcp/.default"]),
+                json!({}),
+            ),
+            "mode",
+        ),
+        // E47: Scope ohne token_targets.
+        (
+            profile(
+                "app",
+                "bp-app",
+                json!(["https://graph.microsoft.com/.default"]),
+                json!({}),
+            ),
+            "token_targets",
+        ),
+        // app: genau ein `/.default`-Scope, keine audiences.
+        (
+            profile(
+                "app",
+                "bp-app",
+                json!(["api://m365-mcp/Mail.Read"]),
+                json!({}),
+            ),
+            ".default",
+        ),
+        (
+            profile(
+                "app",
+                "bp-app",
+                json!(["api://m365-mcp/.default"]),
+                json!({"audiences": ["x"]}),
+            ),
+            "audiences",
+        ),
+        (
+            profile(
+                "obo",
+                "bp-app",
+                json!(["api://m365-mcp/Mail.Read"]),
+                json!({"agents": []}),
+            ),
+            "agents",
+        ),
+        (
+            profile(
+                "obo",
+                "bp-app",
+                json!(["api://m365-mcp/Mail.Read", "offline_access"]),
+                json!({}),
+            ),
+            "offline_access",
+        ),
+    ] {
+        let d = env
+            .admin(Method::POST, "/mcp-servers", Some(server(auth)))
+            .await
+            .detail(StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(d.contains(needle), "{needle}: {d}");
+    }
+    let created = env
+        .admin(
+            Method::POST,
+            "/mcp-servers",
+            Some(server(profile(
+                "app",
+                "bp-app",
+                json!(["api://m365-mcp/.default"]),
+                json!({}),
+            ))),
+        )
+        .await
+        .expect(StatusCode::CREATED)
+        .json();
+    assert_eq!(
+        created["spec"]["authProfiles"]["agent"]["method"],
+        "entra-agent-id"
+    );
+    assert!(!created.to_string().contains("bp-s3cret"));
+
+    // Ebene `agent`: Ziel muss an einem Key hängen (422), Rechte wie der Key.
+    let target = format!("entra-prod/{AGENT}");
+    let grant = |name: &str, t: &str| {
+        json!({"metadata": {"name": name}, "spec": {"server": "agentsrv",
+            "subject": {"level": "agent", "target": t}, "tools": ["get_*"]}})
+    };
+    env.admin(
+        Method::POST,
+        "/mcp-grants",
+        Some(grant(
+            "g-unknown",
+            "entra-prod/a9e00000-0000-0000-0000-0000000000ff",
+        )),
+    )
+    .await
+    .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    env.admin(
+        Method::POST,
+        "/mcp-grants",
+        Some(grant(
+            "g-upper",
+            &format!("entra-prod/{}", AGENT.to_ascii_uppercase()),
+        )),
+    )
+    .await
+    .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    let mut limit = grant("g-limit", &target);
+    limit["spec"]["mode"] = json!("limit");
+    env.admin(Method::POST, "/mcp-grants", Some(limit))
+        .await
+        .expect(StatusCode::UNPROCESSABLE_ENTITY);
+    // Team-Admin: Agent am Key im eigenen Team ja, Agent am Key ohne Team nein.
+    env.as_(
+        ta,
+        Method::POST,
+        "/mcp-grants",
+        Some(grant("g-agent", &target)),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    env.as_(
+        ta,
+        Method::POST,
+        "/mcp-grants",
+        Some(grant("g-solo-agent", &format!("entra-prod/{SOLO_AGENT}"))),
+    )
+    .await
+    .expect(StatusCode::FORBIDDEN);
+    let l = env
+        .admin(
+            Method::GET,
+            &format!("/mcp-grants?level=agent&agent={target}"),
+            None,
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(l["items"].as_array().unwrap().len(), 1, "{l}");
+    assert_eq!(l["items"][0]["spec"]["subject"]["target"], target.as_str());
+    // Bindung auf Ebene `agent` (Team-Admin, Profil ohne assignableTo).
+    env.as_(
+        ta,
+        Method::POST,
+        "/mcp-credential-bindings",
+        Some(
+            json!({"metadata": {"name": "b-agent"}, "spec": {"server": "agentsrv",
+            "subject": {"level": "agent", "target": target}, "profile": "agent"}}),
+        ),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    env.admin(
+        Method::POST,
+        "/mcp-credential-bindings",
+        Some(
+            json!({"metadata": {"name": "b-agent-2"}, "spec": {"server": "agentsrv",
+            "subject": {"level": "agent", "target": target}, "profile": "default"}}),
+        ),
+    )
+    .await
+    .expect(StatusCode::CONFLICT);
+    let l = env
+        .admin(
+            Method::GET,
+            &format!("/mcp-credential-bindings?level=agent&target={target}"),
+            None,
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(l["items"].as_array().unwrap().len(), 1, "{l}");
+
+    // „Wirksam für …“ mit Agent: Freigabe schränkt ein, Bindung agent > api-key, Verfahren.
+    let e = env
+        .admin(
+            Method::GET,
+            &format!(
+                "/mcp-servers/agentsrv/effective?apiKey=agent-key&agent={target}&tools=get_x,put_x"
+            ),
+            None,
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(e["agent"], target.as_str(), "{e}");
+    assert_eq!(e["auth"]["binding"], "b-agent", "{e}");
+    assert_eq!(e["auth"]["method"], "entra-agent-id");
+    assert_eq!(e["auth"]["identity"], format!("agent#agent:{AGENT}"));
+    assert_eq!(e["auth"]["actingAgent"], AGENT);
+    assert!(e["auth"].get("errorCode").is_none(), "{e}");
+    assert_eq!(e["auth"]["bindings"][0]["subject"]["level"], "agent");
+    assert!(
+        e["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|g| g["name"] == "g-agent" && g["role"] == "restrict"),
+        "{e}"
+    );
+    // Ohne Agent: Server-Standard (static).
+    let e = env
+        .admin(
+            Method::GET,
+            "/mcp-servers/agentsrv/effective?apiKey=agent-key",
+            None,
+        )
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(e["auth"]["method"], "static", "{e}");
+    // Agent nicht am Key: 422.
+    env.admin(
+        Method::GET,
+        &format!("/mcp-servers/agentsrv/effective?apiKey=member&agent={target}"),
+        None,
+    )
+    .await
+    .expect(StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Aufräumen: Server löscht Freigaben und Bindungen mit.
+    env.admin(Method::DELETE, "/mcp-servers/agentsrv", None)
+        .await
+        .expect(StatusCode::NO_CONTENT);
+    for k in ["agent-key", "agent-solo"] {
+        env.admin(Method::DELETE, &format!("/api-keys/{k}"), None)
+            .await
+            .expect(StatusCode::NO_CONTENT);
+    }
 }
 
 /// AIGW-153 (E37, Konzept 20 §3/§4): Ebenen `global`/`organization`, `mode: limit`, Rechte je

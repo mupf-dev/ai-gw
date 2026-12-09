@@ -1019,10 +1019,10 @@ fn parse_kinds(k: Option<&str>) -> Result<(Option<Vec<String>>, bool, bool), Pro
         let ok = part.len() <= 64
             && part
                 .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b));
         if !ok {
             return Err(Problem::bad_request(format!(
-                "kind: ungültige Art {part:?} (Kleinbuchstaben, Ziffern, -)"
+                "kind: ungültige Art {part:?} (Kleinbuchstaben, Ziffern, -, _, .)"
             )));
         }
         match part {

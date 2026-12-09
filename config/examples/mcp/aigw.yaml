@@ -12,9 +12,16 @@ mcp:
     # bzw. föderierter Managed Identity) nur für diese Ziele (E47); zusätzlich
     # upstream.entra.ambient_identity: true. Nur in der Startkonfiguration änderbar.
     # AIGW-156: gilt auch für alle Scopes von entra-obo (Token des Nutzers).
+    # AIGW-157: gilt auch für alle Scopes von entra-agent-id (Token des Agenten).
     token_targets:
       - scope_prefix: "api://11111111-2222-3333-4444-555555555555/"
         hosts: ["m365-mcp.example.org"]
+      - scope_prefix: "api://servicedesk-mcp/"
+        hosts: ["servicedesk-mcp.example.org"]
+    # AIGW-157: Gateway als Agent-Host – nur für diese Agent Identity Blueprints (E44, nur YAML).
+    agent_blueprints:
+      - client_id: "9d4e1b7a-2c6f-4a8e-b3d1-5f0a7c9e2b64"
+        modes: [app, obo]
     claims_challenge: http-401        # Claims-Challenge beim OBO: 401 insufficient_claims
     # AIGW-155: oauth2-user/user-token – Callback, Verbinden-Links und CIMD unter dieser URL
     # (Standard: Ursprung von admin.auth.oidc.redirect_url).
@@ -34,4 +41,5 @@ auth:
       - name: entra-prod
         profile: entra
         tenant_id: "72f988bf-86f1-41af-91ab-2d7cd011db47"
-        audiences: ["0c2f7a51-6b3e-4d1a-9f2e-7d8c6b5a4e31", "api://ai-gw"]
+        # AIGW-157: zusätzlich die App-ID des Blueprints (Agent im Auftrag eines Nutzers, mode: obo).
+        audiences: ["0c2f7a51-6b3e-4d1a-9f2e-7d8c6b5a4e31", "api://ai-gw", "9d4e1b7a-2c6f-4a8e-b3d1-5f0a7c9e2b64"]

@@ -204,6 +204,8 @@ function trace(r: Obj): Obj[] {
     llm(6, 4, { modelGroup: 'claude-sonnet', provider: 'anthropic', providerModel: 'claude-sonnet-4-5', endpoint: 'anthropic-messages', inputTokens: 9840, outputTokens: 1280, cachedTokens: 6120, cost: '0.0303', latencyMs: 5120, guardrails: [{ plugin: 'pii', category: 'email', action: 'mask', count: 2 }] }),
     e(7, 'egress', 5, { server: 'egress', tool: 'pypi.org:443', data: { method: 'CONNECT', decision: 'allowed', internal: false, bytesUp: 1820, bytesDown: 482113, durationMs: 950 } }),
     e(8, 'egress', 5.5, { server: 'egress', tool: 'paste.example.net:443', data: { method: 'CONNECT', decision: 'denied', reason: 'nicht in der Egress-Liste', internal: false, bytesUp: 0, bytesDown: 0, durationMs: 3 } }),
+    // AIGW-157: Tool-Aufruf ohne Upstream-Anmeldung (nie Tokens).
+    e(85, 'mcp.authorization_required', 5.7, { server: 'servicedesk', tool: 'create_ticket', requestId: reqId(85), data: { code: 'obo_token_required', method: 'entra-agent-id', profile: 'agent-obo', agent: `entra-acme/${AGENT_MAIL}`, actingAgent: AGENT_MAIL } }),
   ];
   if (appr || r.tainted) {
     const d = appr ?? { ...pr, rule: 'builtin:tainted-write', source: 'internal', effect: 'write' };
@@ -267,6 +269,10 @@ export interface MockResult {
 }
 
 // ------------------------------------------------------------ MCP-Server mit Einstufung (nur lesen)
+/** AIGW-157: Agent-Identitäten am Key support-bot-prod (`<aussteller>/<kennung>`). */
+const AGENT_TICKET = '7c1e2a90-4b6d-4f0e-9a3c-2d5e8f1b6a47';
+const AGENT_MAIL = '3f9b0c12-8e4a-4d7b-b1c5-6a2e9d0f4c83';
+const KEY_AGENTS: Record<string, string> = { [`entra-acme/${AGENT_TICKET}`]: 'support-bot-prod', [`entra-acme/${AGENT_MAIL}`]: 'support-bot-prod' };
 const MCP: Obj[] = [
   {
     name: 'github',
@@ -293,6 +299,31 @@ const MCP: Obj[] = [
     },
     classification: { source: 'sensitive', effect: 'read' },
   },
+  // AIGW-157: Microsoft Entra Agent ID – Gateway als Agent-Host (Blueprint-Credential per Managed Identity).
+  {
+    name: 'servicedesk',
+    url: 'https://servicedesk-mcp.acme.example/mcp',
+    auth: { method: 'static', secret: { name: 'servicedesk-mcp-token' } },
+    authProfiles: {
+      'agent-app': {
+        method: 'entra-agent-id',
+        mode: 'app',
+        issuer: 'entra-acme',
+        blueprint: { credential: 'federatedManagedIdentity', tenantId: '72f988bf-86f1-41af-91ab-2d7cd011db47', clientId: '9d4e1b7a-2c6f-4a8e-b3d1-5f0a7c9e2b64', managedIdentityClientId: 'e2a5c8f1-7b3d-4e9a-8c6f-1d4b7a0e3c95' },
+        agents: [AGENT_TICKET],
+        scopes: ['api://servicedesk-mcp/.default'],
+      },
+      'agent-obo': {
+        method: 'entra-agent-id',
+        mode: 'obo',
+        issuer: 'entra-acme',
+        blueprint: { credential: 'federatedManagedIdentity', tenantId: '72f988bf-86f1-41af-91ab-2d7cd011db47', clientId: '9d4e1b7a-2c6f-4a8e-b3d1-5f0a7c9e2b64', managedIdentityClientId: 'e2a5c8f1-7b3d-4e9a-8c6f-1d4b7a0e3c95' },
+        agents: [AGENT_MAIL],
+        scopes: ['api://servicedesk-mcp/Tickets.ReadWrite'],
+      },
+    },
+    classification: { source: 'internal', effect: 'write', rules: [{ tools: ['get_*', 'search_*'], effect: 'read' }] },
+  },
   { name: 'aigw', url: 'builtin:aigw', transport: 'builtin' },
 ];
 const mcpObj = (m: Obj): Obj => {
@@ -315,22 +346,47 @@ const GRANTS: Obj[] = [
   { name: 'platform-github', spec: { server: 'github', subject: { level: 'team', target: 'platform' }, tools: [], requireRun: true } },
   { name: 'support-crm', spec: { server: 'crm', subject: { level: 'team', target: 'support' }, tools: ['get_*', 'search_*'] } },
   { name: 'support-m365', spec: { server: 'm365', subject: { level: 'team', target: 'support' }, tools: [] } },
+  // AIGW-157: Ebene `agent` – der Ticket-Agent darf nur lesen und Tickets anlegen.
+  { name: 'support-servicedesk', spec: { server: 'servicedesk', subject: { level: 'team', target: 'support' }, tools: [] } },
+  { name: 'ticket-agent-servicedesk', spec: { server: 'servicedesk', subject: { level: 'agent', target: `entra-acme/${AGENT_TICKET}` }, tools: ['get_*', 'search_*', 'create_ticket'] } },
 ];
 
 // AIGW-154: Anmelde-Bindungen (Organisation/Team/Key → Profil).
 const CRED_BINDINGS: Obj[] = [
   { name: 'github-platform', spec: { server: 'github', subject: { level: 'team', target: 'platform' }, profile: 'ci' } },
   { name: 'github-ci-evals', spec: { server: 'github', subject: { level: 'api-key', target: 'ci-evals' }, profile: 'svc' } },
+  // AIGW-157: Bindungen auf Ebene `agent` (gewinnen vor dem Key).
+  { name: 'servicedesk-ticket-agent', spec: { server: 'servicedesk', subject: { level: 'agent', target: `entra-acme/${AGENT_TICKET}` }, profile: 'agent-app' } },
+  { name: 'servicedesk-mail-agent', spec: { server: 'servicedesk', subject: { level: 'agent', target: `entra-acme/${AGENT_MAIL}` }, profile: 'agent-obo' } },
 ];
-function effectiveAuth(server: string, apiKey: string, team: string | null, organization: string, user: string | null): Obj {
+function effectiveAuth(server: string, apiKey: string, team: string | null, organization: string, user: string | null, agent: string | null): Obj {
   const srv = MCP.find((m) => m.name === server) ?? {};
   const profile = (n: string): Obj | undefined => (n === 'default' ? srv.auth : srv.authProfiles?.[n]);
-  const rank = (s: { level: string; target?: string }) => (s.level === 'api-key' && s.target === apiKey ? 0 : s.level === 'team' && s.target === team ? 1 : s.level === 'organization' && s.target === organization ? 2 : -1);
+  const rank = (s: { level: string; target?: string }) =>
+    s.level === 'agent' && agent && s.target === agent
+      ? 0
+      : s.level === 'api-key' && s.target === apiKey
+        ? 1
+        : s.level === 'team' && s.target === team
+          ? 2
+          : s.level === 'organization' && s.target === organization
+            ? 3
+            : -1;
   const applicable = CRED_BINDINGS.filter((b) => b.spec.server === server && rank(b.spec.subject) >= 0).sort((a, b) => rank(a.spec.subject) - rank(b.spec.subject));
   const chosen = applicable[0];
   const bindings = applicable.map((b) => ({ name: b.name, subject: b.spec.subject, profile: b.spec.profile, method: profile(b.spec.profile)?.method ?? '?', chosen: b === chosen }));
   // AIGW-156: nutzergebunden (entra-obo) – ohne Nutzer reicht der API-Key nicht.
   const withUser = (a: Obj): Obj => {
+    // AIGW-157: Entra Agent ID – als Agent (app) bzw. als Agent im Auftrag des Nutzers (obo).
+    if (a.method === 'entra-agent-id') {
+      const p = profile(a.profile ?? 'default') ?? {};
+      const id = (agent ?? '').split('/').slice(1).join('/');
+      if (!agent) return { ...a, userBound: true, error: 'Entra Agent ID: Die Anfrage braucht das Token einer Agent-Identität', errorCode: 'agent_token_required' };
+      if (!(p.agents ?? []).includes(id)) return { ...a, userBound: true, error: 'Entra Agent ID: Die Agent-Identität steht nicht in der Positivliste des Profils', errorCode: 'agent_not_allowed' };
+      const identity = `${a.identity}#agent:${id}`;
+      if (p.mode === 'obo' && !user) return { ...a, userBound: true, identity, actingAgent: id, error: 'Entra Agent ID (mode: obo): delegiertes Token des Nutzers erwartet', errorCode: 'obo_token_required' };
+      return { ...a, userBound: true, actingAgent: id, ...(p.mode === 'obo' ? { user, identity: `${identity}/${user}` } : { identity }) };
+    }
     if (a.method !== 'entra-obo') return { ...a, userBound: false };
     if (user) return { ...a, userBound: true, user, identity: `${a.identity}#obo:${user}` };
     return { ...a, userBound: true, error: 'Anmeldung je Nutzer per Entra On-Behalf-Of: Die Anfrage braucht ein Entra-Token des Nutzers', errorCode: 'obo_token_required' };
@@ -345,8 +401,11 @@ function effectiveAuth(server: string, apiKey: string, team: string | null, orga
 const esc = (p: string) => p.replace(/[.+^$(){}|[\]\\]/g, '\\$&');
 const glob = (p: string, t: string) => new RegExp('^' + esc(p).replaceAll('*', '.*').replaceAll('?', '.') + '$').test(t);
 const KEY_TEAM: Record<string, string> = { 'ci-evals': 'platform', 'platform-gateway-probe': 'platform', 'support-bot-prod': 'support', 'support-bot-staging': 'support', 'data-notebooks': 'data', 'rag-indexer': 'data' };
-function effectiveMock(server: string, q: URLSearchParams): Obj {
+function effectiveMock(server: string, q: URLSearchParams): Obj | null {
   const apiKey = q.get('apiKey') ?? '';
+  const agent = q.get('agent') || null;
+  // Agent muss am Key hängen (wie die Admin-API, sonst 422).
+  if (agent && KEY_AGENTS[agent] !== apiKey) return null;
   const team = KEY_TEAM[apiKey] ?? null;
   const organization = 'acme';
   const role = (s: Obj): string | null => {
@@ -356,9 +415,10 @@ function effectiveMock(server: string, q: URLSearchParams): Obj {
     if (sub.level === 'organization') return sub.target === organization ? outer : null;
     if (sub.level === 'team') return team && sub.target === team ? outer : null;
     if (sub.level === 'api-key') return sub.target === apiKey ? (team ? 'restrict' : 'grant') : null;
+    if (sub.level === 'agent') return agent && sub.target === agent ? 'restrict' : null;
     return null;
   };
-  const rank: Record<string, number> = { global: 0, organization: 1, team: 2, 'api-key': 3 };
+  const rank: Record<string, number> = { global: 0, organization: 1, team: 2, 'api-key': 3, agent: 4 };
   const applied = GRANTS.filter((g) => g.spec.server === server && role(g.spec))
     .map((g) => ({ name: g.name, subject: g.spec.subject, mode: g.spec.mode ?? 'allow', role: role(g.spec), tools: g.spec.tools ?? [], requireRun: !!g.spec.requireRun }))
     .sort((a, b) => rank[a.subject.level] - rank[b.subject.level] || a.name.localeCompare(b.name));
@@ -378,7 +438,18 @@ function effectiveMock(server: string, q: URLSearchParams): Obj {
     const excludedBy = applied.filter((g) => excludes(g, t)).map((g) => g.name);
     return { name: t, allowed: serverAllowed && by('grant').length > 0 && !outside.length && !excludedBy.length, grantedBy: by('grant'), limitedBy: by('limit'), restrictedBy: by('restrict'), excludedBy, outside };
   });
-  return { server, apiKey, organization, ...(team ? { team } : {}), serverAllowed, requireRun: applied.some((g) => g.requireRun), grants: applied, tools, auth: effectiveAuth(server, apiKey, team, organization, q.get('user')) };
+  return {
+    server,
+    apiKey,
+    organization,
+    ...(team ? { team } : {}),
+    ...(agent ? { agent } : {}),
+    serverAllowed,
+    requireRun: applied.some((g) => g.requireRun),
+    grants: applied,
+    tools,
+    auth: effectiveAuth(server, apiKey, team, organization, q.get('user'), agent),
+  };
 }
 const KIND_OF: Record<string, string> = { 'tool-policies': 'ToolPolicy', 'plugin-bindings': 'PluginBinding', 'mcp-grants': 'McpGrant', 'mcp-credential-bindings': 'McpCredentialBinding' };
 const LISTS: Record<string, Obj[]> = { 'tool-policies': POLICIES, 'plugin-bindings': BINDINGS, 'mcp-grants': GRANTS, 'mcp-credential-bindings': CRED_BINDINGS };
@@ -402,10 +473,16 @@ export function policyMock(method: string, parts: string[], q?: URLSearchParams)
 /** MCP-Server (Liste, Einzelabruf mit ETag, Verbindungszustand); Schreiben bleibt im Mock gesperrt. */
 export function mcpMock(method: string, parts: string[], q: URLSearchParams = new URLSearchParams()): MockResult | null {
   if (method !== 'GET') return null;
-  if (parts[0] === 'mcp-servers' && parts[2] === 'effective') return MCP.some((m) => m.name === parts[1]) ? { status: 200, body: effectiveMock(parts[1], q) } : null;
+  if (parts[0] === 'mcp-servers' && parts[2] === 'effective') {
+    if (!MCP.some((m) => m.name === parts[1])) return null;
+    const body = effectiveMock(parts[1], q);
+    return body
+      ? { status: 200, body }
+      : { status: 422, body: { type: 'urn:aigw:problem:validation-failed', title: 'Ungültige Eingabe', status: 422, code: 'validation-failed', detail: 'agent: Agent-Identität ist nicht diesem API-Key zugeordnet' } };
+  }
   // Secrets nur als Namen (für die Auswahl im Server-Formular), ohne Werte.
   if (parts[0] === 'secrets' && !parts[1])
-    return { status: 200, body: { items: [...new Set([...MCP.map((m) => m.secret).filter(Boolean), 'github-mcp-token', 'github-ci-pat', 'github-svc-secret'])].sort().map((name, i) => ({ id: `0190c0de-4444-7000-8000-${String(i + 1).padStart(12, '0')}`, metadata: { name, labels: {} }, spec: { description: 'Token des MCP-Servers', fields: ['apiKey'] }, status: { keyId: 'mock' } })) } };
+    return { status: 200, body: { items: [...new Set([...MCP.map((m) => m.secret).filter(Boolean), 'github-mcp-token', 'github-ci-pat', 'github-svc-secret', 'servicedesk-mcp-token', 'agent-blueprint-cert'])].sort().map((name, i) => ({ id: `0190c0de-4444-7000-8000-${String(i + 1).padStart(12, '0')}`, metadata: { name, labels: {} }, spec: { description: 'Token des MCP-Servers', fields: ['apiKey'] }, status: { keyId: 'mock' } })) } };
   if (parts[0] === 'mcp-servers:status')
     return { status: 200, body: { gatewayEnabled: true, items: MCP.map((m) => ({ name: m.name, transport: m.transport ?? 'streamable-http', state: m.name === 'crm' ? 'idle' : 'up', failures: 0, error: null })) } };
   if (parts[0] !== 'mcp-servers') return null;

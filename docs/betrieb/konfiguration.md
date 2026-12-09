@@ -255,7 +255,7 @@ mcp:
 
 `token_targets` gilt für `entra-managed-identity` und Entra-Client-Credentials mit
 `workloadIdentity`/`federatedManagedIdentity` (zusätzlich `upstream.entra.ambient_identity:
-true`) sowie für **alle** Scopes von `entra-obo` (AIGW-156). Profile außerhalb der Liste lehnen
+true`) sowie für **alle** Scopes von `entra-obo` (AIGW-156) und `entra-agent-id` (AIGW-157). Profile außerhalb der Liste lehnen
 Admin-API und GitOps mit `422` ab, die Datenebene mit `token_target_not_allowed`. Umgebung z. B.
 `AIGW_MCP__AUTH__REFRESH_SKEW_SECS=60`.
 
@@ -300,6 +300,24 @@ Tokens liegen verschlüsselt in der Datenbank (Migration 0024, Master-Key Pflich
 Self-Service, Fehlerbilder und Rezept „GitHub je Nutzer per OAuth“:
 [mcp-anmeldung.md §8](mcp-anmeldung.md). Umgebung z. B.
 `AIGW_MCP__AUTH__PUBLIC_BASE_URL=https://gateway.example.org`.
+
+**Agenten: Microsoft Entra Agent ID (`entra-agent-id`, AIGW-157):**
+
+```yaml
+mcp:
+  auth:
+    agent_blueprints:                # YAML-Opt-in (E44); leer = Verfahren gesperrt
+      - client_id: "<app-id-blueprint>"
+        modes: [app, obo]            # optional, leer = beide
+        agents: []                   # optional: Obergrenze der Agent-Identitäten (App-IDs), leer = alle
+```
+
+Nur für hier genannte Agent Identity Blueprints darf das Gateway Agent-Host sein (Blueprint-
+Credential halten, Tokens als Agent holen). Admin-API und GitOps lehnen andere Profile mit `422`
+ab, die Datenebene mit `agent_blueprint_not_allowed`. Die Scopes des Profils müssen in
+`token_targets` stehen; für `mode: obo` gehört die App-ID des Blueprints in
+`auth.jwt.issuers[].audiences`. Nicht über Umgebungsvariablen oder UI änderbar (Liste). Ablauf,
+Ebene `agent`, Rezept und Abnahme-Checkliste: [mcp-anmeldung.md §9](mcp-anmeldung.md).
 
 ### Eingebautes web_fetch (`mcp.builtin.web_fetch`, AIGW-133)
 

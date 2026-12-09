@@ -1,6 +1,6 @@
 # MCP-Upstream-Anmeldung (Betriebshandbuch)
 
-Stand: AIGW-155 (Stufen 2–4 aus [Konzept 20](../konzept/20-mcp-upstream-anmeldung.md)) ·
+Stand: AIGW-157 (Stufen 2–5 aus [Konzept 20](../konzept/20-mcp-upstream-anmeldung.md)) ·
 Zielgruppe: Betrieb, Plattform-Teams, Admins des MCP-Katalogs
 
 SymphonAI ruft Upstream-MCP-Server mit einer **eigenen** Identität auf. Eingehende Tokens der
@@ -18,8 +18,10 @@ Upstream mit derselben Identität; bei den **nutzergebundenen** Verfahren `entra
 | `entra-obo` | der Nutzer der Anfrage (Entra On-Behalf-Of, §7) | M365-/Graph-nahe MCP-Server, die Daten im Namen des Nutzers lesen |
 | `oauth2-user` | der wirksame Nutzer (OAuth, einmal im Browser verbunden, §8) | GitHub, Atlassian, Slack u. a. je Person |
 | `user-token` | der wirksame Nutzer (eigenes Token im Self-Service, §8) | Dienste ohne OAuth: persönlicher Zugriffsschlüssel |
+| `entra-agent-id` | die Agent-Identität selbst bzw. der Agent im Auftrag des Nutzers (Microsoft Entra Agent ID, Gateway als Agent-Host, §9) | Agenten mit eigenen App-Rechten beim Upstream |
 
-Die Ebene `agent` (Stufe 5) folgt.
+Freigaben und Bindungen gibt es zusätzlich auf der Ebene `agent` (Workload-/Agent-Identität eines
+Keys, §9.2).
 
 ## 1. Profile am Server
 
@@ -148,11 +150,12 @@ kind: McpCredentialBinding
 metadata: {name: github-platform}
 spec:
   server: github
-  subject: {level: team, target: platform}   # organization | team | api-key
+  subject: {level: team, target: platform}   # organization | team | api-key | agent (§9.2)
   profile: ci                                 # oder: auth: {…} (nur globaler admin)
 ```
 
-**Auflösung je Aufruf:** Bindung auf `api-key` vor `team` vor `organization`, sonst `spec.auth`,
+**Auflösung je Aufruf:** Bindung auf `agent` (nur bei Anmeldung per Access-Token, §9.2) vor
+`api-key` vor `team` vor `organization`, sonst `spec.auth`,
 sonst Altweg, sonst ohne Anmeldung. Je (Server, Ebene, Ziel) gibt es höchstens eine Bindung
 (`409`). Zeigt eine Bindung auf ein fehlendes Profil, wird der Aufruf abgelehnt – nie still mit
 einer anderen Identität ausgeführt. Ein Profil, auf das Bindungen zeigen, lässt sich nicht
@@ -606,3 +609,234 @@ Getestet mit einem Mock-Authorization-Server (Discovery, Authorize mit PKCE und 
 Refresh-Rotation, Widerruf, DCR) und Mock-MCP-Servern. **Nicht** gegen echte Anbieter geprüft:
 GitHub (Verhalten von GitHub-Apps ohne `resource`-Unterstützung, Ablauf der Nutzer-Tokens),
 Atlassian, Slack; CIMD bei einem echten Authorization Server.
+
+## 9. Agenten: Ebene `agent` und Microsoft Entra Agent ID (`entra-agent-id`, Stufe 5)
+
+Ein Agent meldet sich mit dem Access-Token seiner **Agent-Identität** an (Microsoft Entra Agent ID
+bzw. jede andere Workload-Identität aus `auth.jwt.issuers`). Über `ApiKey.spec.workloadIdentities`
+ist er einem Key zugeordnet (AIGW-115) und erbt dessen Freigaben, Limits und Bindungen. Stufe 5
+ergänzt zwei Dinge:
+
+1. **Ebene `agent`** für Freigaben und Bindungen: Ziel `<aussteller>/<kennung>` (Name aus
+   `auth.jwt.issuers` und Wert aus `workloadIdentities`, GUIDs klein geschrieben), z. B.
+   `entra-prod/7c1e2a90-4b6d-4f0e-9a3c-2d5e8f1b6a47`.
+2. **Verfahren `entra-agent-id`:** SymphonAI ist **Agent-Host**. Es hält das Credential des
+   **Agent Identity Blueprints** und holt damit ein Token **als** Agent-Identität – autonom
+   (`mode: app`) oder im Auftrag des Nutzers, für den der Agent handelt (`mode: obo`).
+
+### 9.1 Microsoft Entra Agent ID in Kürze
+
+Stand der Microsoft-Dokumentation am 09.12.2026 (Agent ID ist allgemein verfügbar; Quellen im
+[Konzept §18](../konzept/20-mcp-upstream-anmeldung.md#18-umsetzung-stufe-5-aigw-157)):
+
+- Ein **Agent Identity Blueprint** ist eine App-Registrierung, die Agent-Identitäten erzeugt und
+  deren **einzige** Zugangsdaten hält (Federated Identity Credential mit Managed Identity
+  empfohlen, Zertifikat, Client-Secret nur für Tests). Agent-Identitäten haben **keine** eigenen
+  Credentials.
+- **Token als Agent:** Der Blueprint holt per `client_credentials` das Token T1
+  (`scope=api://AzureADTokenExchange/.default`, `fmi_path=<App-ID der Agent-Identität>`). Mit T1 als
+  `client_assertion` holt die Agent-Identität ihr Token: `client_credentials` (autonom) bzw.
+  `grant_type=…jwt-bearer` mit `assertion` = Token des Nutzers und
+  `requested_token_use=on_behalf_of` (im Auftrag). Beim OBO muss das Token des Nutzers für den
+  **Blueprint** ausgestellt sein (`aud` = App-ID des Blueprints), sonst `AADSTS50013`.
+- **Claims im Token des Agenten:** `azp`/`appid` = App-ID der Agent-Identität, `idtyp` = `app`
+  bzw. `user`, `xms_act_fct` enthält `11` (Agent-Identität), `xms_sub_fct` enthält `13` beim
+  Agent-User, `xms_par_app_azp` = Blueprint (nur Protokoll, **nicht** zur Autorisierung).
+- Microsoft empfiehlt, den Austausch über die eigenen SDKs (Microsoft.Identity.Web bzw. den
+  Auth-Sidecar) zu machen. SymphonAI implementiert die dokumentierten HTTP-Schritte selbst (wie
+  OBO in Stufe 3); den Agent-User-Flow (nur per SDK dokumentiert) **nicht**.
+
+### 9.2 Ebene `agent` (Freigaben und Bindungen)
+
+```yaml
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: ticket-agent-servicedesk}
+spec:
+  server: servicedesk
+  subject: {level: agent, target: entra-prod/7c1e2a90-4b6d-4f0e-9a3c-2d5e8f1b6a47}
+  tools: [get_*, search_*, create_ticket]
+---
+apiVersion: aigw/v1alpha1
+kind: McpCredentialBinding
+metadata: {name: servicedesk-ticket-agent}
+spec:
+  server: servicedesk
+  subject: {level: agent, target: entra-prod/7c1e2a90-4b6d-4f0e-9a3c-2d5e8f1b6a47}
+  profile: agent-app
+```
+
+- **Freigaben:** `agent` schränkt **immer** ein (wie `api-key` bei Keys mit Team), auch bei Keys
+  ohne Team; `mode: limit` ist nicht erlaubt. Erteilen muss eine äußere Ebene (bzw. die
+  Key-Freigabe bei Keys ohne Team). Ausschlüsse (`!muster`) gelten wie überall.
+- **Bindungen:** Reihenfolge `agent > api-key > team > organization > Server-Standard`. Eine
+  `agent`-Bindung wirkt nur, wenn die Anfrage mit dem Token genau dieser Identität kommt; mit dem
+  Klartext-Key gilt die Key-Bindung.
+- **Rechte:** wie der Key, an dem die Identität hängt (Admin-API prüft die Zuordnung, sonst `422`).
+  GitOps prüft nur die Form (`<aussteller>/<kennung>`) – siehe §9.8.
+- **Lebensdauer:** Das Ziel ist kein Fremdschlüssel. Wird die Identität vom Key entfernt oder der
+  Key gelöscht, bleiben Freigaben und Bindungen bestehen, wirken aber nicht mehr (keine Anmeldung
+  dieser Identität möglich). Aufräumen per Filter `?level=agent`.
+- **Liste:** Rollen mit eingeschränktem Bereich sehen Objekte der Ebene `agent` in der Liste nicht
+  (Abruf per Name und Schreiben gehen); globale Rollen sehen alle.
+
+### 9.3 Startkonfiguration (Opt-in, nur YAML)
+
+```yaml
+mcp:
+  auth:
+    agent_blueprints:                 # ohne Eintrag ist entra-agent-id gesperrt (E44)
+      - client_id: "9d4e1b7a-2c6f-4a8e-b3d1-5f0a7c9e2b64"   # App-ID des Blueprints
+        modes: [app, obo]             # optional, leer = beide
+        agents: []                    # optional: Obergrenze der Agent-Identitäten, leer = alle
+    token_targets:                    # Scopes des Profils (E47)
+      - scope_prefix: "api://servicedesk-mcp/"
+        hosts: ["servicedesk-mcp.intern.example.org"]
+auth:
+  jwt:
+    issuers:
+      - name: entra-prod
+        profile: entra
+        tenant_id: "<tid>"
+        # Gateway-App (App-Tokens der Agenten) und – für mode: obo – der Blueprint.
+        audiences: ["<client-id-gateway>", "api://<client-id-gateway>", "<app-id-blueprint>"]
+upstream:
+  entra:
+    ambient_identity: true            # nur bei credential federatedManagedIdentity/workloadIdentity
+```
+
+Admin-API, GitOps und Laufzeit prüfen gleich: Blueprint nicht freigegeben, Modus nicht erlaubt
+oder Agent außerhalb der YAML-Obergrenze → `422` beim Schreiben bzw.
+`agent_blueprint_not_allowed` (`-32005`) zur Laufzeit, wenn die Startkonfiguration später enger
+wurde. Über Admin-API und UI lässt sich die Liste nicht erweitern.
+
+### 9.4 Profil
+
+```yaml
+spec:
+  authProfiles:
+    agent-app:
+      method: entra-agent-id
+      mode: app                         # app | obo
+      issuer: entra-prod                # auth.jwt.issuers, Profil entra
+      blueprint:                        # wie `entra` (credential, tenantId, clientId, …)
+        credential: federatedManagedIdentity
+        tenantId: "<tid>"
+        clientId: "9d4e1b7a-2c6f-4a8e-b3d1-5f0a7c9e2b64"
+        managedIdentityClientId: "<client-id-uami>"
+      agents: ["7c1e2a90-4b6d-4f0e-9a3c-2d5e8f1b6a47"]   # Positivliste (App-IDs), 1–100
+      scopes: ["api://servicedesk-mcp/.default"]        # app: genau einer, …/.default
+      # audiences: [...]                # nur obo; Standard: Blueprint-ID und api://<Blueprint-ID>
+```
+
+Prüfungen (Admin-API und GitOps gleich, so streng wie `entra-obo`): `blueprint.clientId` Pflicht,
+`blueprint` wie `entra` (Credential, Secret-Verweise, Authority nur `https://host`), `agents`
+1–100 App-IDs ohne Doppelte, `mode: app` genau ein Scope auf `/.default` und keine `audiences`,
+`mode: obo` 1–32 delegierte Scopes, nie `offline_access`/`openid`, alle Scopes in
+`mcp.auth.token_targets`, Blueprint in `mcp.auth.agent_blueprints`.
+
+### 9.5 Ablauf je Anfrage
+
+1. Der Agent ruft `/mcp` mit seinem Token auf (`mode: app`: App-Token mit `aud` = Gateway;
+   `mode: obo`: delegiertes Token des Nutzers mit `aud` = Blueprint und `azp` = Agent).
+2. JWT prüfen, Key zuordnen, Freigaben (inkl. `agent`), Bindung `agent > api-key > …`.
+3. `entra-agent-id`: Aussteller passt, Agent (`azp`) steht in `agents`; `app` verlangt
+   `idtyp=app`, `obo` ein delegiertes Token mit passender Zielgruppe.
+4. T1 holen (Blueprint, `fmi_path` = Agent), damit das Token **als** Agent holen; Cache im RAM
+   je (Profil, Agent[, Token des Nutzers]), nie in der Datenbank, kein Refresh-Token.
+5. Upstream-Verbindung je (Server, Profil, Agent) bzw. je (Server, Profil, Agent, `tid`, `oid`).
+
+### 9.6 Fehlerbilder
+
+| Code | Wo | Bedeutung | Abhilfe |
+|---|---|---|---|
+| `agent_token_required` | Tool-Ergebnis / `-32003` | Anmeldung per API-Key oder Token eines anderen Ausstellers | Agent meldet sich mit seinem Entra-Token an |
+| `agent_not_allowed` | Tool-Ergebnis / `-32003` | Agent nicht in `agents` des Profils | Positivliste ergänzen |
+| `agent_app_token_required` | Tool-Ergebnis / `-32003` | `mode: app`, aber delegiertes Token (kein stiller Wechsel auf App-Rechte) | `mode: obo` verwenden oder App-Token |
+| `obo_token_required` / `obo_audience_mismatch` | Tool-Ergebnis / `-32003` | `mode: obo` ohne Nutzer-Token bzw. `aud` ≠ Blueprint | Token für den Scope des Blueprints holen |
+| `obo_invalid_grant`, `consent_required`, Claims-Challenge | wie §7.4 | Entra lehnt den Agent-OBO ab | Berechtigungen (vererbbare Rechte am Blueprint), Consent |
+| `upstream_auth_failed` | `-32005` | T1 bzw. Agent-Token abgelehnt (`invalid_client` …) | Blueprint-Credential, Agent ist Kind des Blueprints? |
+| `agent_blueprint_not_allowed` | `-32005` | Blueprint/Modus/Agent nicht in `mcp.auth.agent_blueprints` | Startkonfiguration |
+| `token_target_not_allowed` | `-32005` | Scope nicht in `mcp.auth.token_targets` | Startkonfiguration |
+
+### 9.7 Rezept: Agent mit Entra Agent ID
+
+1. **Entra (Betreiber, nicht über SymphonAI):** Agent Identity Blueprint anlegen; als Credential
+   eine Federated Identity Credential mit der benutzerzugewiesenen Managed Identity des Gateways
+   (`audiences: [api://AzureADTokenExchange]`, `subject` = Principal-ID der MI) – außerhalb von
+   Azure ein Zertifikat. Agent-Identität(en) aus dem Blueprint erzeugen. Der Ziel-API (MCP-Server)
+   App-Rollen für die Agent-Identität zuweisen (`mode: app`) bzw. delegierte Rechte als vererbbare
+   Berechtigungen am Blueprint mit Admin-Consent (`mode: obo`). Für `mode: obo` am Blueprint einen
+   Scope veröffentlichen (z. B. `api://<blueprint>/access_agent`), damit Clients Tokens für den
+   Blueprint bekommen.
+2. **Startkonfiguration:** `mcp.auth.agent_blueprints` (Blueprint, Modi), `mcp.auth.token_targets`
+   (Scope ↔ Host des MCP-Servers), `auth.jwt.issuers` (Profil `entra`, `audiences` mit Gateway-App
+   und ggf. Blueprint), bei Managed Identity `upstream.entra.ambient_identity: true`. Neu starten.
+3. **Key:** Agent-Identität an den Key hängen (`workloadIdentities: [{issuer: entra-prod, subject:
+   <App-ID des Agenten>}]`).
+4. **Server:** Profil `entra-agent-id` anlegen (UI: MCP-Server → Bearbeiten → „Profil hinzufügen“
+   → Verfahren `entra-agent-id`), optional ein geteiltes Standardprofil für Aufrufe ohne Agent.
+5. **Freigaben/Bindung:** Key- bzw. Team-Freigabe für den Server; optional Freigabe auf Ebene
+   `agent` zum Einschränken; Bindung Ebene `agent` → Profil.
+6. **Prüfen:** **Wirksam für …** mit Key und Agent (`?agent=entra-prod/<App-ID>`) zeigt Bindung,
+   Profil, „als Agent …“ und die Upstream-Identität `<profil>#agent:<App-ID>`; Tool-Liste zeigt, was
+   die Agent-Freigabe einschränkt.
+
+### 9.8 Attribution, Metriken, Lauf-Kontrolle
+
+- **Request-Log** (`request_log.mcp_auth`): Verfahren, Profil, Bindung, Art `agent`, Agent des
+  Aufrufers (`agent`, `<aussteller>/<kennung>`, auch bei geteilten Verfahren) und handelnder Agent
+  (`actingAgent`, App-ID); dazu wie bisher `workload` mit Blueprint (`xms_par_app_azp`).
+- **OTel:** `aigw.mcp.auth.method`, `aigw.mcp.auth.identity` und `aigw.mcp.auth.agent` (handelnder
+  Agent) am Anfrage-Span; `aigw.workload.*` wie bisher.
+- **Lauf-Kontrolle:** Ereignis `mcp.authorization_required` in der Zeitleiste, wenn ein
+  Tool-Aufruf an der Upstream-Anmeldung scheitert (Code, Verfahren, Profil, Agent, handelnder
+  Agent – nie Tokens). Gilt für alle nutzer- und agentgebundenen Verfahren.
+- **Metriken** (keine Agent-Labels, Kardinalität): `aigw_mcp_auth_token_requests_total{method=
+  "entra-agent-id"}`, `aigw_mcp_upstream_connections{kind="identity"}`,
+  `aigw_mcp_calls_total{status="auth_required"}`. Neu für Stufe 4:
+  `aigw_mcp_user_connections{server,status}` (Gauge aus der Datenbank, alle 60 s).
+- **Audit:** Freigaben, Bindungen und Profile der Ebene `agent` wie alle Ressourcen (`mcp-grant`,
+  `mcp-credential-binding`, `mcp-server`); Token-Abrufe nur als Metrik.
+
+### 9.9 Nur gegen Mocks geprüft – offene Punkte
+
+Getestet mit einem Mock-Entra (Blueprint-T1, Agent-Token, Agent-OBO mit exakten
+Formularparametern), Mock-MCP-Servern und (Test-)Entra-Tokens über `/mcp`. **Nicht** gegen einen
+echten Tenant geprüft (kein Zugang):
+
+- **T1 mit Client-Secret bzw. Zertifikat:** Microsoft dokumentiert T1 nur mit Managed Identity als
+  `client_assertion`; SymphonAI sendet bei `clientSecret` das übliche `client_secret` und bei
+  `clientCertificate` eine signierte Assertion (wie Client Credentials).
+- **Host/Tenant des Token-Endpunkts** für T1 und das Agent-Token: SymphonAI nutzt
+  `<authority>/<tenantId des Blueprints>/oauth2/v2.0/token` (die Doku zeigt nur den Pfad).
+- **Lebensdauer und Wiederverwendung von T1:** T1 wird je Abruf des Agent-Tokens neu geholt (kein
+  eigener Cache); undokumentiert, ob T1 wiederverwendet werden darf.
+- **Claims im Agent-Token:** ob `xms_act_fct`, `xms_sub_fct`, `xms_par_app_azp` ohne optionale
+  Claims im Token stehen. SymphonAI **autorisiert nicht** über diese Claims, sondern über die
+  Positivliste (`azp`) – fehlen sie, fehlt nur die Attribution des Blueprints.
+- **Agent-OBO:** Annahme eines Nutzer-Tokens mit `aud` = Blueprint, Verhalten bei fehlenden
+  vererbbaren Rechten (`consent_required` vs. `invalid_grant`), Claims-Challenges.
+- **Agent-User** (`xms_sub_fct` ∋ 13) als Nutzer im `mode: obo` – der Agent-User-Flow selbst ist
+  nicht im Umfang.
+- Zweiter OBO-Hop über `entra-obo` mit einem Agent-Token als Assertion (K6, weiterhin offen).
+
+### 9.10 Checkliste: Abnahme gegen den eigenen Tenant (Betreiber)
+
+1. Blueprint mit FIC (Managed Identity) bzw. Zertifikat, zwei Agent-Identitäten A und B, Ziel-API
+   mit App-Rolle für A; Startkonfiguration wie §9.3; Instanz neu starten.
+2. A holt ein App-Token für die Gateway-App; `azp`, `idtyp=app`, `xms_act_fct`, `xms_par_app_azp`
+   prüfen und dokumentieren.
+3. `tools/call` über `/mcp` → in den Entra-Anmeldeprotokollen erscheinen T1 (Blueprint, `fmi_path`
+   = A) und die Anmeldung **als** A; der MCP-Server sieht ein Token mit `azp`/`appid` = A und den
+   App-Rollen von A.
+4. Zweiter Aufruf → `aigw_mcp_auth_token_requests_total{method="entra-agent-id",outcome=
+   "cache_hit"}` steigt, kein neuer Abruf.
+5. B (nicht in `agents`) → Tool-Ergebnis `agent_not_allowed`, kein Token-Abruf.
+6. Blueprint aus `mcp.auth.agent_blueprints` entfernen, neu starten → `agent_blueprint_not_allowed`.
+7. `mode: obo`: Client holt für eine Person ein Token mit `aud` = Blueprint (Scope des Blueprints);
+   `tools/call` → MCP-Server sieht die Person als Subjekt und A als Akteur. Ohne vererbbare
+   Rechte: Fehlercode notieren.
+8. Mit Laufkennung (`x-aigw-run`) einen abgelehnten Aufruf auslösen → Zeitleiste zeigt
+   `mcp.authorization_required` mit Agent.
+9. Ergebnisse (insbesondere zu §9.9) an das Projekt melden.

@@ -209,6 +209,7 @@ impl Runtime {
             runs: None,
             mcp_guard: None,
             mcp_gateway: None,
+            mcp_connections: None,
             startup: None,
             #[cfg(feature = "wasm")]
             wasm: None,

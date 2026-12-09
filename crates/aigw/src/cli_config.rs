@@ -212,6 +212,7 @@ fn options(
         // AIGW-154: Token-Ziele der Gateway-Identität (E47).
         mcp_token_targets: cfg.mcp.auth.token_targets.clone(),
         mcp_allow_dynamic_registration: cfg.mcp.auth.allow_dynamic_registration,
+        mcp_agent_blueprints: cfg.mcp.auth.agent_blueprints.clone(),
         ..ApplyOptions::default()
     })
 }

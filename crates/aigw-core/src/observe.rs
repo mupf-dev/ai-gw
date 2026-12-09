@@ -492,16 +492,22 @@ pub struct McpCall {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpCallAuth {
     /// Verfahren (`static`, `oauth2-client-credentials`, `entra-managed-identity`,
-    /// `entra-obo`, `none`).
+    /// `entra-obo`, `oauth2-user`, `user-token`, `entra-agent-id`, `none`).
     pub method: String,
     /// Profil (falls über ein Profil gewählt).
     pub profile: Option<String>,
     /// Bindung (falls über eine Bindung gewählt).
     pub binding: Option<String>,
-    /// Art der Upstream-Identität: `shared` (geteilt) oder `obo` (Nutzer per OBO).
+    /// Art der Upstream-Identität: `shared` (geteilt), `obo` (Nutzer per OBO), `user`
+    /// (gespeicherte Verbindung) oder `agent` (Entra Agent ID, AIGW-157).
     pub identity: &'static str,
     /// Wirksamer Nutzer (Name, falls bekannt; nur für `admin`/`auditor` sichtbar).
     pub user: Option<String>,
+    /// Agent-Identität des Aufrufers (`<aussteller>/<kennung>`, AIGW-157) – auch bei geteilten
+    /// Verfahren (Attribution).
+    pub agent: Option<String>,
+    /// Agent-Identität, als die das Gateway beim Upstream handelte (`entra-agent-id`, App-ID).
+    pub acting_agent: Option<String>,
 }
 
 impl RequestRecord {

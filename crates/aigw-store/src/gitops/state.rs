@@ -388,7 +388,9 @@ impl ScopeSet {
             ScopeLevel::Organization => self.organization.as_deref() == Some(t),
             ScopeLevel::Team => self.teams.contains(t),
             ScopeLevel::ApiKey => self.keys.contains(t),
-            ScopeLevel::Global | ScopeLevel::ModelGroup => false,
+            // AIGW-157: Ebene `agent` nur mit globalem Recht (die Zuordnung Identität → Key
+            // kennt der eingeschränkte Bereich nicht).
+            ScopeLevel::Global | ScopeLevel::ModelGroup | ScopeLevel::Agent => false,
         }
     }
 

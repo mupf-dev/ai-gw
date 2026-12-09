@@ -995,6 +995,9 @@ pub enum ScopeLevel {
     ApiKey,
     /// Modellgruppe.
     ModelGroup,
+    /// Workload-/Agent-Identität `<aussteller>/<kennung>` aus `ApiKey.spec.workloadIdentities`
+    /// (AIGW-157, Konzept 20 K3) – nur bei `McpGrant` und `McpCredentialBinding`.
+    Agent,
 }
 
 impl ScopeLevel {
@@ -1006,6 +1009,7 @@ impl ScopeLevel {
             Self::Team => "team",
             Self::ApiKey => "api-key",
             Self::ModelGroup => "model-group",
+            Self::Agent => "agent",
         }
     }
 
@@ -1017,6 +1021,7 @@ impl ScopeLevel {
             "team" => Self::Team,
             "api-key" => Self::ApiKey,
             "model-group" => Self::ModelGroup,
+            "agent" => Self::Agent,
             _ => return None,
         })
     }
@@ -1261,6 +1266,9 @@ impl TryFrom<RawPluginBindingSpec> for PluginBindingSpec {
 impl PluginBindingSpec {
     /// Prüft das MCP-Ziel (AIGW-134): gültige Muster, nicht auf Ebene `model-group`.
     pub fn check_mcp(&self) -> Result<(), String> {
+        if self.scope.level == ScopeLevel::Agent {
+            return Err("scope: Ebene `agent` gibt es nur bei MCP-Freigaben und -Bindungen".into());
+        }
         let Some(m) = &self.mcp else {
             return Ok(());
         };

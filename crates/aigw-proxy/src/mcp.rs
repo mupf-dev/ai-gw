@@ -256,8 +256,10 @@ fn authenticate(
         .snapshot
         .clone()
         .unwrap_or_else(|| Arc::new(Snapshot::default()));
+    // AIGW-157: Freigaben der Ebene `agent` für die anmeldende Workload-/Agent-Identität.
+    let agent = auth.workload.as_deref().map(|w| w.key().target());
     let access = match &auth.key {
-        Some(k) => Access::for_key(&snap, k),
+        Some(k) => Access::for_key_agent(&snap, k, agent.as_deref()),
         // Ohne Schlüsselprüfung (AllowAll, Tests): alle Server des Snapshots.
         None => Access::all(&snap),
     };
@@ -541,7 +543,10 @@ async fn post(
 const CLAIMS_CHALLENGE: &str = "claims_challenge";
 
 /// Codes nutzergebundener Anmeldefehler, die `tools/call` als Tool-Ergebnis meldet.
-const USER_AUTH_CODES: [&str; 7] = [
+const USER_AUTH_CODES: [&str; 10] = [
+    "agent_token_required",
+    "agent_not_allowed",
+    "agent_app_token_required",
     "obo_token_required",
     "obo_audience_mismatch",
     "user_required",
@@ -616,6 +621,37 @@ fn user_auth_result(err: &RpcError, server: &str, claims_as_tool_error: bool) ->
         "isError": true,
         "_meta": {"aigw": meta},
     }))
+}
+
+/// Lauf-Ereignis `mcp.authorization_required` (Konzept 20 §15, AIGW-157): Code, Verfahren,
+/// Profil und Agent-Identität – nie Tokens, Claims oder Links mit Nutzerbezug. Nur mit
+/// Laufkennung.
+fn note_auth_required(
+    st: &McpState,
+    caller: &Caller,
+    server: &str,
+    tool: &str,
+    err: &RpcError,
+    auth: Option<&aigw_mcp::AuthChoice>,
+    request_id: &str,
+) {
+    let (Some(runs), Some(run)) = (&st.proxy.runs, &caller.run) else {
+        return;
+    };
+    let mut data = json!({"code": err.kind().unwrap_or("auth_required")});
+    if let Some(a) = caller.view.caller.as_ref().and_then(|c| c.agent.clone()) {
+        data["agent"] = Value::String(a);
+    }
+    if let Some(a) = auth {
+        data["method"] = Value::String(a.method.to_owned());
+        if let Some(p) = &a.profile {
+            data["profile"] = Value::String(p.clone());
+        }
+        if let Some(x) = &a.acting_agent {
+            data["actingAgent"] = Value::String(x.clone());
+        }
+    }
+    runs.note_authorization_required(run, server, tool, request_id, data);
 }
 
 /// Antwort auf einen nutzergebundenen Anmeldefehler im `tools/call` (vor der Ausführung):
@@ -760,6 +796,7 @@ async fn tool_call(
             if let Some(server) = e.server.as_deref() {
                 rec.set_mcp(server, &e.tool, McpOutcome::AuthRequired);
                 if let Some(res) = user_auth_reply(st, &mut rec, &id, &e.error, server) {
+                    note_auth_required(st, &caller, server, &e.tool, &e.error, None, &rid.0);
                     return res;
                 }
             }
@@ -851,6 +888,15 @@ async fn tool_call(
     {
         let err = e.to_rpc(&target.server);
         if let Some(res) = user_auth_reply(st, &mut rec, &id, &err, &target.server) {
+            note_auth_required(
+                st,
+                &caller,
+                &target.server,
+                &target.tool,
+                &err,
+                Some(&target.auth),
+                &rid.0,
+            );
             return res;
         }
         let (o, status, kind) = match &e {

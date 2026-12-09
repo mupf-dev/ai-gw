@@ -92,6 +92,8 @@ pub(crate) fn request_span_op(
         aigw.guardrail_hits = Empty,
         aigw.run_id = Empty,
         aigw.mcp.auth.method = Empty,
+        aigw.mcp.auth.identity = Empty,
+        aigw.mcp.auth.agent = Empty,
     )
 }
 

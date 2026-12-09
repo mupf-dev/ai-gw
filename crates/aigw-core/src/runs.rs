@@ -538,6 +538,10 @@ pub enum RunEventKind {
     /// Mögliche Prompt-Injection in einem Tool-Ergebnis erkannt (AIGW-134; nur Signal:
     /// Signale, Wirkung, Einstufung – nie Inhalte).
     InjectionSignal,
+    /// Tool-Aufruf ohne Upstream-Anmeldung (Konzept 20 §15, AIGW-157): Code
+    /// (`authorization_required`, `obo_token_required`, `agent_not_allowed` …), Verfahren,
+    /// Profil, Agent – nie Tokens. Bezeichner `mcp.authorization_required`.
+    AuthorizationRequired,
 }
 
 impl RunEventKind {
@@ -555,6 +559,7 @@ impl RunEventKind {
             Self::ApprovalDecided => "approval-decided",
             Self::ApprovalExecuted => "approval-executed",
             Self::InjectionSignal => "injection-signal",
+            Self::AuthorizationRequired => "mcp.authorization_required",
         }
     }
 
@@ -572,6 +577,7 @@ impl RunEventKind {
             "approval-decided" => Self::ApprovalDecided,
             "approval-executed" => Self::ApprovalExecuted,
             "injection-signal" => Self::InjectionSignal,
+            "mcp.authorization_required" => Self::AuthorizationRequired,
             _ => return None,
         })
     }

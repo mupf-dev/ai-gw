@@ -489,9 +489,9 @@ pub struct EgressPolicySpec {
 impl EgressPolicySpec {
     /// Prüft Ebene und Muster.
     pub fn check(&self) -> Result<(), String> {
-        if self.scope.level == ScopeLevel::ModelGroup {
+        if matches!(self.scope.level, ScopeLevel::ModelGroup | ScopeLevel::Agent) {
             return Err(
-                "scope.level: `global`, `organization`, `team` oder `api-key` (nicht `model-group`)"
+                "scope.level: `global`, `organization`, `team` oder `api-key` (nicht `model-group`/`agent`)"
                     .into(),
             );
         }
@@ -540,7 +540,7 @@ impl EgressPolicyIndex {
                 ScopeLevel::Organization => idx.organizations.entry(target).or_default(),
                 ScopeLevel::Team => idx.teams.entry(target).or_default(),
                 ScopeLevel::ApiKey => idx.keys.entry(target).or_default(),
-                ScopeLevel::ModelGroup => continue,
+                ScopeLevel::ModelGroup | ScopeLevel::Agent => continue,
             };
             list.allow.extend(p.allow.iter().map(|s| norm(s)));
             list.deny.extend(p.deny.iter().map(|s| norm(s)));

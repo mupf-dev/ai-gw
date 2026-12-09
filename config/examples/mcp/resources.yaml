@@ -138,3 +138,79 @@ metadata: {name: acme-github-user}
 spec:
   server: github-user
   subject: {level: organization, target: acme}
+---
+# AIGW-157: Agenten mit Microsoft Entra Agent ID (Rezept in docs/betrieb/mcp-anmeldung.md §9.7).
+# SymphonAI hält das Credential des Agent Identity Blueprints (Managed Identity als Federated
+# Identity Credential; dafür upstream.entra.ambient_identity: true) und holt Tokens als Agent.
+# Benötigt AIGW_SECRET_SERVICEDESK_MCP_TOKEN (geteiltes Geheimnis für Aufrufe ohne Agent).
+apiVersion: aigw/v1alpha1
+kind: Secret
+metadata: {name: servicedesk-mcp}
+spec:
+  data:
+    value: {valueFrom: {env: AIGW_SECRET_SERVICEDESK_MCP_TOKEN}}
+---
+apiVersion: aigw/v1alpha1
+kind: McpServer
+metadata: {name: servicedesk}
+spec:
+  url: https://servicedesk-mcp.example.org/mcp
+  auth:                                   # Profil "default": ohne Agent (API-Key)
+    method: static
+    secret: {name: servicedesk-mcp}
+  authProfiles:
+    agent-app:                            # autonomer Agent mit eigenen App-Rechten
+      method: entra-agent-id
+      mode: app
+      issuer: entra-prod                  # auth.jwt.issuers in aigw.yaml
+      blueprint:
+        credential: federatedManagedIdentity
+        tenantId: 72f988bf-86f1-41af-91ab-2d7cd011db47
+        clientId: 9d4e1b7a-2c6f-4a8e-b3d1-5f0a7c9e2b64
+        managedIdentityClientId: e2a5c8f1-7b3d-4e9a-8c6f-1d4b7a0e3c95
+      agents: [7c1e2a90-4b6d-4f0e-9a3c-2d5e8f1b6a47]
+      scopes: [api://servicedesk-mcp/.default]
+    agent-obo:                            # Agent im Auftrag des Nutzers (Token mit aud = Blueprint)
+      method: entra-agent-id
+      mode: obo
+      issuer: entra-prod
+      blueprint:
+        credential: federatedManagedIdentity
+        tenantId: 72f988bf-86f1-41af-91ab-2d7cd011db47
+        clientId: 9d4e1b7a-2c6f-4a8e-b3d1-5f0a7c9e2b64
+        managedIdentityClientId: e2a5c8f1-7b3d-4e9a-8c6f-1d4b7a0e3c95
+      agents: [3f9b0c12-8e4a-4d7b-b1c5-6a2e9d0f4c83]
+      scopes: [api://servicedesk-mcp/Tickets.ReadWrite]
+---
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: platform-servicedesk}
+spec:
+  server: servicedesk
+  subject: {level: team, target: platform}
+---
+# Ebene agent: schränkt den Key für genau diese Agent-Identität ein (Ziel <aussteller>/<kennung>
+# aus ApiKey.spec.workloadIdentities).
+apiVersion: aigw/v1alpha1
+kind: McpGrant
+metadata: {name: ticket-agent-servicedesk}
+spec:
+  server: servicedesk
+  subject: {level: agent, target: entra-prod/7c1e2a90-4b6d-4f0e-9a3c-2d5e8f1b6a47}
+  tools: ["get_*", "search_*", "create_ticket"]
+---
+apiVersion: aigw/v1alpha1
+kind: McpCredentialBinding
+metadata: {name: servicedesk-ticket-agent}
+spec:
+  server: servicedesk
+  subject: {level: agent, target: entra-prod/7c1e2a90-4b6d-4f0e-9a3c-2d5e8f1b6a47}
+  profile: agent-app
+---
+apiVersion: aigw/v1alpha1
+kind: McpCredentialBinding
+metadata: {name: servicedesk-mail-agent}
+spec:
+  server: servicedesk
+  subject: {level: agent, target: entra-prod/3f9b0c12-8e4a-4d7b-b1c5-6a2e9d0f4c83}
+  profile: agent-obo

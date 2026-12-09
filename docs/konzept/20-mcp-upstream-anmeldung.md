@@ -11,7 +11,9 @@ Stufe 3 (`entra-obo`, wirksamer Nutzer, Sessions und Verbindungen je Nutzer, ohn
 AIGW-156 – Details und Abweichungen in §16 („Umsetzung Stufe 1/2/3“). Stufe 4 (`oauth2-user`,
 `user-token`, Token-Speicher, Self-Service, Migration 0024) mit AIGW-155 – Details und Abweichungen
 in §17; nur gegen Mock-Authorization-Server geprüft. Stufe 3 ist **nur gegen
-Mock-IdP geprüft**, nicht gegen einen echten Entra-Tenant (§16, „Umsetzung Stufe 3“). Betrieb:
+Mock-IdP geprüft**, nicht gegen einen echten Entra-Tenant (§16, „Umsetzung Stufe 3“). Stufe 5
+(`entra-agent-id`, Ebene `agent`, Attribution, Migration 0025) mit AIGW-157 – Details,
+Recherche-Stand und Abweichungen in §18; ebenfalls nur gegen Mock-Entra geprüft. Betrieb:
 [docs/betrieb/mcp-anmeldung.md](../betrieb/mcp-anmeldung.md).
 
 Es geht um zwei Fragen. Erstens: **Wer** darf einen Upstream-MCP-Server nutzen? Das regeln die
@@ -40,7 +42,7 @@ Grundsätze:
 Beim Abgleich der Aufgabe mit dem Ist-Stand (0.5.0), der MCP-Spezifikation und der
 Microsoft-Dokumentation sind folgende Punkte aufgefallen. Jeder Punkt nennt eine Empfehlung,
 und das Konzept folgt in den weiteren Abschnitten jeweils dieser Empfehlung. Punkte, die eine
-echte Entscheidung brauchen, stehen gesammelt in §18.
+echte Entscheidung brauchen, stehen gesammelt in §19.
 
 ### K1 – „Konsistent mit Modellfreigaben“ trägt nicht für Organisation und global
 
@@ -168,7 +170,7 @@ mit Tokens von Menschen, Agenten im Nutzerauftrag und Agent-Usern (`xms_sub_fct`
 Agent-Identität wird in Audit, Request-Log und Lauf mitgeführt.
 
 **Offen bleibt** (nicht dokumentiert): ob Entra ein Agent-OBO-Token als `assertion` im zweiten
-OBO-Hop annimmt. Das muss vor Stufe 5 gegen einen echten Tenant geprüft werden (§18, F3). Nur
+OBO-Hop annimmt. Das muss vor Stufe 5 gegen einen echten Tenant geprüft werden (§19, F3). Nur
 wenn das Gateway Agent-Host ist (a1), kann es zusätzlich den Agent-OBO-Weg von Microsoft gehen.
 Dann trägt das Upstream-Token den Agenten als Akteur statt des Gateways.
 
@@ -183,7 +185,7 @@ Upstream-Session je Identität, wirksamer Nutzer, Fehler mit Claims-Challenge.
 **Empfehlung (E48):** Stufe 3 wird **`entra-obo`**, Stufe 4 wird **`oauth2-user` +
 `user-token`**. Der Rückfall „Key ohne Entra-Token → gespeicherter `oauth2-user`-Zugang“ kommt
 damit in Stufe 4. Wer M365/Graph zuerst braucht, profitiert davon. Wer GitHub/Atlassian zuerst
-braucht, behält die Reihenfolge der Aufgabe (§18, F2).
+braucht, behält die Reihenfolge der Aufgabe (§19, F2).
 
 ### K8 – Managed Identity mit beliebigem Scope widerspricht AIGW-82/90
 
@@ -330,7 +332,7 @@ kind: McpGrant
 metadata: {name: everyone-docs}
 spec:
   server: docs
-  subject: {level: global}                       # global | organization | team | api-key (| agent, Stufe 5)
+  subject: {level: global}                       # global | organization | team | api-key | agent (Stufe 5)
   mode: allow                                    # allow (Standard) | limit
   tools: ["search_*", "get_*"]                   # leer = alle; "!muster" schließt aus
   requireRun: false
@@ -697,7 +699,7 @@ Möglich sind `clientSecret`, `clientCertificate` (wie AIGW-82/94), `workloadIde
 Laut Doku geht das nur mit benutzerzugewiesener MI, im selben Tenant (oder mit Multi-Tenant-App,
 die im Ziel-Tenant provisioniert ist) und mit höchstens 20 FICs ([FIC mit MI][fic-mi]). Für OBO
 ist die Kombination nur indirekt dokumentiert (allgemeine `client_assertion`-Regel, explizit nur
-in den Agent-ID-Flows). Sie ist darum als „zu verifizieren“ markiert (§18, F3).
+in den Agent-ID-Flows). Sie ist darum als „zu verifizieren“ markiert (§19, F3).
 
 ### 7.4 `entra-agent-id`
 
@@ -848,7 +850,7 @@ Je Stufe gibt es eine eigene Migration in beiden Dialekten:
 | 2 | 0023 | `mcp_server.auth`, `auth_profiles`; `mcp_credential_binding` |
 | 3 (OBO) | – | keine (RAM) |
 | 4 | 0024 | `mcp_user_token`, `mcp_oauth_state`, `mcp_oauth_client` |
-| 5 | – | keine (Ebene `agent` nutzt `subject_text` aus 0023) |
+| 5 | 0025 | `mcp_grant.subject_text` für die Ebene `agent` (Bindungen nutzen `subject_text` aus 0023; Abweichung, §18) |
 
 ## 9. Sicherheitsbetrachtung
 
@@ -1220,7 +1222,8 @@ Admin-Sicht sowie die offenen Punkte aus Stufe 3 (Rückfall `oauth2-user` bei `e
   `admin.auth.oidc.self_service`. Admin-UI: Seite „Meine Verbindungen“, Formulare für beide
   Verfahren und den Rückfall, Reiter „Verbindungen“, Zustand der Verbindung in „Wirksam für …“.
 - **Abweichungen bzw. Präzisierungen:**
-  - Kapitelnummer: Die Umsetzung steht hier als §17, die offenen Fragen sind jetzt §18.
+  - Kapitelnummer: Die Umsetzung steht hier als §17, die offenen Fragen sind jetzt §18 (seit
+    Stufe 5 §19).
   - Rückfall von `entra-obo` (§6.2/§6.3): Er greift nur, wenn **kein** Eingangstoken vorliegt
     (Anmeldung per API-Key). Ein vorhandenes, aber nicht tauschbares Token (App-Token, anderer
     Aussteller, falsche `aud`) bleibt beim OBO-Fehler – so passen §6.3 Zeile 6 und Zeilen 2/3/8
@@ -1259,7 +1262,114 @@ Admin-Sicht sowie die offenen Punkte aus Stufe 3 (Rückfall `oauth2-user` bei `e
   `ui/e2e/tests/aigw155.spec.js`. Nicht gegen echte Anbieter (GitHub, Atlassian, Slack, Entra als
   Authorization Server für `oauth2-user`) und nicht mit CIMD bei einem echten Authorization Server.
 
-## 18. Offene Fragen an den User
+## 18. Umsetzung Stufe 5 (AIGW-157)
+
+Umgesetzt sind die Ebene `agent` für Freigaben und Bindungen, das Verfahren `entra-agent-id`
+(Gateway als Agent-Host, `mode: app | obo`), die Agent-Attribution sowie zwei Folgetickets aus
+Stufe 4. Betrieb: [mcp-anmeldung.md §9](../betrieb/mcp-anmeldung.md).
+
+**Recherche (Microsoft Learn, abgerufen am 09.12.2026):**
+
+- Agent ID ist **allgemein verfügbar**; in Preview sind u. a. Single-Instance-Blueprints, lokale
+  Agenten (Public Client mit PKCE) und CIMD ([What's new][agent-new]).
+- **Blueprint** hält die einzigen Zugangsdaten (FIC mit Managed Identity empfohlen, Zertifikat,
+  Client-Secret nur zum Testen); **Agent-Identitäten haben keine Credentials** und sind immer
+  Single-Tenant; ein Blueprint kann nur die eigenen Kinder impersonieren
+  ([Agent identities][agent-ids], [Blueprint][agent-bp], [Blueprint anlegen][agent-bp-create]).
+- **Autonom:** T1 = `client_credentials` mit `client_id` = Blueprint,
+  `scope=api://AzureADTokenExchange/.default`, `fmi_path` = App-ID der Agent-Identität und dem
+  Nachweis des Blueprints (dokumentiert nur mit MI-Token als `client_assertion`); danach
+  `client_credentials` mit `client_id` = Agent, `client_assertion_type=…jwt-bearer`,
+  `client_assertion` = T1, `scope=<ressource>/.default` ([autonomer Flow][agent-app]).
+- **Im Auftrag:** T1 wie oben, dann `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`,
+  `client_id` = Agent, `client_assertion` = T1, `assertion` = Token des Nutzers mit `aud` =
+  **Blueprint** (sonst `AADSTS50013`), `requested_token_use=on_behalf_of`, delegierte Scopes;
+  delegierte Rechte als vererbbare Berechtigungen am Blueprint ([Agent-OBO][agent-obo]).
+- **Claims:** `azp`/`appid` = Agent-Identität, `idtyp` `app`/`user`, `xms_act_fct`/`xms_sub_fct`/
+  `xms_tnt_fct` (mehrwertig; `11` = Agent-Identität, `13` = Agent-User), `xms_par_app_azp` =
+  Blueprint (nur Audit, nicht zur Autorisierung empfohlen); `idtyp` allein unterscheidet Mensch und
+  Agent-User nicht ([Token-Claims][agent-claims], [Tokens prüfen][agent-validate]).
+- Microsoft **empfiehlt** die eigenen SDKs (Microsoft.Identity.Web, Auth-Sidecar) statt eigener
+  Protokollaufrufe; für den Agent-User-Flow heißt es „Don't implement the token exchange directly“
+  ([Protokolle][agent-protocols], [Agent-User-Flow][agent-user]).
+- **Nicht dokumentiert:** Host/Tenant des Token-Endpunkts (nur der Pfad), T1 mit Secret bzw.
+  Zertifikat als konkrete Parameter, Lebensdauer und Wiederverwendung von T1, ob die
+  `xms_*`-Claims ohne optionale Claims im Token stehen.
+
+**Umsetzung:**
+
+- **Typen und Prüfung:** `ScopeLevel::Agent` (Ziel `<aussteller>/<kennung>`, normalisiert wie
+  `WorkloadKey`, GUIDs klein; Prüfung `WorkloadKey::parse_target`), `McpAuth::EntraAgentId`
+  (`mode`, `blueprint` wie `entra`, `agents`, `scopes`, `issuer`, optional `audiences`, `header`,
+  `scheme`, `assignableTo`), Prüfung in `aigw_core::mcp_auth` (Admin-API und GitOps gleich):
+  `blueprint.clientId` Pflicht, `agents` 1–100 ohne Doppelte, `app` genau ein `…/.default`-Scope
+  ohne `audiences`, `obo` 1–32 Scopes, nie `offline_access`/`openid`, alle Scopes in
+  `mcp.auth.token_targets` (E47) und Blueprint in `mcp.auth.agent_blueprints`
+  (`check_agent_blueprint`, auch zur Laufzeit).
+- **`aigw-oauth`:** `EntraFetcher::agent_identity` (Grant `agentIdentity`): T1 über die
+  Token-Quelle des Blueprints (Secret, Zertifikat, Workload Identity, MI als FIC) mit `fmi_path`,
+  dann Client Credentials bzw. OBO als Agent mit T1 als `client_assertion`.
+- **Auflösung (§6.2):** Bindungen `agent > api-key > team > organization`; Freigaben `agent`
+  schränken ein (`Access::for_key_agent`). `entra-agent-id`: Aussteller, Positivliste (`azp`),
+  `app` verlangt `idtyp=app`, `obo` ein delegiertes Token mit `aud` aus `audiences` (Standard
+  Blueprint-ID und `api://<Blueprint-ID>`). Upstream-Identität `<profil>#agent:<id>` bzw.
+  `…/<tid>/<oid>`; Tokens nur im RAM (Cache je Profil und Agent bzw. je Assertion).
+- **Speicher:** Migration 0025 (`mcp_grant.subject_text`, CHECK, Index), Liste mit Filter
+  `?agent=` (Freigaben) bzw. `?target=` (Bindungen).
+- **Attribution:** `McpCallAuth.agent` (Agent des Aufrufers) und `acting_agent` (Agent, als der
+  das Gateway handelt) im Request-Log (`request_log.mcp_auth`), Art `agent`; OTel
+  `aigw.mcp.auth.identity` und `aigw.mcp.auth.agent`; Lauf-Ereignis `mcp.authorization_required`
+  mit Code, Verfahren, Profil, Agent; Metriken mit `method="entra-agent-id"`.
+- **Folgetickets aus Stufe 4:** Lauf-Ereignis `mcp.authorization_required` (für alle nutzer- und
+  agentgebundenen Anmeldefehler eines `tools/call` mit Laufkennung) und Gauge
+  `aigw_mcp_user_connections{server,status}` (Zählung aus der Datenbank alle 60 s).
+- **Admin-API/UI:** „Wirksam für …“ mit `?agent=` (muss am Key hängen, sonst `422`; Annahme eines
+  passenden Tokens), Antwort mit `agent` und `auth.actingAgent`; Formular für `entra-agent-id`,
+  Ebene `agent` in Freigabe- und Bindungsformular, Agent-Auswahl aus den `workloadIdentities` der
+  Keys.
+
+**Abweichungen bzw. Präzisierungen:**
+
+- **Migration 0025** statt „keine“ (§8.4): `mcp_grant` hatte im Gegensatz zu
+  `mcp_credential_binding` keine Spalte `subject_text`.
+- **YAML-Opt-in** als `mcp.auth.agent_blueprints[]` mit `client_id`, optional `modes` und
+  `agents` (Obergrenze). Das Konzept nannte nur „YAML-Opt-in“ ohne Schlüssel.
+- **Profilfelder:** zusätzlich `issuer` (wie `entra-obo`) und `audiences` (nur `obo`). Das
+  Gateway prüft die Zielgruppe vor dem Tausch (`obo_audience_mismatch`) statt nur auf
+  `AADSTS50013` zu warten.
+- **`mode: app` verlangt `idtyp=app`** (`agent_app_token_required`): Ein Agent im Auftrag eines
+  Nutzers bekäme sonst still die App-Rechte des Agenten (§6.2 Schritt 4, kein stiller Rückfall).
+  Neue Codes: `agent_token_required`, `agent_not_allowed`, `agent_app_token_required`
+  (`-32003`), `agent_blueprint_not_allowed` (`-32005`).
+- **Ebene `agent` für jede Workload-Identität**, nicht nur für Tokens mit `xms_act_fct` ∋ 11
+  (§6.1 nannte `agent: true`): Die Claims sind laut Doku nicht zur Autorisierung gedacht und
+  möglicherweise optional; Ziel ist der Eintrag in `workloadIdentities`.
+- **Agent-Freigaben schränken immer ein**, auch bei Keys ohne Team (§3.2 Schritt 3 nannte nur
+  Keys mit Team); `mode: limit` auf `agent` → `422`.
+- **Rechte:** Admin-API wie der Key, an dem die Identität hängt (nicht zugeordnet → `422`).
+  GitOps prüft nur die Form; eingeschränkte GitOps-Rollen dürfen `agent` nicht schreiben. Listen
+  eingeschränkter Rollen enthalten Objekte der Ebene `agent` nicht (der Bereich ergibt sich erst
+  aus den `workloadIdentities` der Keys; SQL-Filter je Dialekt ist ein Folgeticket); Abruf per Name
+  und Schreiben gehen.
+- **Kein Fremdschlüssel:** Entfernte Identitäten bzw. Keys lassen Freigaben und Bindungen der Ebene
+  `agent` wirkungslos zurück (kein Kaskadenlöschen).
+- **T1 ohne eigenen Cache:** T1 wird je Abruf des Agent-Tokens neu geholt; das Agent-Token selbst
+  ist gecacht (undokumentiert, ob T1 wiederverwendet werden darf).
+- **Lauf-Ereignis** heißt wie im Konzept `mcp.authorization_required` (die übrigen Arten sind
+  kebab-case); der Filter `kind=` der Zeitleiste erlaubt dafür zusätzlich `.` und `_`.
+- **Metriken ohne Agent-Label** (§15, Kardinalität); der Agent steht in Request-Log, OTel und Lauf.
+- **Nicht umgesetzt:** URL-Elicitation (Protokoll `2026-07-28`, eigenes Ticket), eingebautes
+  Werkzeug `aigw__connections`, Agent-User-Flow (nur per SDK dokumentiert), SQL-Sichtbarkeit der
+  Ebene `agent` für eingeschränkte Rollen, Existenzprüfung des Agent-Ziels in GitOps.
+- **Nur gegen Mocks geprüft** (Entscheidung des Users, kein Tenant): Mock-Entra mit exakten
+  Formularparametern für T1, Agent-Token und Agent-OBO (`aigw-mcp/tests/upstream_agent_id.rs`),
+  HTTP über `/mcp` mit Test-Entra-Tokens (`aigw-proxy/tests/mcp_agent_id.rs`), Admin-API
+  (`aigw-admin/tests/mcp_api.rs`), Browser (`ui/e2e/tests/aigw157.spec.js`). Ungeprüft: T1 mit
+  Secret/Zertifikat, Token-Endpunkt-Host, Lebensdauer von T1, Vorhandensein der `xms_*`-Claims,
+  Agent-OBO bei realen Rechten, Agent-User als Nutzer, zweiter OBO-Hop über `entra-obo` (F3b).
+  Checkliste: [Betriebshandbuch §9.10](../betrieb/mcp-anmeldung.md).
+
+## 19. Offene Fragen an den User
 
 Priorisiert, nur echte Entscheidungen:
 
@@ -1302,6 +1412,8 @@ Abgerufen am 09.12.2026.
 - Agent ID: On-Behalf-Of-Flow: <https://learn.microsoft.com/en-us/entra/agent-id/agent-on-behalf-of-oauth-flow>
 - Agent ID: Agent-User-Flow: <https://learn.microsoft.com/en-us/entra/agent-id/agent-user-oauth-flow>
 - Agent ID: Token-Claims: <https://learn.microsoft.com/en-us/entra/agent-id/agent-token-claims>
+- Agent ID: Protokolle (SDK-Empfehlung): <https://learn.microsoft.com/en-us/entra/agent-id/agent-oauth-protocols>
+- Agent ID: Blueprint anlegen: <https://learn.microsoft.com/en-us/entra/agent-id/create-blueprint>
 - Agent-Tokens in einer Downstream-API prüfen: <https://learn.microsoft.com/en-us/entra/agent-id/how-to-validate-agent-tokens-downstream-api>
 - Neuerungen Agent ID (GA-Status): <https://learn.microsoft.com/en-us/entra/agent-id/whats-new-agent-id>
 - Conditional Access für Agenten: <https://learn.microsoft.com/en-us/entra/identity/conditional-access/agent-id>
@@ -1322,3 +1434,8 @@ Abgerufen am 09.12.2026.
 [agent-obo]: https://learn.microsoft.com/en-us/entra/agent-id/agent-on-behalf-of-oauth-flow
 [agent-user]: https://learn.microsoft.com/en-us/entra/agent-id/agent-user-oauth-flow
 [agent-claims]: https://learn.microsoft.com/en-us/entra/agent-id/agent-token-claims
+[agent-bp]: https://learn.microsoft.com/en-us/entra/agent-id/agent-blueprint
+[agent-bp-create]: https://learn.microsoft.com/en-us/entra/agent-id/create-blueprint
+[agent-new]: https://learn.microsoft.com/en-us/entra/agent-id/whats-new-agent-id
+[agent-validate]: https://learn.microsoft.com/en-us/entra/agent-id/how-to-validate-agent-tokens-downstream-api
+[agent-protocols]: https://learn.microsoft.com/en-us/entra/agent-id/agent-oauth-protocols

@@ -1122,6 +1122,9 @@ pub struct McpAuthConfig {
     /// Dynamic Client Registration (RFC 7591) für `oauth2-user` erlauben (`client.registration:
     /// dcr`, AIGW-155). Nur per YAML/Umgebung (K15).
     pub allow_dynamic_registration: bool,
+    /// Agent Identity Blueprints, deren Credential das Gateway halten darf (`entra-agent-id`,
+    /// Gateway als Agent-Host; E44, AIGW-157). Nur per YAML/Umgebung; leer = Verfahren aus.
+    pub agent_blueprints: Vec<McpAgentBlueprint>,
 }
 
 impl Default for McpAuthConfig {
@@ -1136,7 +1139,35 @@ impl Default for McpAuthConfig {
             public_base_url: None,
             state_ttl_secs: 600,
             allow_dynamic_registration: false,
+            agent_blueprints: Vec::new(),
         }
+    }
+}
+
+/// Eintrag in `mcp.auth.agent_blueprints` (AIGW-157): YAML-Opt-in für `entra-agent-id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpAgentBlueprint {
+    /// App-ID (Client-ID) des Agent Identity Blueprints.
+    pub client_id: String,
+    /// Erlaubte Modi (`app`, `obo`); leer = beide.
+    #[serde(default)]
+    pub modes: Vec<crate::resource::McpAgentMode>,
+    /// Obergrenze der Agent-Identitäten (App-IDs), die Profile nennen dürfen; leer = jede
+    /// Agent-Identität des Blueprints.
+    #[serde(default)]
+    pub agents: Vec<String>,
+}
+
+impl McpAgentBlueprint {
+    /// Ist der Modus freigegeben?
+    pub fn allows_mode(&self, mode: crate::resource::McpAgentMode) -> bool {
+        self.modes.is_empty() || self.modes.contains(&mode)
+    }
+
+    /// Darf ein Profil die Agent-Identität `agent` nennen?
+    pub fn allows_agent(&self, agent: &str) -> bool {
+        self.agents.is_empty() || self.agents.iter().any(|a| a.eq_ignore_ascii_case(agent))
     }
 }
 
@@ -1188,6 +1219,26 @@ impl McpAuthConfig {
                      (z. B. https://gateway.example.org)"
                         .into(),
                 );
+            }
+        }
+        let id_ok = |s: &str| {
+            !s.is_empty()
+                && s.len() <= 256
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_')
+        };
+        let mut blueprints = std::collections::BTreeSet::new();
+        for (i, b) in self.agent_blueprints.iter().enumerate() {
+            if !id_ok(&b.client_id) || !blueprints.insert(b.client_id.to_ascii_lowercase()) {
+                return Err(format!(
+                    "mcp.auth.agent_blueprints[{i}].client_id: App-ID des Blueprints (GUID), \
+                     ohne Doppelte"
+                ));
+            }
+            if b.agents.len() > 1000 || b.agents.iter().any(|a| !id_ok(a)) {
+                return Err(format!(
+                    "mcp.auth.agent_blueprints[{i}].agents: höchstens 1000 App-IDs (GUID)"
+                ));
             }
         }
         for (i, t) in self.token_targets.iter().enumerate() {

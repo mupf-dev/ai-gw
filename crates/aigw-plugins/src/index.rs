@@ -57,6 +57,8 @@ fn level_rank(level: ScopeLevel) -> u8 {
         ScopeLevel::Team => 2,
         ScopeLevel::ApiKey => 3,
         ScopeLevel::ModelGroup => 4,
+        // Plugin-Bindungen kennen die Ebene `agent` nicht (Prüfung beim Schreiben).
+        ScopeLevel::Agent => 3,
     }
 }
 
@@ -195,7 +197,7 @@ impl PluginIndex {
                 ScopeLevel::Organization => org.is_some() && org == m.target.as_deref(),
                 ScopeLevel::Team => team.is_some() && team == m.target.as_deref(),
                 ScopeLevel::ApiKey => name.is_some() && name == m.target.as_deref(),
-                ScopeLevel::ModelGroup => false,
+                ScopeLevel::ModelGroup | ScopeLevel::Agent => false,
             };
             if want && m.servers.matches(&[server]) && m.tools.matches(&[full.as_str(), tool]) {
                 levels[usize::from(level_rank(m.built.level))].push(&m.built);

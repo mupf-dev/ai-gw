@@ -166,7 +166,7 @@ fn level_rank(l: ScopeLevel) -> u8 {
         ScopeLevel::Organization => 1,
         ScopeLevel::Team => 2,
         ScopeLevel::ModelGroup => 3,
-        ScopeLevel::ApiKey => 4,
+        ScopeLevel::ApiKey | ScopeLevel::Agent => 4,
     }
 }
 

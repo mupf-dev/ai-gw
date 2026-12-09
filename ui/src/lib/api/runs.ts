@@ -81,6 +81,8 @@ const KINDS: Record<string, KindStyle> = {
   'approval-requested': { label: 'Freigabe beantragt', tone: 'warning', group: 'approval' },
   'approval-decided': { label: 'Freigabe entschieden', tone: 'accent', group: 'approval' },
   'approval-executed': { label: 'Freigabe ausgeführt', tone: 'success', group: 'approval' },
+  // AIGW-157: Tool-Aufruf ohne Upstream-Anmeldung (Code, Verfahren, Agent – nie Tokens).
+  'mcp.authorization_required': { label: 'Anmeldung nötig', tone: 'warning', group: 'tool' },
 };
 export function kindStyle(kind: string): KindStyle {
   if (KINDS[kind]) return KINDS[kind];
@@ -92,7 +94,7 @@ export function kindStyle(kind: string): KindStyle {
 export const TRACE_FILTERS: { value: string; label: string; kinds: string }[] = [
   { value: '', label: 'Alle Ereignisse', kinds: '' },
   { value: 'llm', label: 'LLM-Aufrufe', kinds: 'llm' },
-  { value: 'tool', label: 'Tool-Aufrufe', kinds: 'tool-call,mcp,denied' },
+  { value: 'tool', label: 'Tool-Aufrufe', kinds: 'tool-call,mcp,denied,mcp.authorization_required' },
   { value: 'policy', label: 'Ablehnungen', kinds: 'denied' },
   { value: 'state', label: 'Zustand & Sperre', kinds: 'issued,tainted,sensitive,revoked' },
   { value: 'egress', label: 'Egress', kinds: 'egress' },

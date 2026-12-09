@@ -4,7 +4,7 @@
 // Unit-Tests der Anmeldeprofile (AIGW-154): Formular ↔ McpAuth, Felderhalt, Prüfungen. Aufruf: `pnpm run test:unit`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { authSummary, blankAuthForm, checkAuthForm, fromAuthForm, parseScopes, toAuthForm } from '../../src/lib/mcpAuth.ts';
+import { authSummary, blankAuthForm, checkAuthForm, fromAuthForm, isAgentTarget, parseScopes, toAuthForm } from '../../src/lib/mcpAuth.ts';
 
 test('static: Rundreise und Felderhalt unbekannter Felder', () => {
   const base = { method: 'static', secret: { name: 'pat', field: 'token' }, header: 'x-api-key', assignableTo: [{ level: 'team', target: 'platform' }], zukunft: 1 };
@@ -149,4 +149,60 @@ test('AIGW-155: user-token und Rückfall von entra-obo', () => {
   // `fallback: none` bleibt erhalten.
   const none = { ...obo, fallback: 'none' };
   assert.equal(fromAuthForm(toAuthForm(none), none, false)?.fallback, 'none');
+});
+
+test('AIGW-157: entra-agent-id – Rundreise, Modus, Prüfungen', () => {
+  const app = {
+    method: 'entra-agent-id',
+    mode: 'app',
+    issuer: 'entra-prod',
+    blueprint: { credential: 'federatedManagedIdentity', tenantId: 't', clientId: 'bp', managedIdentityClientId: 'mi' },
+    agents: ['aaaa-1', 'bbbb-2'],
+    scopes: ['api://desk/.default'],
+    zukunft: true,
+  };
+  const f = toAuthForm(app);
+  assert.equal(f.agentMode, 'app');
+  assert.equal(f.agents, 'aaaa-1\nbbbb-2');
+  assert.equal(f.entraClientId, 'bp');
+  assert.deepEqual(fromAuthForm(f, app, false), app, 'Felderhalt');
+  assert.deepEqual(checkAuthForm(f, false), {});
+  assert.equal(authSummary(app), 'Entra Agent ID · autonom · 2 Agenten');
+  // app: genau ein /.default-Scope; obo: delegierte Scopes, audiences nur bei obo.
+  assert.ok(checkAuthForm({ ...f, scopes: 'api://desk/Read' }, false).scopes);
+  assert.ok(checkAuthForm({ ...f, agents: '' }, false).agents);
+  assert.ok(checkAuthForm({ ...f, oboIssuer: '' }, false).oboIssuer);
+  assert.ok(checkAuthForm({ ...f, entraClientId: '' }, false).entraClientId);
+  f.agentMode = 'obo';
+  f.scopes = 'api://desk/Tickets.Read';
+  f.oboAudiences = 'bp';
+  const obo = fromAuthForm(f, app, false);
+  assert.equal(obo?.mode, 'obo');
+  assert.deepEqual(obo?.audiences, ['bp']);
+  assert.deepEqual(checkAuthForm(f, false), {});
+  assert.ok(checkAuthForm({ ...f, scopes: 'offline_access' }, false).scopes);
+  f.agentMode = 'app';
+  assert.equal(fromAuthForm(f, obo, false)?.audiences, undefined);
+  // Neues Profil mit Client-Secret des Blueprints.
+  const n = { ...blankAuthForm('entra-agent-id'), oboIssuer: 'entra-prod', tenantId: 't', entraClientId: 'bp', entraSecret: 'bp-secret', agents: 'aaaa-1', scopes: 'api://desk/.default' };
+  assert.deepEqual(fromAuthForm(n, null, false), {
+    method: 'entra-agent-id',
+    mode: 'app',
+    scopes: ['api://desk/.default'],
+    issuer: 'entra-prod',
+    agents: ['aaaa-1'],
+    blueprint: { credential: 'clientSecret', tenantId: 't', clientId: 'bp', secret: { name: 'bp-secret' } },
+  });
+});
+
+test('AIGW-157: Ebene agent in assignableTo', () => {
+  assert.ok(isAgentTarget('entra-prod/aaaa1111-0000-0000-0000-000000000001'));
+  assert.ok(!isAgentTarget('entra-prod/AAAA1111-0000-0000-0000-000000000001'), 'GUID klein');
+  assert.ok(!isAgentTarget('ohne-schraegstrich'));
+  assert.ok(!isAgentTarget('Entra/x'));
+  assert.deepEqual(parseScopes('agent:entra-prod/aaaa1111-0000-0000-0000-000000000001\nteam:platform'), [
+    { level: 'agent', target: 'entra-prod/aaaa1111-0000-0000-0000-000000000001' },
+    { level: 'team', target: 'platform' },
+  ]);
+  assert.equal(parseScopes('agent:kaputt'), null);
 });

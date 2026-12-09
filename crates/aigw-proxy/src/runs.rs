@@ -902,6 +902,25 @@ impl RunService {
         self.push(Some(run.id()), |c| c.tool_calls += 1, Some(ev));
     }
 
+    /// Tool-Aufruf ohne Upstream-Anmeldung (Konzept 20 §15, AIGW-157): Lauf-Ereignis
+    /// `mcp.authorization_required` mit Code, Verfahren, Profil und Agent (nie Tokens), damit
+    /// die Zeitleiste zeigt, warum ein Tool nicht lief.
+    pub fn note_authorization_required(
+        &self,
+        run: &RunCtx,
+        server: &str,
+        tool: &str,
+        request_id: &str,
+        data: serde_json::Value,
+    ) {
+        let mut ev = RunEvent::new(run.id(), RunEventKind::AuthorizationRequired, now_ms());
+        ev.server = Some(server.to_owned());
+        ev.tool = Some(tool.to_owned());
+        ev.request_id = Some(request_id.to_owned());
+        ev.data = Some(data);
+        self.push(Some(run.id()), |_| {}, Some(ev));
+    }
+
     /// Ablehnung: Log, Metrik, Webhook, Lauf-Ereignis `denied`.
     pub fn note_denial(&self, run: Option<&RunCtx>, denial: &RunDenial) {
         let m = &self.metrics;

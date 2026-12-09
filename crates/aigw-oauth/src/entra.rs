@@ -13,6 +13,7 @@
 //! | `workloadIdentity` | Client Credentials mit föderiertem Token aus `AZURE_FEDERATED_TOKEN_FILE` |
 //! | `managedIdentity` | IMDS, App Service (`IDENTITY_ENDPOINT` + `IDENTITY_HEADER`) bzw. Azure Arc |
 //! | `federatedManagedIdentity` (nur MCP) | Client Credentials der App-Registrierung; `client_assertion` = Token der benutzerzugewiesenen Managed Identity für `api://AzureADTokenExchange` |
+//! | `agentIdentity` (nur MCP, AIGW-157) | Microsoft Entra Agent ID: erst Blueprint-Token T1 (`client_credentials`, `scope=api://AzureADTokenExchange/.default`, `fmi_path=<Agent-Identität>`), dann als Agent-Identität mit T1 als `client_assertion` (`client_credentials` bzw. OBO) |
 //!
 //! Workload/Managed Identity nutzen die Identität des Gateway-Prozesses und sind nur mit
 //! `upstream.entra.ambient_identity` freigegeben ([`set_ambient_identity`]). Alle Abrufe laufen
@@ -367,6 +368,10 @@ enum Grant {
     /// Client Credentials mit dem Token einer benutzerzugewiesenen Managed Identity für
     /// `api://AzureADTokenExchange` als `client_assertion` (AIGW-154).
     FederatedManagedIdentity(Box<EntraFetcher>),
+    /// Microsoft Entra Agent ID (AIGW-157): `client_id` ist die Agent-Identität, die
+    /// `client_assertion` das Blueprint-Token T1 (Client Credentials des Blueprints für
+    /// [`TOKEN_EXCHANGE_SCOPE`] mit `fmi_path` = Agent-Identität).
+    AgentIdentity(Box<EntraFetcher>),
 }
 
 /// Holt Entra-ID-Tokens für einen Satz Zugangsdaten.
@@ -377,6 +382,9 @@ pub struct EntraFetcher {
     token_url: Uri,
     client_id: Option<String>,
     scope: String,
+    /// `fmi_path` beim Client-Credentials-Grant (Blueprint-Token T1 einer Agent-Identität,
+    /// AIGW-157).
+    fmi_path: Option<String>,
 }
 
 impl fmt::Debug for EntraFetcher {
@@ -386,6 +394,7 @@ impl fmt::Debug for EntraFetcher {
             .field("token_url", &self.token_url)
             .field("client_id", &self.client_id)
             .field("scope", &self.scope)
+            .field("fmi_path", &self.fmi_path)
             .finish_non_exhaustive()
     }
 }
@@ -399,6 +408,7 @@ impl EntraFetcher {
             Grant::WorkloadIdentity(_) => "workloadIdentity",
             Grant::ManagedIdentity(_) => "managedIdentity",
             Grant::FederatedManagedIdentity(_) => "federatedManagedIdentity",
+            Grant::AgentIdentity(_) => "agentIdentity",
         }
     }
 
@@ -414,6 +424,7 @@ impl EntraFetcher {
             token_url,
             client_id: Some(client_id),
             scope,
+            fmi_path: None,
         }
     }
 
@@ -429,6 +440,7 @@ impl EntraFetcher {
             token_url,
             client_id: Some(client_id),
             scope,
+            fmi_path: None,
         }
     }
 
@@ -444,6 +456,7 @@ impl EntraFetcher {
             token_url,
             client_id: Some(client_id),
             scope,
+            fmi_path: None,
         }
     }
 
@@ -458,6 +471,7 @@ impl EntraFetcher {
             method: Grant::ManagedIdentity(endpoint),
             client_id,
             scope,
+            fmi_path: None,
         }
     }
 
@@ -481,6 +495,32 @@ impl EntraFetcher {
             token_url,
             client_id: Some(client_id),
             scope,
+            fmi_path: None,
+        }
+    }
+
+    /// Microsoft Entra Agent ID (AIGW-157, Konzept 20 §7.4; Microsoft
+    /// „agent-autonomous-app-oauth-flow“, „agent-on-behalf-of-oauth-flow“): Token **als**
+    /// Agent-Identität `agent_id` für `scope`. `blueprint` ist die Token-Quelle des Agent
+    /// Identity Blueprints (Client-ID und Nachweis des Blueprints: Secret, Zertifikat, Workload
+    /// Identity oder Managed Identity als FIC); ihr Scope wird auf [`TOKEN_EXCHANGE_SCOPE`] und
+    /// `fmi_path` auf `agent_id` gesetzt (T1). Je Abruf wird erst T1 geholt und dann mit T1 als
+    /// `client_assertion` das Token der Agent-Identität (`client_credentials` über
+    /// [`EntraFetcher::fetch`], im Auftrag eines Nutzers über [`EntraFetcher::on_behalf_of`]).
+    pub fn agent_identity(
+        token_url: Uri,
+        agent_id: String,
+        scope: String,
+        mut blueprint: EntraFetcher,
+    ) -> Self {
+        TOKEN_EXCHANGE_SCOPE.clone_into(&mut blueprint.scope);
+        blueprint.fmi_path = Some(agent_id.clone());
+        Self {
+            method: Grant::AgentIdentity(Box::new(blueprint)),
+            token_url,
+            client_id: Some(agent_id),
+            scope,
+            fmi_path: None,
         }
     }
 
@@ -500,11 +540,16 @@ impl EntraFetcher {
 
     /// Formular für den Client-Credentials-Grant (ohne Nachweis).
     fn grant(&self) -> String {
-        format!(
+        let mut out = format!(
             "grant_type=client_credentials&client_id={}&scope={}",
             uri_encode(self.client_id(), false),
             uri_encode(&self.scope, false)
-        )
+        );
+        if let Some(p) = &self.fmi_path {
+            out.push_str("&fmi_path=");
+            out.push_str(&uri_encode(p, false));
+        }
+        out
     }
 
     async fn fetch_managed_identity(
@@ -734,6 +779,12 @@ impl EntraFetcher {
                 let mi_client = mi.client_for(client)?;
                 let a = Box::pin(mi.fetch(&mi_client)).await?;
                 Ok(assertion(a.token.expose()))
+            }
+            Grant::AgentIdentity(blueprint) => {
+                // T1: Blueprint-Token mit `fmi_path` = Agent-Identität (nie gespeichert, nur als
+                // Assertion des zweiten Schritts).
+                let t1 = Box::pin(blueprint.fetch(client)).await?;
+                Ok(assertion(t1.token.expose()))
             }
             Grant::ManagedIdentity(_) => Err(TokenError::internal(
                 "Managed Identity hat keinen Client-Nachweis für den Token-Endpunkt",

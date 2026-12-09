@@ -265,6 +265,10 @@ pub(crate) async fn binding_target(
             .ok_or_else(|| Problem::invalid("scope.target: Pflicht auf dieser Ebene"))
     };
     match spec.scope.level {
+        // AIGW-157: Ebene `agent` nur bei MCP-Freigaben und -Bindungen.
+        ScopeLevel::Agent => Err(Problem::invalid(
+            "scope.level: `agent` gibt es nur bei MCP-Freigaben und -Bindungen",
+        )),
         ScopeLevel::Global | ScopeLevel::ModelGroup => Ok(Target::Catalog),
         ScopeLevel::Organization => Ok(Target::InOrganization(name()?)),
         ScopeLevel::Team => {

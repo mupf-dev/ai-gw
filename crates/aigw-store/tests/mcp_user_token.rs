@@ -343,6 +343,7 @@ async fn scenario(store: &Store, url: &str) {
             binding: None,
             identity: "user".into(),
             user: Some("anna".into()),
+            ..McpAuthRow::default()
         }),
         ..RequestLogRow::default()
     };

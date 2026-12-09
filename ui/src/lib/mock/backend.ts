@@ -8,7 +8,7 @@
 // Wird erst im Mock-Modus nachgeladen (eigener Chunk).
 import type { components } from '../api/schema';
 import { CREDENTIAL_FIELDS, NAME_RE } from '../api/resources';
-import { MOCK, MODEL_GROUPS, ORGS } from './data';
+import { MOCK, MOCK_AGENTS, MODEL_GROUPS, ORGS } from './data';
 
 type S = components['schemas'];
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -165,6 +165,8 @@ function seed(): Record<Kind, Map<string, Entry>> {
         limits,
         expiresAt,
         metadata: {},
+        // AIGW-157: Agent-Identitäten (Microsoft Entra Agent ID) am Support-Bot.
+        ...(k.name === 'support-bot-prod' ? { workloadIdentities: MOCK_AGENTS.map((a) => ({ issuer: 'entra-acme', subject: a.id, description: a.description })) } : {}),
       },
       status: { prefix: `${k.prefix.replace(/[^A-Za-z0-9]/g, '').slice(0, 8)}${k.last4}`.padEnd(12, 'x').slice(0, 12), state: k.status === 'revoked' ? 'revoked' : 'active', lastUsedAt: k.lastUsedAt ? new Date(k.lastUsedAt).toISOString() : null },
     });

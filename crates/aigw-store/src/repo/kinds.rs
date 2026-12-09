@@ -46,6 +46,11 @@ fn u64_col(v: Option<u64>) -> Result<Col, StoreError> {
 
 /// Verweis über eine Ebene (Plugin-Bindung, MCP-Freigabe).
 fn scope_ref(scope: &Scope) -> Result<Col, StoreError> {
+    if scope.level == ScopeLevel::Agent {
+        return Err(StoreError::Invalid(
+            "Ebene `agent` gibt es nur bei MCP-Freigaben und -Bindungen".into(),
+        ));
+    }
     match (level_kind(scope.level), &scope.target) {
         (None, None) => Ok(Col::Ref(None)),
         (None, Some(_)) => Err(StoreError::Invalid(
@@ -57,6 +62,34 @@ fn scope_ref(scope: &Scope) -> Result<Col, StoreError> {
             scope.level.as_str()
         ))),
     }
+}
+
+/// Ziel einer MCP-Freigabe bzw. -Bindung (AIGW-157): Verweis (`subject_id`) bzw. bei der Ebene
+/// `agent` Text (`subject_text`, `<aussteller>/<kennung>`).
+fn mcp_subject_cols(scope: &Scope) -> Result<[(&'static str, Col); 2], StoreError> {
+    if scope.level == ScopeLevel::Agent {
+        let t = scope.target.clone().unwrap_or_default();
+        aigw_core::workload::WorkloadKey::parse_target(&t).map_err(StoreError::Invalid)?;
+        return Ok([
+            ("subject_id", Col::Ref(None)),
+            ("subject_text", Col::text(t)),
+        ]);
+    }
+    Ok([
+        ("subject_id", scope_ref(scope)?),
+        ("subject_text", Col::opt_text(None::<String>)),
+    ])
+}
+
+fn mcp_subject_from_row(row: &Row<'_>) -> Result<Scope, StoreError> {
+    let level = row.text("subject_level")?;
+    if level == ScopeLevel::Agent.as_str() {
+        return Ok(Scope {
+            level: ScopeLevel::Agent,
+            target: row.opt_text("subject_text")?,
+        });
+    }
+    scope_from_row(row, "subject_level", "subject_id")
 }
 
 fn scope_from_row(row: &Row<'_>, level_col: &str, target_col: &str) -> Result<Scope, StoreError> {
@@ -538,13 +571,15 @@ impl Resource for aigw_core::resource::McpCredentialBindingSpec {
     ];
 
     fn to_columns(&self) -> Result<Vec<(&'static str, Col)>, StoreError> {
+        let [sid, stext] = mcp_subject_cols(&self.subject)?;
         Ok(vec![
             (
                 "mcp_server_id",
                 Col::reference(ResourceKind::McpServer, Some(&self.server)),
             ),
             ("subject_level", Col::text(self.subject.level.as_str())),
-            ("subject_id", scope_ref(&self.subject)?),
+            sid,
+            stext,
             ("profile", Col::opt_text(self.profile.clone())),
             ("auth", Col::opt_json(self.auth.as_ref())?),
         ])
@@ -553,17 +588,17 @@ impl Resource for aigw_core::resource::McpCredentialBindingSpec {
     fn from_row(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
             server: row.ref_name("mcp_server_id")?.unwrap_or_default(),
-            subject: scope_from_row(row, "subject_level", "subject_id")?,
+            subject: mcp_subject_from_row(row)?,
             profile: row.opt_text("profile")?,
             auth: row.opt_json("auth")?,
         })
     }
 
     fn validate(&self) -> Result<(), StoreError> {
-        // Ebenen organization/team/api-key (agent folgt mit Stufe 5), genau eines von
-        // profile/auth; Profil und Anmeldung gegen den Server prüfen Admin-API und GitOps.
+        // Ebenen organization/team/api-key/agent (AIGW-157), genau eines von profile/auth;
+        // Profil und Anmeldung gegen den Server prüfen Admin-API und GitOps.
         aigw_core::mcp_auth::validate_binding(self).map_err(StoreError::Invalid)?;
-        scope_ref(&self.subject).map(drop)
+        mcp_subject_cols(&self.subject).map(drop)
     }
 }
 impl PlainResource for aigw_core::resource::McpCredentialBindingSpec {}
@@ -576,13 +611,15 @@ impl Resource for McpGrantSpec {
     ];
 
     fn to_columns(&self) -> Result<Vec<(&'static str, Col)>, StoreError> {
+        let [sid, stext] = mcp_subject_cols(&self.subject)?;
         Ok(vec![
             (
                 "mcp_server_id",
                 Col::reference(ResourceKind::McpServer, Some(&self.server)),
             ),
             ("subject_level", Col::text(self.subject.level.as_str())),
-            ("subject_id", scope_ref(&self.subject)?),
+            sid,
+            stext,
             ("mode", Col::text(self.mode.as_str())),
             ("tools", Col::json(&self.tools)?),
             ("require_run", Col::bool(self.require_run)),
@@ -592,7 +629,7 @@ impl Resource for McpGrantSpec {
     fn from_row(row: &Row<'_>) -> Result<Self, StoreError> {
         Ok(Self {
             server: row.ref_name("mcp_server_id")?.unwrap_or_default(),
-            subject: scope_from_row(row, "subject_level", "subject_id")?,
+            subject: mcp_subject_from_row(row)?,
             mode: {
                 let m = row.text("mode")?;
                 aigw_core::resource::McpGrantMode::parse(&m)
@@ -608,18 +645,19 @@ impl Resource for McpGrantSpec {
         // prüfen Admin-API und GitOps (`aigw_core::mcp::validate_grant`).
         if self.subject.level == ScopeLevel::ModelGroup {
             return Err(StoreError::Invalid(
-                "MCP-Freigaben gelten nur für `global`, `organization`, `team` oder `api-key`"
+                "MCP-Freigaben gelten nur für `global`, `organization`, `team`, `api-key` oder \
+                 `agent`"
                     .into(),
             ));
         }
         if self.mode == aigw_core::resource::McpGrantMode::Limit
-            && self.subject.level == ScopeLevel::ApiKey
+            && matches!(self.subject.level, ScopeLevel::ApiKey | ScopeLevel::Agent)
         {
             return Err(StoreError::Invalid(
                 "mode: `limit` ist nur auf `global`, `organization` und `team` erlaubt".into(),
             ));
         }
-        scope_ref(&self.subject).map(drop)
+        mcp_subject_cols(&self.subject).map(drop)
     }
 }
 impl PlainResource for McpGrantSpec {}

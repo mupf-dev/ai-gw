@@ -68,6 +68,8 @@ pub(crate) fn level_kind(level: ScopeLevel) -> Option<ResourceKind> {
         ScopeLevel::Team => Some(ResourceKind::Team),
         ScopeLevel::ApiKey => Some(ResourceKind::ApiKey),
         ScopeLevel::ModelGroup => Some(ResourceKind::ModelGroup),
+        // AIGW-157: Ziel `<aussteller>/<kennung>` als Text (`subject_text`), kein Verweis.
+        ScopeLevel::Agent => None,
     }
 }
 

@@ -92,11 +92,14 @@ pub enum ClientError {
 }
 
 /// Codes nutzergebundener Fehler, die einem `403` entsprechen (kein Token bzw. nicht
-/// tauschbar; §11 Zeile 2).
-const USER_FORBIDDEN: [&str; 3] = [
+/// tauschbar; §11 Zeile 2; Agent-Codes AIGW-157).
+const USER_FORBIDDEN: [&str; 6] = [
     "obo_token_required",
     "obo_audience_mismatch",
     "user_required",
+    "agent_token_required",
+    "agent_not_allowed",
+    "agent_app_token_required",
 ];
 
 impl ClientError {

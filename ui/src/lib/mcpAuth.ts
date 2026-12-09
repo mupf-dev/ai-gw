@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Anmeldeprofile der MCP-Server (AIGW-154, Konzept 20 §5; AIGW-156: entra-obo; AIGW-155: oauth2-user, user-token):
+// Anmeldeprofile der MCP-Server (AIGW-154, Konzept 20 §5; AIGW-156: entra-obo; AIGW-155: oauth2-user, user-token;
+// AIGW-157: entra-agent-id):
 // Formularzustand ↔ `McpAuth`.
 // Felderhalt: Beim Bearbeiten startet `fromAuthForm` mit dem geladenen Profil (gleiches Verfahren) und setzt nur die
 // Felder des Formulars – unbekannte Felder (z. B. aus GitOps) bleiben erhalten.
@@ -9,7 +10,15 @@
 /** Profil, wie es die Admin-API liefert (`method` + Felder des Verfahrens). */
 export type AuthJson = Record<string, unknown> & { method?: string };
 
-export type AuthMethod = '' | 'static' | 'oauth2-client-credentials' | 'entra-managed-identity' | 'entra-obo' | 'oauth2-user' | 'user-token';
+export type AuthMethod =
+  | ''
+  | 'static'
+  | 'oauth2-client-credentials'
+  | 'entra-managed-identity'
+  | 'entra-obo'
+  | 'oauth2-user'
+  | 'user-token'
+  | 'entra-agent-id';
 
 export const AUTH_METHODS: { value: AuthMethod; label: string }[] = [
   { value: 'static', label: 'static – geteiltes Geheimnis (Secret)' },
@@ -18,6 +27,7 @@ export const AUTH_METHODS: { value: AuthMethod; label: string }[] = [
   { value: 'entra-obo', label: 'entra-obo – je Nutzer per Entra On-Behalf-Of' },
   { value: 'oauth2-user', label: 'oauth2-user – je Nutzer per OAuth (Verbinden im Browser)' },
   { value: 'user-token', label: 'user-token – eigenes Token des Nutzers (Self-Service)' },
+  { value: 'entra-agent-id', label: 'entra-agent-id – Entra Agent ID (Gateway als Agent-Host)' },
 ];
 
 /** Verfahren mit gespeicherter Verbindung je Nutzer (Seite „Meine Verbindungen“). */
@@ -29,7 +39,22 @@ export const METHOD_SHORT: Record<string, string> = {
   'entra-obo': 'Entra OBO (je Nutzer)',
   'oauth2-user': 'OAuth je Nutzer',
   'user-token': 'Token je Nutzer',
+  'entra-agent-id': 'Entra Agent ID',
 };
+
+/** Ebenen der Bindungen und von `assignableTo` (AIGW-157: `agent` = `<aussteller>/<kennung>`). */
+export const BINDING_LEVELS = ['organization', 'team', 'api-key', 'agent'] as const;
+/** Ziel der Ebene `agent`: `<aussteller>/<kennung>` (Kennung: GUID klein, wie in workloadIdentities). */
+export function isAgentTarget(t: string): boolean {
+  const i = t.indexOf('/');
+  if (i <= 0) return false;
+  const issuer = t.slice(0, i);
+  const id = t.slice(i + 1);
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(issuer) || !id || id.trim() !== id) return false;
+  // GUIDs klein schreiben (wie die Normalisierung des Gateways).
+  const guid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+  return !(guid.test(id) && id !== id.toLowerCase());
+}
 
 export type AuthForm = {
   method: AuthMethod;
@@ -70,6 +95,8 @@ export type AuthForm = {
   help: string;
   expiresDays: string;
   assignableTo: string;
+  agentMode: 'app' | 'obo';
+  agents: string;
 };
 
 export const blankAuthForm = (method: AuthMethod = ''): AuthForm => ({
@@ -111,6 +138,8 @@ export const blankAuthForm = (method: AuthMethod = ''): AuthForm => ({
   help: '',
   expiresDays: '',
   assignableTo: '',
+  agentMode: 'app',
+  agents: '',
 });
 
 type Ref = { name?: string; field?: string } | undefined;
@@ -126,7 +155,8 @@ export function parseScopes(s: string): { level: string; target: string }[] | nu
     const i = l.indexOf(':');
     const level = i > 0 ? l.slice(0, i).trim() : '';
     const target = i > 0 ? l.slice(i + 1).trim() : '';
-    if (!['organization', 'team', 'api-key'].includes(level) || !target) return null;
+    if (!(BINDING_LEVELS as readonly string[]).includes(level) || !target) return null;
+    if (level === 'agent' && !isAgentTarget(target)) return null;
     out.push({ level, target });
   }
   return out;
@@ -159,6 +189,13 @@ export function toAuthForm(a: AuthJson | null | undefined): AuthForm {
     f.oboAudiences = ((a.audiences as string[]) ?? []).join('\n');
     f.oboFallback = str(a.fallback).startsWith('oauth2-user:') ? str(a.fallback).slice('oauth2-user:'.length) : '';
     entraToForm(f, o(a.entra));
+  } else if (a.method === 'entra-agent-id') {
+    f.agentMode = str(a.mode) === 'obo' ? 'obo' : 'app';
+    f.scopes = ((a.scopes as string[]) ?? []).join('\n');
+    f.oboIssuer = str(a.issuer);
+    f.oboAudiences = ((a.audiences as string[]) ?? []).join('\n');
+    f.agents = ((a.agents as string[]) ?? []).join('\n');
+    entraToForm(f, o(a.blueprint));
   } else if (a.method === 'oauth2-user') {
     const s = o(a.authorizationServer);
     const c = o(a.client);
@@ -253,6 +290,13 @@ export function fromAuthForm(f: AuthForm, base: AuthJson | null | undefined, nam
     if (f.oboFallback.trim()) out.fallback = `oauth2-user:${f.oboFallback.trim()}`;
     else if (str(out.fallback).startsWith('oauth2-user:')) delete out.fallback;
     out.entra = entraFromForm(f, out.entra, set);
+  } else if (f.method === 'entra-agent-id') {
+    out.mode = f.agentMode;
+    out.scopes = lines(f.scopes);
+    out.issuer = f.oboIssuer.trim();
+    out.agents = lines(f.agents);
+    set(out, 'audiences', f.agentMode === 'obo' ? lines(f.oboAudiences) : []);
+    out.blueprint = entraFromForm(f, out.blueprint, set);
   } else if (f.method === 'oauth2-user') {
     set(out, 'scopes', lines(f.scopes));
     set(out, 'resource', f.resource.trim());
@@ -308,7 +352,8 @@ function entraFromForm(
 export function checkAuthForm(f: AuthForm, named: boolean): Record<string, string> {
   const e: Record<string, string> = {};
   if (!f.method) return e;
-  if (named && parseScopes(f.assignableTo) === null) e.assignableTo = 'Je Zeile „team:name“, „organization:name“ oder „api-key:name“.';
+  if (named && parseScopes(f.assignableTo) === null)
+    e.assignableTo = 'Je Zeile „team:name“, „organization:name“, „api-key:name“ oder „agent:aussteller/kennung“.';
   if (f.method === 'static' && !f.secret) e.secret = 'Secret wählen.';
   if (f.method === 'oauth2-client-credentials') {
     if (f.ccKind === 'entra') {
@@ -343,6 +388,23 @@ export function checkAuthForm(f: AuthForm, named: boolean): Record<string, strin
     if (!Number.isInteger(d) || d < 1 || d > 3650) e.expiresDays = 'Ganze Zahl 1–3650.';
   }
   if (f.method === 'entra-managed-identity' && !f.scope.trim()) e.scope = 'Scope angeben (muss in mcp.auth.token_targets stehen).';
+  if (f.method === 'entra-agent-id') {
+    if (!f.oboIssuer.trim()) e.oboIssuer = 'Aussteller aus auth.jwt.issuers angeben (Profil entra).';
+    if (f.entraCredential !== 'workloadIdentity' && !f.tenantId.trim()) e.tenantId = 'Tenant-ID angeben.';
+    if (!f.entraClientId.trim()) e.entraClientId = 'App-ID des Agent Identity Blueprints angeben.';
+    const ambient = f.entraCredential === 'workloadIdentity' || f.entraCredential === 'federatedManagedIdentity';
+    if (!ambient && !f.entraSecret) e.entraSecret = 'Secret wählen.';
+    if (f.entraCredential === 'federatedManagedIdentity' && !f.miClientId.trim()) e.miClientId = 'Client-ID der Managed Identity angeben.';
+    const ag = lines(f.agents);
+    if (!ag.length) e.agents = 'Mindestens eine Agent-Identität (App-ID) des Blueprints.';
+    else if (ag.some((x) => !/^[A-Za-z0-9._-]{1,256}$/.test(x))) e.agents = 'Je Zeile eine App-ID (GUID).';
+    const sc = lines(f.scopes);
+    if (f.agentMode === 'app' && (sc.length !== 1 || !sc[0].endsWith('/.default')))
+      e.scopes = 'Bei mode app genau ein Scope <ressource>/.default.';
+    else if (f.agentMode === 'obo' && !sc.length) e.scopes = 'Mindestens ein delegierter Scope.';
+    else if (sc.some((x) => ['offline_access', 'openid', 'profile', 'email'].includes(x.toLowerCase())))
+      e.scopes = 'Nur Scopes der Ressource (kein offline_access/openid).';
+  }
   if (f.method === 'entra-obo') {
     if (!f.oboIssuer.trim()) e.oboIssuer = 'Aussteller aus auth.jwt.issuers angeben (Profil entra).';
     if (f.entraCredential !== 'workloadIdentity' && !f.tenantId.trim()) e.tenantId = 'Tenant-ID angeben.';
@@ -370,6 +432,10 @@ export function authSummary(a: AuthJson | null | undefined): string {
     return `OAuth je Nutzer · ${reg === 'dcr' ? 'dynamisch registriert' : reg === 'cimd' ? 'Client-Metadaten (CIMD)' : str(c.clientId)}`;
   }
   if (a.method === 'user-token') return 'Token je Nutzer (Self-Service)';
+  if (a.method === 'entra-agent-id') {
+    const n = ((a.agents as string[]) ?? []).length;
+    return `Entra Agent ID · ${str(a.mode) === 'obo' ? 'im Auftrag des Nutzers' : 'autonom'} · ${n} Agent${n === 1 ? '' : 'en'}`;
+  }
   if (a.entra) return `Client Credentials · Entra ${str(o(a.entra).credential)}`;
   return `Client Credentials · ${str(o(a.client).clientId)}`;
 }

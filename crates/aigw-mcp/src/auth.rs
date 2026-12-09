@@ -11,8 +11,15 @@
 //! Profils (Cache je Assertion-Hash, Nutzer und Profil im RAM) und hält eine Upstream-Verbindung
 //! je (Server, Profil, `tid`, `oid`).
 //!
+//! **Entra Agent ID (AIGW-157, §7.4, E44):** `entra-agent-id` – das Gateway ist Agent-Host und
+//! hält das Credential des Agent Identity Blueprints (nur per YAML `mcp.auth.agent_blueprints`).
+//! Für die anmeldende Agent-Identität A (aus der Positivliste des Profils) holt es T1
+//! (`fmi_path` = A) und damit ein Token **als** A: `mode: app` mit dem App-Token des Agenten,
+//! `mode: obo` mit dem delegierten Token des Nutzers als Assertion. Upstream-Identität je
+//! (Server, Profil, Agent[, `tid`/`oid`]).
+//!
 //! **Auflösung ([`resolve`], §6.2):** Bindungen des Servers in der Reihenfolge
-//! `api-key:K > team:T > organization:O` – die erste gewinnt. Ohne Bindung gilt `spec.auth`
+//! `agent:A > api-key:K > team:T > organization:O` – die erste gewinnt. Ohne Bindung gilt `spec.auth`
 //! (Profil `default`), ersatzweise der Altweg `credential`/`secret` (= `static`), sonst ohne
 //! Anmeldung. Zeigt eine Bindung auf ein fehlendes Profil oder fehlt ein Secret, wird der Aufruf
 //! abgelehnt – **nie** still mit einer anderen Identität ausgeführt.
@@ -35,11 +42,12 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use aigw_core::config::{McpAuthConfig, McpTokenTarget};
+use aigw_core::config::{McpAgentBlueprint, McpAuthConfig, McpTokenTarget};
 use aigw_core::mcp_auth::{scope_allowed, target_scopes};
 use aigw_core::resource::{
-    DEFAULT_PROFILE, McpAuth, McpAuthScheme, McpClientAuthMethod, McpDiscovery, McpEntraClient,
-    McpEntraCredential, McpIdentityKind, McpOboAuth, Scope, ScopeLevel, SecretString,
+    DEFAULT_PROFILE, McpAgentIdAuth, McpAgentMode, McpAuth, McpAuthScheme, McpClientAuthMethod,
+    McpDiscovery, McpEntraClient, McpEntraCredential, McpIdentityKind, McpOboAuth, Scope,
+    ScopeLevel, SecretString,
 };
 
 use crate::user_tokens::{UserTokenError, UserTokenProvider, UserTokenRequest};
@@ -137,8 +145,11 @@ pub struct AuthCaller {
     /// Nutzer-Kennung eines delegierten Tokens (`<aussteller>/<tid>/<oid>`), auch wenn kein
     /// `User` verknüpft ist – Grundlage der Session-Bindung (K13).
     pub subject: Option<String>,
-    /// Workload-/Agent-Identität (`<aussteller>/<kennung>`) bei Anmeldung per Access-Token.
+    /// Workload-/Agent-Identität (`<aussteller>/<kennung>`, normalisiert wie
+    /// [`aigw_core::workload::WorkloadKey::target`]) bei Anmeldung per Access-Token.
     pub agent: Option<String>,
+    /// Art des Tokens der Workload-/Agent-Identität (`app`, `delegated` …; AIGW-157).
+    pub agent_kind: Option<WorkloadTokenKind>,
     /// Eingehendes Token (nur bei Anmeldung per Access-Token).
     pub delegated: Option<Arc<DelegatedToken>>,
 }
@@ -170,7 +181,8 @@ impl AuthCaller {
         let Some(p) = principal else {
             return c;
         };
-        c.agent = Some(format!("{}/{}", p.issuer, p.subject));
+        c.agent = Some(p.key().target());
+        c.agent_kind = Some(p.kind);
         if matches!(
             p.kind,
             WorkloadTokenKind::Delegated | WorkloadTokenKind::AgentUser
@@ -201,12 +213,28 @@ impl AuthCaller {
             .or_else(|| self.user.as_ref().map(|u| format!("user:{u}")))
     }
 
-    /// Ziele in der Reihenfolge der Auflösung: `api-key`, `team`, `organization`.
+    /// Agent-Identität ohne Aussteller (Kennung, z. B. die App-ID).
+    pub fn agent_id(&self) -> Option<&str> {
+        self.agent
+            .as_deref()
+            .and_then(|a| a.split_once('/'))
+            .map(|(_, id)| id)
+    }
+
+    /// Ziele in der Reihenfolge der Auflösung: `agent` (AIGW-157), `api-key`, `team`,
+    /// `organization`.
     fn subjects(&self) -> Vec<Scope> {
-        let mut out = vec![Scope {
+        let mut out = Vec::with_capacity(4);
+        if let Some(a) = &self.agent {
+            out.push(Scope {
+                level: ScopeLevel::Agent,
+                target: Some(a.clone()),
+            });
+        }
+        out.push(Scope {
             level: ScopeLevel::ApiKey,
             target: Some(self.api_key.clone()),
-        }];
+        });
         if let Some(t) = &self.team {
             out.push(Scope {
                 level: ScopeLevel::Team,
@@ -273,6 +301,10 @@ pub struct AuthChoice {
     /// Profil des `entra-obo`, von dem auf dieses `oauth2-user`-Profil zurückgefallen wurde
     /// (AIGW-155).
     pub fallback_from: Option<String>,
+    /// Agent-Identität des Aufrufers (`<aussteller>/<kennung>`, Attribution; AIGW-157).
+    pub agent: Option<String>,
+    /// Agent-Identität, als die das Gateway beim Upstream handelt (`entra-agent-id`: App-ID).
+    pub acting_agent: Option<String>,
 }
 
 impl fmt::Debug for AuthChoice {
@@ -304,6 +336,8 @@ impl AuthChoice {
             user: None,
             delegated: None,
             fallback_from: None,
+            agent: None,
+            acting_agent: None,
         }
     }
 
@@ -351,6 +385,8 @@ impl AuthChoice {
             user: None,
             delegated: None,
             fallback_from: None,
+            agent: None,
+            acting_agent: None,
         }
     }
 
@@ -367,11 +403,13 @@ impl AuthChoice {
         })
     }
 
-    /// Art der Upstream-Identität für Request-Log und Metriken (`shared`, `obo`).
+    /// Art der Upstream-Identität für Request-Log und Metriken (`shared`, `obo`, `user`,
+    /// `agent`).
     pub fn identity_kind(&self) -> &'static str {
         match (self.user_bound, self.method) {
             (false, _) => "shared",
             (true, "entra-obo") => "obo",
+            (true, "entra-agent-id") => "agent",
             (true, _) => "user",
         }
     }
@@ -401,6 +439,8 @@ impl AuthChoice {
             binding: self.binding().map(str::to_owned),
             identity: self.identity_kind(),
             user: self.user.clone(),
+            agent: self.agent.clone(),
+            acting_agent: self.acting_agent.clone(),
         }
     }
 
@@ -465,6 +505,94 @@ impl AuthChoice {
         self.delegated = Some(d);
     }
 
+    /// `entra-agent-id` (AIGW-157, §6.2 Schritt 3, §7.4): Die anmeldende Agent-Identität muss vom
+    /// konfigurierten Aussteller stammen und in `agents` stehen (`agent_not_allowed`). `app`
+    /// verlangt das App-Token des Agenten (`idtyp=app`), `obo` ein delegiertes Token mit `aud` =
+    /// Blueprint. Upstream-Identität `<profil>#agent:<id>` bzw. `…/<tid>/<oid>`. Kein Rückfall.
+    fn apply_agent(&mut self, a: &McpAgentIdAuth, caller: Option<&AuthCaller>) {
+        self.user_bound = true;
+        self.user = caller.and_then(|c| c.user.clone());
+        let Some(c) = caller else {
+            self.fail_user(
+                "agent_token_required",
+                "Entra Agent ID: Die Anfrage braucht das Token einer Agent-Identität",
+            );
+            return;
+        };
+        let (Some(target), Some(id)) = (c.agent.as_deref(), c.agent_id()) else {
+            self.fail_user(
+                "agent_token_required",
+                "Entra Agent ID: Die Anfrage braucht das Token einer Agent-Identität (Anmeldung \
+                 per API-Key reicht nicht)",
+            );
+            return;
+        };
+        if target.split_once('/').map(|(iss, _)| iss) != Some(a.issuer.as_str()) {
+            self.fail_user(
+                "agent_token_required",
+                format!(
+                    "Entra Agent ID: Token des Ausstellers {:?} erwartet",
+                    a.issuer
+                ),
+            );
+            return;
+        }
+        if !a.allows_agent(id) {
+            self.fail_user(
+                "agent_not_allowed",
+                "Entra Agent ID: Die Agent-Identität steht nicht in der Positivliste des Profils",
+            );
+            return;
+        }
+        self.identity = format!("{}#agent:{}", self.identity, id.to_ascii_lowercase());
+        self.acting_agent = Some(id.to_ascii_lowercase());
+        match a.mode {
+            McpAgentMode::App => {
+                if c.agent_kind != Some(WorkloadTokenKind::App) {
+                    self.fail_user(
+                        "agent_app_token_required",
+                        "Entra Agent ID (mode: app): App-Token des Agenten (idtyp=app) erwartet – \
+                         im Auftrag eines Nutzers gilt mode: obo",
+                    );
+                }
+            }
+            McpAgentMode::Obo => {
+                let Some(d) = c.delegated.clone().filter(|d| {
+                    d.issuer == a.issuer
+                        && matches!(
+                            d.kind,
+                            WorkloadTokenKind::Delegated | WorkloadTokenKind::AgentUser
+                        )
+                }) else {
+                    self.fail_user(
+                        "obo_token_required",
+                        "Entra Agent ID (mode: obo): delegiertes Token des Nutzers (idtyp=user) \
+                         erwartet",
+                    );
+                    return;
+                };
+                let (Some(tid), Some(oid)) = (d.tenant.as_deref(), d.user.as_deref()) else {
+                    self.fail_user(
+                        "obo_token_required",
+                        "Entra Agent ID (mode: obo): Token ohne tid/oid",
+                    );
+                    return;
+                };
+                let accepted = a.accepted_audiences();
+                if !d.audiences.iter().any(|x| accepted.contains(x)) {
+                    self.fail_user(
+                        "obo_audience_mismatch",
+                        "Entra Agent ID (mode: obo): Das Token ist nicht für den Blueprint \
+                         ausgestellt (aud)",
+                    );
+                    return;
+                }
+                self.identity = format!("{}/{tid}/{oid}", self.identity);
+                self.delegated = Some(d);
+            }
+        }
+    }
+
     /// Name der Bindung (falls über eine Bindung gewählt).
     pub fn binding(&self) -> Option<&str> {
         match &self.origin {
@@ -505,10 +633,12 @@ impl AuthChoice {
     }
 }
 
-/// Wählt die Anmeldung für `ctx` und `caller` (§6.2, ohne Ebene `agent`). Bei `entra-obo`
-/// kommt die Upstream-Identität je Nutzer hinzu (AIGW-156).
+/// Wählt die Anmeldung für `ctx` und `caller` (§6.2, mit Ebene `agent` seit AIGW-157). Bei
+/// `entra-obo` kommt die Upstream-Identität je Nutzer hinzu (AIGW-156), bei `entra-agent-id` je
+/// Agent-Identität (AIGW-157).
 pub fn resolve(snap: &Snapshot, ctx: &McpServerCtx, caller: Option<&AuthCaller>) -> AuthChoice {
     let mut choice = select(snap, ctx, caller);
+    choice.agent = caller.and_then(|c| c.agent.clone());
     if choice.error.is_some() {
         return choice;
     }
@@ -532,6 +662,7 @@ pub fn resolve(snap: &Snapshot, ctx: &McpServerCtx, caller: Option<&AuthCaller>)
                             fb.clone(),
                         );
                         c.fallback_from = choice.profile.clone();
+                        c.agent = choice.agent.clone();
                         c.apply_stored(caller);
                         c
                     }
@@ -551,6 +682,10 @@ pub fn resolve(snap: &Snapshot, ctx: &McpServerCtx, caller: Option<&AuthCaller>)
         }
         McpAuth::OAuth2User(_) | McpAuth::UserToken(_) => {
             choice.apply_stored(caller);
+            choice
+        }
+        McpAuth::EntraAgentId(a) => {
+            choice.apply_agent(a, caller);
             choice
         }
         _ => choice,
@@ -721,6 +856,8 @@ pub(crate) struct AuthRuntime {
     skew: Duration,
     discovery_ttl: Duration,
     targets: Arc<[McpTokenTarget]>,
+    /// YAML-Freigabe der Agent Identity Blueprints (`entra-agent-id`, E44, AIGW-157).
+    blueprints: Arc<[McpAgentBlueprint]>,
     registry: TokenRegistry<[u8; 32]>,
     /// OBO-Tokens je (Profil, Nutzer, Assertion-Hash) – nur im RAM, LRU (AIGW-156, §8.3).
     obo_registry: Arc<TokenRegistry<[u8; 32]>>,
@@ -1230,6 +1367,7 @@ impl AuthRuntime {
             skew: Duration::from_secs(cfg.refresh_skew_secs),
             discovery_ttl: Duration::from_secs(cfg.discovery_cache_secs),
             targets: Arc::from(cfg.token_targets.clone()),
+            blueprints: Arc::from(cfg.agent_blueprints.clone()),
             registry: TokenRegistry::new(cfg.token_cache_entries),
             obo_registry: Arc::new(TokenRegistry::new(cfg.token_cache_entries)),
             limiter: Arc::new(RefreshLimiter::new(cfg.max_refresh_per_minute)),
@@ -1345,8 +1483,58 @@ impl AuthRuntime {
                 });
             }
         }
+        // E44 (AIGW-157): Blueprint-Credential nur mit YAML-Freigabe – auch wenn die Ressource
+        // vor einer Änderung der Startkonfiguration geschrieben wurde.
+        if let Err(m) = aigw_core::mcp_auth::check_agent_blueprint(&self.blueprints, "auth", auth) {
+            self.metrics.request(&server, auth.method(), "blocked");
+            return Err(ClientError::Auth {
+                reason: "agent_blueprint_not_allowed",
+                message: m,
+            });
+        }
         let source = match auth {
             McpAuth::Static(a) => Source::Static(choice.secret(&a.secret)?),
+            McpAuth::EntraAgentId(a) => {
+                let agent = choice
+                    .acting_agent
+                    .clone()
+                    .ok_or_else(|| misconfigured("Entra Agent ID: keine Agent-Identität"))?;
+                let env = self.entra_env();
+                let (fetcher, authority, tenant) =
+                    self.agent_fetcher(&env, policy, choice, a, agent)?;
+                match a.mode {
+                    McpAgentMode::App => {
+                        let key = choice.fingerprint();
+                        let cell = self.registry.get_or_insert(&key, || {
+                            Ok::<_, ClientError>(TokenCell::new(
+                                Box::new(EntraFetch {
+                                    http: http.clone(),
+                                    fetcher,
+                                }),
+                                self.skew,
+                                Some(Arc::clone(&self.limiter)),
+                            ))
+                        })?;
+                        Source::Token(cell)
+                    }
+                    McpAgentMode::Obo => Source::Obo(Arc::new(OboSource {
+                        http: http.clone(),
+                        fetcher: Arc::new(fetcher),
+                        profile: aigw_oauth::entra::fingerprint(&[
+                            ctx.server.metadata.name.as_bytes(),
+                            &choice.fingerprint(),
+                        ]),
+                        registry: Arc::clone(&self.obo_registry),
+                        skew: self.skew,
+                        limiter: Arc::clone(&self.limiter),
+                        current: Mutex::new(choice.delegated.clone()),
+                        authorize_uri: format!(
+                            "{}/{tenant}/oauth2/v2.0/authorize",
+                            authority.trim_end_matches('/')
+                        ),
+                    })),
+                }
+            }
             McpAuth::OAuth2User(_) | McpAuth::UserToken(_) => {
                 let provider = self
                     .user_tokens
@@ -1427,6 +1615,37 @@ impl AuthRuntime {
             source,
             metrics: Arc::clone(&self.metrics),
         })))
+    }
+
+    /// Token-Quelle **als** Agent-Identität `agent` (AIGW-157, §7.4): Der Blueprint holt T1
+    /// (`fmi_path` = `agent`, Scope `api://AzureADTokenExchange/.default`) mit seinem
+    /// Nachweis; damit holt das Gateway das Token der Agent-Identität für die Scopes des Profils
+    /// (`app`: Client Credentials, `obo`: On-Behalf-Of).
+    fn agent_fetcher(
+        &self,
+        env: &EntraEnv,
+        policy: &Arc<UpstreamPolicy>,
+        choice: &AuthChoice,
+        a: &McpAgentIdAuth,
+        agent: String,
+    ) -> Result<(EntraFetcher, String, String), ClientError> {
+        if !aigw_oauth::entra::valid_id(&agent) {
+            return Err(misconfigured("Entra Agent ID: ungültige Agent-Identität"));
+        }
+        let (blueprint, authority, tenant) = self.entra_fetcher(
+            env,
+            policy,
+            choice,
+            &a.blueprint,
+            aigw_oauth::entra::TOKEN_EXCHANGE_SCOPE.to_owned(),
+            "entra-agent-id",
+        )?;
+        let url = blueprint.token_url().clone();
+        Ok((
+            EntraFetcher::agent_identity(url, agent, a.scopes.join(" "), blueprint),
+            authority,
+            tenant,
+        ))
     }
 
     /// Entra-Token-Quelle der App-Registrierung des Gateways (Client Credentials bzw. OBO):
@@ -1612,6 +1831,9 @@ impl AuthRuntime {
                 }
             }
             McpAuth::EntraObo(_) => Err(misconfigured("entra-obo hat eine eigene Token-Quelle")),
+            McpAuth::EntraAgentId(_) => {
+                Err(misconfigured("entra-agent-id hat eine eigene Token-Quelle"))
+            }
             McpAuth::OAuth2User(_) | McpAuth::UserToken(_) => Err(misconfigured(
                 "Anmeldung je Nutzer hat eine eigene Token-Quelle",
             )),
@@ -1936,5 +2158,148 @@ mod tests {
         assert_eq!(c.method, "user-token");
         assert_eq!(c.identity, "pat#user:bob");
         assert!(c.user_bound);
+    }
+
+    /// AIGW-157: Reihenfolge agent > api-key > team > organization und `entra-agent-id` (beide
+    /// Modi, Positivliste, Aussteller, Token-Art, Zielgruppe).
+    #[test]
+    fn agent_level_and_agent_id_resolution() {
+        const AGENT: &str = "aaaa1111-0000-0000-0000-000000000001";
+        let spec: McpServerSpec = serde_json::from_value(json!({
+            "url": "https://graph-mcp.example.org/mcp",
+            "auth": {"method": "static", "secret": {"name": "default-pat"}},
+            "authProfiles": {
+                "agent-app": {"method": "entra-agent-id", "mode": "app", "issuer": "entra",
+                    "blueprint": {"credential": "clientSecret", "tenantId": "t",
+                        "clientId": "bp", "secret": {"name": "bp-secret"}},
+                    "agents": [AGENT.to_ascii_uppercase()],
+                    "scopes": ["api://graph-mcp/.default"]},
+                "agent-obo": {"method": "entra-agent-id", "mode": "obo", "issuer": "entra",
+                    "blueprint": {"credential": "clientSecret", "tenantId": "t",
+                        "clientId": "bp", "secret": {"name": "bp-secret"}},
+                    "agents": [AGENT],
+                    "scopes": ["api://graph-mcp/Mail.Read"]},
+                "team": {"method": "static", "secret": {"name": "team-pat"}}
+            }
+        }))
+        .unwrap();
+        let ctx = McpServerCtx {
+            server: obj("graph", spec),
+            credential: None,
+        };
+        let target = format!("entra/{AGENT}");
+        let mut snap = Snapshot {
+            mcp_credential_bindings: vec![
+                binding("t", "graph", ScopeLevel::Team, "ops", "team"),
+                binding("k", "graph", ScopeLevel::ApiKey, "agents", "team"),
+                binding("a", "graph", ScopeLevel::Agent, &target, "agent-app"),
+            ],
+            ..Snapshot::default()
+        };
+        let agent_caller = |kind: WorkloadTokenKind, delegated: Option<DelegatedToken>| {
+            let mut c = caller("agents", Some("ops"), "acme");
+            c.agent = Some(target.clone());
+            c.agent_kind = Some(kind);
+            c.delegated = delegated.map(Arc::new);
+            c
+        };
+        // Ohne Agent: Key-Bindung (api-key > team).
+        let c = resolve(&snap, &ctx, Some(&caller("agents", Some("ops"), "acme")));
+        assert_eq!(c.binding(), Some("k"));
+        // Mit Agent (App-Token): Agent-Bindung gewinnt, Identität je Agent.
+        let c = resolve(
+            &snap,
+            &ctx,
+            Some(&agent_caller(WorkloadTokenKind::App, None)),
+        );
+        assert_eq!(c.binding(), Some("a"));
+        assert_eq!(c.method, "entra-agent-id");
+        assert!(c.error.is_none(), "{:?}", c.error);
+        assert_eq!(c.identity, format!("agent-app#agent:{AGENT}"));
+        assert_eq!(c.acting_agent.as_deref(), Some(AGENT));
+        assert_eq!(c.agent.as_deref(), Some(target.as_str()));
+        assert_eq!(c.identity_kind(), "agent");
+        let rec = c.record();
+        assert_eq!(rec.identity, "agent");
+        assert_eq!(rec.acting_agent.as_deref(), Some(AGENT));
+        // mode: app mit delegiertem Token → kein stiller Wechsel auf App-Rechte.
+        let c = resolve(
+            &snap,
+            &ctx,
+            Some(&agent_caller(WorkloadTokenKind::Delegated, None)),
+        );
+        assert_eq!(c.reason, Some("agent_app_token_required"));
+        // Anderer Aussteller bzw. nicht gelisteter Agent.
+        let mut other = agent_caller(WorkloadTokenKind::App, None);
+        other.agent = Some(format!("andere/{AGENT}"));
+        snap.mcp_credential_bindings[2] = binding(
+            "a",
+            "graph",
+            ScopeLevel::Agent,
+            &format!("andere/{AGENT}"),
+            "agent-app",
+        );
+        assert_eq!(
+            resolve(&snap, &ctx, Some(&other)).reason,
+            Some("agent_token_required")
+        );
+        let mut stranger = agent_caller(WorkloadTokenKind::App, None);
+        stranger.agent = Some("entra/bbbb2222-0000-0000-0000-000000000002".into());
+        snap.mcp_credential_bindings[2] = binding(
+            "a",
+            "graph",
+            ScopeLevel::Agent,
+            "entra/bbbb2222-0000-0000-0000-000000000002",
+            "agent-app",
+        );
+        assert_eq!(
+            resolve(&snap, &ctx, Some(&stranger)).reason,
+            Some("agent_not_allowed")
+        );
+        // Anmeldung per API-Key bei einem Agent-Profil (Bindung am Key).
+        snap.mcp_credential_bindings[1] =
+            binding("k", "graph", ScopeLevel::ApiKey, "agents", "agent-app");
+        assert_eq!(
+            resolve(&snap, &ctx, Some(&caller("agents", Some("ops"), "acme"))).reason,
+            Some("agent_token_required")
+        );
+        // mode: obo – delegiertes Token mit aud = Blueprint.
+        snap.mcp_credential_bindings[2] =
+            binding("a", "graph", ScopeLevel::Agent, &target, "agent-obo");
+        let token = |aud: &str| DelegatedToken {
+            issuer: "entra".into(),
+            kind: WorkloadTokenKind::Delegated,
+            tenant: Some("tid".into()),
+            user: Some("oid-anna".into()),
+            audiences: vec![aud.into()],
+            expires_at: i64::MAX,
+            token: SecretString::new("eyJ.user.token"),
+        };
+        let c = resolve(
+            &snap,
+            &ctx,
+            Some(&agent_caller(
+                WorkloadTokenKind::Delegated,
+                Some(token("bp")),
+            )),
+        );
+        assert!(c.error.is_none(), "{:?}", c.error);
+        assert_eq!(c.identity, format!("agent-obo#agent:{AGENT}/tid/oid-anna"));
+        assert!(c.delegated.is_some());
+        let c = resolve(
+            &snap,
+            &ctx,
+            Some(&agent_caller(
+                WorkloadTokenKind::Delegated,
+                Some(token("api://ai-gw")),
+            )),
+        );
+        assert_eq!(c.reason, Some("obo_audience_mismatch"));
+        let c = resolve(
+            &snap,
+            &ctx,
+            Some(&agent_caller(WorkloadTokenKind::App, None)),
+        );
+        assert_eq!(c.reason, Some("obo_token_required"));
     }
 }

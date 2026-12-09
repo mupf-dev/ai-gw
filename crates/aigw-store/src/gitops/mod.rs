@@ -99,6 +99,9 @@ pub struct ApplyOptions {
     pub mcp_token_targets: Vec<aigw_core::config::McpTokenTarget>,
     /// `mcp.auth.allow_dynamic_registration` (AIGW-155): `client.registration: dcr` erlaubt.
     pub mcp_allow_dynamic_registration: bool,
+    /// `mcp.auth.agent_blueprints` (AIGW-157): Blueprints für `entra-agent-id` (leer: solche
+    /// Profile sind ein Fehler).
+    pub mcp_agent_blueprints: Vec<aigw_core::config::McpAgentBlueprint>,
 }
 
 impl Default for ApplyOptions {
@@ -115,6 +118,7 @@ impl Default for ApplyOptions {
             manage_users: true,
             mcp_token_targets: Vec::new(),
             mcp_allow_dynamic_registration: false,
+            mcp_agent_blueprints: Vec::new(),
         }
     }
 }

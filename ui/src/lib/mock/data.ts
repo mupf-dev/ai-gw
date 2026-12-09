@@ -168,6 +168,13 @@ export const ROUTES: RouteRule[] = [
   { id: 'r7', match: 'o3*', target: 'gpt-4o', teams: ['data'], note: 'Test: Reasoning-Modelle', enabled: false },
 ];
 
+// ------------------------------------------------------------------ Agent-Identitäten (AIGW-157)
+/** Agent-Identitäten eines Agent Identity Blueprints (Microsoft Entra Agent ID) am Key support-bot-prod. */
+export const MOCK_AGENTS = [
+  { id: '7c1e2a90-4b6d-4f0e-9a3c-2d5e8f1b6a47', description: 'Ticket-Agent (autonom)' },
+  { id: '3f9b0c12-8e4a-4d7b-b1c5-6a2e9d0f4c83', description: 'Postfach-Assistent (im Auftrag)' },
+];
+
 // ------------------------------------------------------------------ Keys
 const KEY_NAMES: [string, string][] = [
   ['support-bot-prod', 'support'],

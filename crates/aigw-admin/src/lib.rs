@@ -140,6 +140,8 @@ pub struct AdminState {
     pub(crate) mcp_token_targets: Arc<[aigw_core::config::McpTokenTarget]>,
     /// `mcp.auth.allow_dynamic_registration` (AIGW-155): `client.registration: dcr` erlaubt.
     pub(crate) mcp_allow_dcr: bool,
+    /// `mcp.auth.agent_blueprints` (AIGW-157): YAML-Freigabe für `entra-agent-id`.
+    pub(crate) mcp_agent_blueprints: Arc<[aigw_core::config::McpAgentBlueprint]>,
     /// Verbindungen je Nutzer (AIGW-155; ohne: `404` auf die Verbindungs-Routen).
     pub(crate) mcp_connections: Option<Arc<mcp_connections::McpConnections>>,
 }
@@ -217,6 +219,7 @@ impl AdminState {
             startup: Arc::default(),
             mcp_token_targets: Arc::from(Vec::new()),
             mcp_allow_dcr: false,
+            mcp_agent_blueprints: Arc::from(Vec::new()),
             mcp_connections: None,
         }
     }
@@ -237,6 +240,17 @@ impl AdminState {
     #[must_use]
     pub fn with_mcp_dynamic_registration(mut self, allow: bool) -> Self {
         self.mcp_allow_dcr = allow;
+        self
+    }
+
+    /// `mcp.auth.agent_blueprints` (AIGW-157): Profile `entra-agent-id` mit einem nicht
+    /// freigegebenen Blueprint sonst `422`.
+    #[must_use]
+    pub fn with_mcp_agent_blueprints(
+        mut self,
+        blueprints: Vec<aigw_core::config::McpAgentBlueprint>,
+    ) -> Self {
+        self.mcp_agent_blueprints = Arc::from(blueprints);
         self
     }
 
@@ -430,6 +444,7 @@ impl AdminState {
             startup: Arc::default(),
             mcp_token_targets: Arc::from(Vec::new()),
             mcp_allow_dcr: false,
+            mcp_agent_blueprints: Arc::from(Vec::new()),
             mcp_connections: None,
         })
     }

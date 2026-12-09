@@ -201,6 +201,9 @@ impl ToolPolicySpec {
         {
             return Err("appliesTo: mcp gibt es nicht auf Ebene model-group".into());
         }
+        if self.scope.level == ScopeLevel::Agent {
+            return Err("scope: Ebene `agent` gibt es nur bei MCP-Freigaben und -Bindungen".into());
+        }
         if self.scope.level == ScopeLevel::Global && self.scope.target.is_some() {
             return Err("scope: Ebene `global` hat kein Ziel".into());
         }
@@ -457,7 +460,8 @@ fn rank(l: ScopeLevel) -> u8 {
         ScopeLevel::Organization => 1,
         ScopeLevel::Team => 2,
         ScopeLevel::ModelGroup => 3,
-        ScopeLevel::ApiKey => 4,
+        // Werkzeug-Richtlinien kennen die Ebene `agent` nicht (nur MCP, AIGW-157).
+        ScopeLevel::ApiKey | ScopeLevel::Agent => 4,
     }
 }
 
@@ -469,6 +473,7 @@ impl Compiled {
             ScopeLevel::Team => ctx.team,
             ScopeLevel::ApiKey => ctx.api_key,
             ScopeLevel::ModelGroup => ctx.model_group,
+            ScopeLevel::Agent => None,
         };
         want.is_some_and(|w| self.target.as_deref() == Some(w))
     }

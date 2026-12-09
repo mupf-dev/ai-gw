@@ -11,7 +11,9 @@
 //! - **Obergrenzen L:** Je Ebene mit `limit`-Freigaben deren Vereinigung; alle diese Ebenen
 //!   werden geschnitten.
 //! - **Innere Einschränkung I:** Für Keys **mit Team** schneidet die Vereinigung der Freigaben
-//!   auf `api-key:K` (die Team-Freigabe bleibt damit Obergrenze wie bisher).
+//!   auf `api-key:K` (die Team-Freigabe bleibt damit Obergrenze wie bisher). Freigaben auf
+//!   `agent:A` (AIGW-157) schränken **immer** ein – auch bei Keys ohne Team –, je Ebene
+//!   vereinigt und mit der Key-Ebene geschnitten.
 //! - **Ausschlüsse X:** `!muster` aus **allen** anwendbaren Freigaben (Ausschluss gewinnt).
 //! - Tool t erlaubt ⇔ t ∈ E ∩ L ∩ I und t ∉ X; leere `tools` bzw. nur Ausschlüsse heißt je
 //!   Freigabe „alle“. Eine `limit`-Freigabe mit `!*` sperrt den Server ganz.
@@ -57,6 +59,9 @@ pub struct Caller<'a> {
     pub team: Option<&'a str>,
     /// Organisation des Keys (mit Team die des Teams).
     pub organization: Option<&'a str>,
+    /// Workload-/Agent-Identität `<aussteller>/<kennung>` bei Anmeldung per Access-Token
+    /// (AIGW-157, Ebene `agent`).
+    pub agent: Option<&'a str>,
 }
 
 impl<'a> Caller<'a> {
@@ -72,7 +77,15 @@ impl<'a> Caller<'a> {
             api_key: key.key.metadata.name.as_str(),
             team: key.team.as_ref().map(|t| t.metadata.name.as_str()),
             organization,
+            agent: None,
         }
+    }
+
+    /// Mit Agent-Identität (`<aussteller>/<kennung>`, AIGW-157).
+    #[must_use]
+    pub fn with_agent(mut self, agent: Option<&'a str>) -> Self {
+        self.agent = agent;
+        self
     }
 }
 
@@ -101,7 +114,11 @@ pub fn role_of(spec: &McpGrantSpec, caller: &Caller<'_>) -> Option<GrantRole> {
                 McpGrantMode::Limit => GrantRole::Restrict,
             }
         }),
-        ScopeLevel::ApiKey | ScopeLevel::ModelGroup => None,
+        // AIGW-157: Agent-Freigaben schränken immer ein (K1/K3: innere Ebene).
+        ScopeLevel::Agent if caller.agent.is_some() && target == caller.agent => {
+            Some(GrantRole::Restrict)
+        }
+        ScopeLevel::ApiKey | ScopeLevel::ModelGroup | ScopeLevel::Agent => None,
     }
 }
 
@@ -211,7 +228,13 @@ pub struct Access {
 impl Access {
     /// Wertet die Freigaben des Snapshots für `key` aus (nur aktive Server).
     pub fn for_key(snap: &Snapshot, key: &KeyCtx) -> Self {
-        let caller = Caller::of(key);
+        Self::for_key_agent(snap, key, None)
+    }
+
+    /// Wie [`Access::for_key`], zusätzlich mit den Freigaben der Agent-Identität `agent`
+    /// (`<aussteller>/<kennung>`, AIGW-157).
+    pub fn for_key_agent(snap: &Snapshot, key: &KeyCtx, agent: Option<&str>) -> Self {
+        let caller = Caller::of(key).with_agent(agent);
         Self::evaluate(
             snap.mcp_grants
                 .iter()
@@ -647,6 +670,44 @@ mod tests {
             assert!(allowed(&a).is_empty());
         }
         assert_eq!(allowed(&eval(g10, &other)), ALL);
+    }
+
+    /// AIGW-157: Freigaben auf `agent:A` schränken ein (mit und ohne Team) und gelten nur für
+    /// genau diese Identität.
+    #[test]
+    fn agent_grants_restrict() {
+        const A: ScopeLevel = ScopeLevel::Agent;
+        let agent = "entra/11112222-bbbb-3333-cccc-4444dddd5555";
+        let k1 = key_in("k1", Some("platform"), "acme");
+        let k2 = key_in("k2", None, "acme");
+        let grants = vec![
+            grant_m("t", ScopeLevel::Team, "platform", Allow, &[]),
+            grant_m("k", ScopeLevel::ApiKey, "k2", Allow, &[]),
+            grant_m("a", A, agent, Allow, &["get_*", "!get_secret"]),
+        ];
+        let s = snap(grants);
+        // Ohne Agent: Team bzw. Key erteilt alles.
+        assert_eq!(allowed(&Access::for_key(&s, &k1)), ALL);
+        assert_eq!(allowed(&Access::for_key(&s, &k2)), ALL);
+        // Mit Agent: eingeschränkt auf get_* (auch beim Key ohne Team).
+        for k in [&k1, &k2] {
+            let a = Access::for_key_agent(&s, k, Some(agent));
+            assert_eq!(allowed(&a), ["get_issue"]);
+            assert!(!a.tool_allowed("gh", "get_secret"));
+        }
+        // Anderer Agent: Freigabe nicht anwendbar.
+        let a = Access::for_key_agent(&s, &k1, Some("entra/other"));
+        assert_eq!(allowed(&a), ALL);
+        // Agent-Freigabe allein erteilt nichts.
+        let s = snap(vec![grant_m("a", A, agent, Allow, &[])]);
+        assert!(!Access::for_key_agent(&s, &k1, Some(agent)).server_allowed("gh"));
+        assert_eq!(
+            role_of(
+                &s.mcp_grants[0].spec,
+                &Caller::of(&k1).with_agent(Some(agent))
+            ),
+            Some(GrantRole::Restrict)
+        );
     }
 
     #[test]

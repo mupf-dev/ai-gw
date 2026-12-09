@@ -138,6 +138,9 @@ pub struct McpConnections {
     /// Backoff je Verbindung: (bis, letzte Dauer).
     backoff: Mutex<HashMap<Id, (Instant, Duration)>>,
     discovery: Mutex<HashMap<String, (Instant, Arc<AsMetadata>)>>,
+    /// Gauge `aigw_mcp_user_connections{server,status}` (aus der Datenbank, alle 60 s;
+    /// AIGW-157). `None` bis zur ersten Zählung.
+    gauge: Mutex<Option<Vec<(String, String, i64)>>>,
 }
 
 impl fmt::Debug for McpConnections {
@@ -214,7 +217,49 @@ impl McpConnections {
             forced: Mutex::new(std::collections::HashSet::new()),
             backoff: Mutex::new(HashMap::new()),
             discovery: Mutex::new(HashMap::new()),
+            gauge: Mutex::new(None),
         })
+    }
+
+    /// Zählt die Verbindungen je (Server, Zustand) neu (Gauge `aigw_mcp_user_connections`).
+    pub async fn refresh_gauge(&self) {
+        match self.store.count_mcp_user_tokens().await {
+            Ok(rows) => {
+                *self.gauge.lock().unwrap_or_else(PoisonError::into_inner) = Some(rows);
+            }
+            Err(e) => tracing::warn!(error = %e, "MCP-Verbindungen: Zählung fehlgeschlagen"),
+        }
+    }
+
+    /// `aigw_mcp_user_connections{server,status}` (Konzept 20 §15; keine Nutzer-Labels).
+    pub fn render_prometheus(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        let Some(rows) = self
+            .gauge
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        else {
+            return;
+        };
+        let esc = |s: &str| {
+            s.replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n")
+        };
+        out.push_str(
+            "# HELP aigw_mcp_user_connections Gespeicherte MCP-Verbindungen je Nutzer \
+             (oauth2-user, user-token) nach Server und Zustand.\n\
+             # TYPE aigw_mcp_user_connections gauge\n",
+        );
+        for (server, status, n) in rows {
+            let _ = writeln!(
+                out,
+                "aigw_mcp_user_connections{{server=\"{}\",status=\"{}\"}} {n}",
+                esc(&server),
+                esc(&status)
+            );
+        }
     }
 
     /// Hintergrund-Task: Weckrufe über geänderte Verbindungen (eigener Prozess und – bei
@@ -224,6 +269,14 @@ impl McpConnections {
         if let Some(h) = self.store.spawn_mcp_token_listener() {
             out.push(h);
         }
+        // AIGW-157: Gauge `aigw_mcp_user_connections` alle 60 s aus der Datenbank.
+        let me = Arc::clone(self);
+        out.push(tokio::spawn(async move {
+            loop {
+                me.refresh_gauge().await;
+                tokio::time::sleep(Duration::from_secs(60)).await;
+            }
+        }));
         let me = Arc::clone(self);
         let mut rx = self.store.subscribe_mcp_token_signals();
         out.push(tokio::spawn(async move {

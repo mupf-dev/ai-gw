@@ -16,7 +16,7 @@
   import { listPage } from '../lib/api/client';
   import { CONNECTION_STATE, credentials, mcpBindings, mcpEffective, mcpGrants, mcpServers, mcpStatus, NAME_HINT, NAME_RE, revokeUserConnection, secrets, userConnections, type McpBinding, type McpEffective, type McpGrant, type McpServer, type S, type UserConnection } from '../lib/api/resources';
   import McpAuthEditor from '../lib/admin/McpAuthEditor.svelte';
-  import { authSummary, blankAuthForm, checkAuthForm, fromAuthForm, METHOD_SHORT, toAuthForm, type AuthForm, type AuthJson } from '../lib/mcpAuth';
+  import { authSummary, blankAuthForm, checkAuthForm, fromAuthForm, isAgentTarget, METHOD_SHORT, toAuthForm, type AuthForm, type AuthJson } from '../lib/mcpAuth';
   import AsyncState from '../lib/admin/AsyncState.svelte';
   import ConfirmDialog from '../lib/admin/ConfirmDialog.svelte';
   import { formErrorOf, handleError, Loader, splitList } from '../lib/admin/errors.svelte';
@@ -101,18 +101,23 @@
   }
 
   // Verweise (nur Namen – Werte sind nie lesbar).
-  let refs = $state<{ secrets: string[]; credentials: string[]; keys: string[] }>({ secrets: [], credentials: [], keys: [] });
+  let refs = $state<{ secrets: string[]; credentials: string[]; keys: string[]; agents: string[] }>({ secrets: [], credentials: [], keys: [], agents: [] });
   let refsLoaded = false;
   async function loadRefs() {
     if (refsLoaded) return;
     refsLoaded = true;
     const names = async (p: Promise<{ metadata: { name: string } }[]>) => (await p.catch(() => [])).map((x) => x.metadata.name);
-    const [s, c, k] = await Promise.all([
-      names(secrets.list()),
-      names(credentials.list()),
-      names(listPage<{ metadata: { name: string } }>('/admin/api/v1/api-keys', {}, 200).then((p) => p.items)),
-    ]);
-    refs = { secrets: s, credentials: c, keys: k };
+    type KeyRef = { metadata: { name: string }; spec?: { workloadIdentities?: { issuer: string; subject: string }[] } };
+    const keyList = await listPage<KeyRef>('/admin/api/v1/api-keys', {}, 200)
+      .then((p) => p.items)
+      .catch(() => [] as KeyRef[]);
+    const [s, c] = await Promise.all([names(secrets.list()), names(credentials.list())]);
+    // AIGW-157: Ziele der Ebene `agent` aus den Workload-Identitäten der Keys (GUIDs klein wie im Gateway).
+    const guid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+    const agents = keyList.flatMap((k) =>
+      (k.spec?.workloadIdentities ?? []).map((w) => `${w.issuer}/${guid.test(w.subject) ? w.subject.toLowerCase() : w.subject}`),
+    );
+    refs = { secrets: s, credentials: c, keys: keyList.map((k) => k.metadata.name), agents };
   }
 
   /** „k: v“ bzw. „k=v“ je Zeile ↔ Objekt. */
@@ -313,15 +318,16 @@
   }
 
   // ------------------------------------------------------------ Freigabe-Formular
-  type GrantLevel = 'global' | 'organization' | 'team' | 'api-key';
+  type GrantLevel = 'global' | 'organization' | 'team' | 'api-key' | 'agent';
   type GrantMode = S['McpGrantMode'];
   const GRANT_LEVELS: { value: GrantLevel; label: string }[] = [
     { value: 'global', label: 'Global (alle Keys)' },
     { value: 'organization', label: 'Organisation' },
     { value: 'team', label: 'Team' },
     { value: 'api-key', label: 'API-Key (innerhalb der Team-Freigabe)' },
+    { value: 'agent', label: 'Agent (schränkt den Key für diese Agent-Identität ein)' },
   ];
-  const LEVEL_LABEL: Record<string, string> = { global: 'Global', organization: 'Organisation', team: 'Team', 'api-key': 'Key' };
+  const LEVEL_LABEL: Record<string, string> = { global: 'Global', organization: 'Organisation', team: 'Team', 'api-key': 'Key', agent: 'Agent' };
   const GRANT_MODES: { value: GrantMode; label: string }[] = [
     { value: 'allow', label: 'Erteilen (allow) – Freigaben der Ebenen werden vereinigt' },
     { value: 'limit', label: 'Obergrenze (limit) – begrenzt diese Ebene und alles darunter' },
@@ -329,7 +335,10 @@
   const ROLE_LABEL: Record<S['McpGrantRole'], string> = { grant: 'erteilt', limit: 'Obergrenze', restrict: 'schränkt ein' };
   const ROLE_TONE: Record<S['McpGrantRole'], 'success' | 'warning' | 'info'> = { grant: 'success', limit: 'warning', restrict: 'info' };
   const blankGrant = () => ({ name: '', server: '', level: 'team' as GrantLevel, mode: 'allow' as GrantMode, target: '', tools: '', requireRun: false });
-  const targetLabel = (l: GrantLevel) => (l === 'organization' ? 'Organisation' : l === 'team' ? 'Team' : 'API-Key');
+  const targetLabel = (l: GrantLevel | BindLevel) =>
+    l === 'organization' ? 'Organisation' : l === 'team' ? 'Team' : l === 'agent' ? 'Agent-Identität (Aussteller/Kennung)' : 'API-Key';
+  /** AIGW-157: Agent-Identitäten der Keys (`<aussteller>/<kennung>`) für Auswahllisten. */
+  const agentTargets = $derived(refs.agents);
   let gf = $state(blankGrant());
   let gOpen = $state(false);
   let gEdit = $state<string | null>(null);
@@ -361,7 +370,7 @@
       const s = r.data.spec;
       gEtag = r.etag;
       gLoaded = r.data;
-      const level: GrantLevel = (['global', 'organization', 'team', 'api-key'] as string[]).includes(s.subject.level) ? (s.subject.level as GrantLevel) : 'team';
+      const level: GrantLevel = (['global', 'organization', 'team', 'api-key', 'agent'] as string[]).includes(s.subject.level) ? (s.subject.level as GrantLevel) : 'team';
       gf = { name, server: s.server, level, mode: s.mode ?? 'allow', target: s.subject.target ?? '', tools: (s.tools ?? []).join('\n'), requireRun: !!s.requireRun };
     } catch (e) {
       handleError(e, { action: 'Freigabe laden' });
@@ -382,6 +391,7 @@
     if (!gEdit && !NAME_RE.test(gf.name)) e.name = 'Ungültiger Name.';
     if (!gf.server) e.server = 'Server wählen.';
     if (gf.level !== 'global' && !gf.target.trim()) e.target = `${targetLabel(gf.level)} angeben.`;
+    else if (gf.level === 'agent' && !isAgentTarget(gf.target.trim())) e.target = 'Form „aussteller/kennung“ (GUID klein), z. B. entra-prod/aaaa1111-….';
     const tools = splitList(gf.tools);
     if (tools.some((t) => t.slice(1).includes('!'))) e.tools = '„!“ nur am Anfang eines Musters.';
     gErr = e;
@@ -394,7 +404,7 @@
       ...(gLoaded?.spec ?? {}),
       server: gf.server,
       subject: gf.level === 'global' ? { level: 'global' } : { level: gf.level, target: gf.target.trim() },
-      mode: gf.level === 'api-key' ? 'allow' : gf.mode,
+      mode: gf.level === 'api-key' || gf.level === 'agent' ? 'allow' : gf.mode,
       tools,
       requireRun: gf.requireRun,
     };
@@ -417,8 +427,9 @@
   }
 
   // ------------------------------------------------------------ Bindungen (AIGW-154)
-  type BindLevel = 'organization' | 'team' | 'api-key';
+  type BindLevel = 'organization' | 'team' | 'api-key' | 'agent';
   const BIND_LEVELS: { value: BindLevel; label: string }[] = [
+    { value: 'agent', label: 'Agent (gewinnt vor dem Key)' },
     { value: 'api-key', label: 'API-Key' },
     { value: 'team', label: 'Team' },
     { value: 'organization', label: 'Organisation' },
@@ -489,6 +500,7 @@
     if (!bEdit && !NAME_RE.test(bf.name)) e.name = 'Ungültiger Name.';
     if (!bf.server) e.server = 'Server wählen.';
     if (!bf.target.trim()) e.target = 'Ziel angeben.';
+    else if (bf.level === 'agent' && !isAgentTarget(bf.target.trim())) e.target = 'Form „aussteller/kennung“ (GUID klein), z. B. entra-prod/aaaa1111-….';
     if (!inline && !bf.profile) e.profile = 'Profil wählen.';
     bErr = e;
     bError = null;
@@ -562,7 +574,7 @@
   };
 
   // ------------------------------------------------------------ Wirksam für … (AIGW-153)
-  const ef = $state({ server: '', apiKey: '', tools: '', user: '' });
+  const ef = $state({ server: '', apiKey: '', tools: '', user: '', agent: '' });
   let eff = $state<McpEffective | null>(null);
   let effBusy = $state(false);
   let effError = $state<string | null>(null);
@@ -606,7 +618,7 @@
     }
     effBusy = true;
     try {
-      eff = await mcpEffective(ef.server, ef.apiKey.trim(), splitList(ef.tools.replaceAll(',', '\n')).join(','), ef.user.trim());
+      eff = await mcpEffective(ef.server, ef.apiKey.trim(), splitList(ef.tools.replaceAll(',', '\n')).join(','), ef.user.trim(), ef.agent.trim());
     } catch (e) {
       eff = null;
       effError = formErrorOf(e, 'Auswertung');
@@ -833,7 +845,11 @@
         <Field label="Nutzer" optional hint="Aufruf im Auftrag dieses Nutzers (delegiertes Entra-Token, z. B. für entra-obo)">
           {#snippet children({ id })}<Input {id} bind:value={ef.user} autocomplete="off" placeholder="anna" />{/snippet}
         </Field>
+        <Field label="Agent" optional hint="Agent-Identität des Keys (aussteller/kennung): Aufruf mit dem Token dieses Agenten (Ebene agent, entra-agent-id)">
+          {#snippet children({ id })}<Input {id} bind:value={ef.agent} list="effective-agents" autocomplete="off" placeholder="entra-prod/aaaa1111-…" />{/snippet}
+        </Field>
         <datalist id="effective-keys">{#each refs.keys as k (k)}<option value={k}></option>{/each}</datalist>
+        <datalist id="effective-agents">{#each agentTargets as a (a)}<option value={a}></option>{/each}</datalist>
         <div class="flex items-center gap-3 sm:col-span-3">
           <Button type="submit" variant="primary" icon="search" loading={effBusy} data-testid="mcp-effective-run">Auswerten</Button>
           {#if effError}<span class="text-sm text-danger-fg" role="alert">{effError}</span>{/if}
@@ -845,6 +861,7 @@
         <p class="flex flex-wrap items-center gap-2 text-sm">
           <span class="font-mono">{eff.apiKey}</span>
           <span class="text-fg-muted">(Organisation {eff.organization}{eff.team ? `, Team ${eff.team}` : ', ohne Team'})</span>
+          {#if eff.agent}<Badge tone="accent" icon="cpu" mono>{eff.agent}</Badge>{/if}
           {#if eff.serverAllowed}<Badge tone="success" dot>Server freigegeben</Badge>{:else}<Badge tone="danger" dot>Server nicht freigegeben</Badge>{/if}
           {#if eff.requireRun}<Badge tone="warning" icon="lock">nur mit Laufkennung</Badge>{/if}
         </p>
@@ -877,7 +894,7 @@
                 {#if a.binding}<span>Bindung <span class="font-mono">{a.binding}</span> →</span>{:else}<span class="text-fg-muted">{ORIGIN_LABEL[a.origin] ?? a.origin}</span>{/if}
                 {#if a.profile}<span>Profil <span class="font-mono">{a.profile}</span></span>{/if}
                 <Badge mono tone={a.method === 'none' ? 'neutral' : 'info'}>{a.method}</Badge>
-                {#if a.userBound}<Badge tone="outline" icon="user">je Nutzer{a.user ? ` · ${a.user}` : ''}</Badge>{/if}
+                {#if a.actingAgent}<span data-testid="mcp-effective-agent"><Badge tone="outline" icon="cpu">als Agent {a.actingAgent}{a.user ? ` · für ${a.user}` : ''}</Badge></span>{:else if a.userBound}<Badge tone="outline" icon="user">je Nutzer{a.user ? ` · ${a.user}` : ''}</Badge>{/if}
                 {#if a.error}<Badge tone="danger">{a.errorCode ? `${a.errorCode}: ` : ''}{a.error}</Badge>{/if}
               </p>
               {#if a.userBound}
@@ -910,7 +927,7 @@
                   <span class="font-mono">{t.name}</span>
                   {#if t.allowed}<Badge tone="success">erlaubt</Badge>{:else}<Badge tone="danger">nicht erlaubt</Badge>{/if}
                   <span class="text-xs text-fg-muted">
-                    {#if t.grantedBy.length}erteilt durch {t.grantedBy.join(', ')}{:else}keine Erteilung{/if}{#if t.limitedBy.length}; begrenzt durch {t.limitedBy.join(', ')}{/if}{#if t.restrictedBy.length}; Key-Freigabe {t.restrictedBy.join(', ')}{/if}{#if t.excludedBy.length}; ausgeschlossen durch {t.excludedBy.join(', ')}{/if}{#if t.outside.length}; außerhalb: {t.outside.map((o) => (o.startsWith('limit:') ? `Obergrenze ${LEVEL_LABEL[o.slice(6)] ?? o.slice(6)}` : 'Key-Freigabe')).join(', ')}{/if}
+                    {#if t.grantedBy.length}erteilt durch {t.grantedBy.join(', ')}{:else}keine Erteilung{/if}{#if t.limitedBy.length}; begrenzt durch {t.limitedBy.join(', ')}{/if}{#if t.restrictedBy.length}; eingeschränkt durch {t.restrictedBy.join(', ')}{/if}{#if t.excludedBy.length}; ausgeschlossen durch {t.excludedBy.join(', ')}{/if}{#if t.outside.length}; außerhalb: {t.outside.map((o) => (o.startsWith('limit:') ? `Obergrenze ${LEVEL_LABEL[o.slice(6)] ?? o.slice(6)}` : `Einschränkung ${LEVEL_LABEL[o.slice(9)] ?? o.slice(9)}`)).join(', ')}{/if}
                   </span>
                 </li>
               {/each}
@@ -1091,7 +1108,7 @@
   <Field label="Für">
     {#snippet children({ id })}<Select {id} bind:value={gf.level} items={GRANT_LEVELS} />{/snippet}
   </Field>
-  {#if gf.level !== 'api-key'}
+  {#if gf.level !== 'api-key' && gf.level !== 'agent'}
     <Field label="Modus" error={gErr.mode} hint={gf.level === 'organization' && gf.mode === 'limit' ? 'Obergrenzen einer Organisation setzt nur der globale Admin.' : undefined} class="sm:col-span-2">
       {#snippet children({ id, describedby })}<Select {id} {describedby} bind:value={gf.mode} items={GRANT_MODES} />{/snippet}
     </Field>
@@ -1101,7 +1118,7 @@
       {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={gf.target} list="grant-targets" aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
     </Field>
   {/if}
-  <datalist id="grant-targets">{#each gf.level === 'team' ? catalog.teams.map((t) => t.metadata.name) : gf.level === 'organization' ? catalog.orgs.map((o) => o.metadata.name) : refs.keys as t (t)}<option value={t}></option>{/each}</datalist>
+  <datalist id="grant-targets">{#each gf.level === 'team' ? catalog.teams.map((t) => t.metadata.name) : gf.level === 'organization' ? catalog.orgs.map((o) => o.metadata.name) : gf.level === 'agent' ? agentTargets : refs.keys as t (t)}<option value={t}></option>{/each}</datalist>
   <Field label="Tools" optional hint="Glob-Muster je Zeile (* und ?), „!muster“ schließt aus; leer = alle Tools" error={gErr.tools} class="sm:col-span-2">
     {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-20 font-mono']} bind:value={gf.tools} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false" placeholder={'search_*\n!delete_*'}></textarea>{/snippet}
   </Field>
@@ -1122,10 +1139,10 @@
   <Field label="Für">
     {#snippet children({ id })}<Select {id} bind:value={bf.level} items={BIND_LEVELS} />{/snippet}
   </Field>
-  <Field label={bf.level === 'organization' ? 'Organisation' : bf.level === 'team' ? 'Team' : 'API-Key'} required error={bErr.target} class="sm:col-span-2">
+  <Field label={targetLabel(bf.level)} required error={bErr.target} class="sm:col-span-2">
     {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={bf.target} list="binding-targets" aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
   </Field>
-  <datalist id="binding-targets">{#each bf.level === 'team' ? catalog.teams.map((t) => t.metadata.name) : bf.level === 'organization' ? catalog.orgs.map((o) => o.metadata.name) : refs.keys as t (t)}<option value={t}></option>{/each}</datalist>
+  <datalist id="binding-targets">{#each bf.level === 'team' ? catalog.teams.map((t) => t.metadata.name) : bf.level === 'organization' ? catalog.orgs.map((o) => o.metadata.name) : bf.level === 'agent' ? agentTargets : refs.keys as t (t)}<option value={t}></option>{/each}</datalist>
   {#if bLoaded?.spec.auth}
     <p class="rounded-md border border-warning-fg/30 bg-warning-bg px-3 py-2 text-sm text-warning-fg sm:col-span-2" data-testid="mcp-binding-inline">Eigene Anmeldung ({authSummary(bLoaded.spec.auth as AuthJson)}) – nur über Admin-API/GitOps änderbar, bleibt beim Speichern erhalten.</p>
   {:else}

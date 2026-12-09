@@ -469,6 +469,11 @@ impl Recorder {
         if !self.span.is_disabled() {
             self.span
                 .record("aigw.mcp.auth.method", auth.method.as_str());
+            self.span.record("aigw.mcp.auth.identity", auth.identity);
+            // AIGW-157: Agent-Identität, als die das Gateway beim Upstream handelte.
+            if let Some(a) = &auth.acting_agent {
+                self.span.record("aigw.mcp.auth.agent", a.as_str());
+            }
         }
         if let Some(r) = self.rec()
             && let Some(m) = r.mcp.as_mut()

@@ -1,7 +1,8 @@
 <!-- SPDX-FileCopyrightText: 2026 mupf-dev -->
 <!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
 <script lang="ts">
-  // Anmeldeprofil eines MCP-Servers (AIGW-154, Konzept 20 §5; AIGW-156: entra-obo; AIGW-155: oauth2-user, user-token): Formular je Verfahren. Geheimnisse nur als Verweis auf
+  // Anmeldeprofil eines MCP-Servers (AIGW-154, Konzept 20 §5; AIGW-156: entra-obo; AIGW-155: oauth2-user, user-token;
+  // AIGW-157: entra-agent-id): Formular je Verfahren. Geheimnisse nur als Verweis auf
   // ein Secret (Name + Feld) – Werte sind nie lesbar. Hinweise zu den Schaltern der Startkonfiguration
   // (mcp.auth.token_targets, upstream.entra.ambient_identity), die die UI bewusst nicht ändern kann.
   import { AUTH_METHODS, type AuthForm } from '../mcpAuth';
@@ -169,6 +170,48 @@
     <Field label="Delegierte Scopes" required error={errors.scopes} hint="je Zeile, z. B. https://graph.microsoft.com/Mail.Read – alle aus mcp.auth.token_targets" class="sm:col-span-2">
       {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-10 font-mono']} bind:value={form.scopes} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false"></textarea>{/snippet}
     </Field>
+  {:else if form.method === 'entra-agent-id'}
+    <p class="rounded-md border border-warning-fg/30 bg-warning-bg px-3 py-2 text-xs text-warning-fg sm:col-span-2" data-testid="mcp-auth-agent-hint">
+      Gateway als Agent-Host: SymphonAI hält das Credential des Agent Identity Blueprints und holt für die anmeldende Agent-Identität erst das Blueprint-Token (<span class="font-mono">fmi_path</span>), dann ein Token <em>als</em> Agent. Nur mit Freigabe des Blueprints in <span class="font-mono">mcp.auth.agent_blueprints</span> und Scopes aus <span class="font-mono">mcp.auth.token_targets</span> (Startkonfiguration).
+    </p>
+    <Field label="Modus">
+      {#snippet children({ id })}<Select {id} bind:value={form.agentMode} items={[{ value: 'app', label: 'app – eigenes Token des Agenten (autonom)' }, { value: 'obo', label: 'obo – im Auftrag des Nutzers' }]} />{/snippet}
+    </Field>
+    <Field label="Aussteller" required error={errors.oboIssuer} hint="Name aus auth.jwt.issuers (Profil entra)">
+      {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.oboIssuer} aria-describedby={describedby} aria-invalid={invalid || undefined} placeholder="entra-prod" autocomplete="off" />{/snippet}
+    </Field>
+    <Field label="Agent-Identitäten (App-ID)" required error={errors.agents} hint="je Zeile; nur diese Agenten des Blueprints (Positivliste)" class="sm:col-span-2">
+      {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-10 font-mono']} bind:value={form.agents} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false" placeholder="aaaa1111-2222-3333-4444-555566667777"></textarea>{/snippet}
+    </Field>
+    <Field label="Anmeldung des Blueprints bei Entra">
+      {#snippet children({ id })}<Select {id} bind:value={form.entraCredential} items={[{ value: 'federatedManagedIdentity', label: 'Managed Identity als Federated Credential (empfohlen)' }, { value: 'clientCertificate', label: 'Zertifikat (PEM)' }, { value: 'clientSecret', label: 'Client-Secret (nur Test)' }, { value: 'workloadIdentity', label: 'Workload Identity (AKS)' }]} />{/snippet}
+    </Field>
+    <Field label="Tenant-ID" required={form.entraCredential !== 'workloadIdentity'} optional={form.entraCredential === 'workloadIdentity'} error={errors.tenantId}>
+      {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.tenantId} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
+    </Field>
+    <Field label="App-ID des Blueprints" required error={errors.entraClientId}>
+      {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.entraClientId} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
+    </Field>
+    {#if !ambient}
+      <Field label="Secret ({form.entraCredential === 'clientCertificate' ? 'Zertifikat + Schlüssel' : 'Client-Secret'})" required error={errors.entraSecret}>
+        {#snippet children({ id, describedby, invalid })}<Select {id} bind:value={form.entraSecret} items={secretItems} {describedby} {invalid} />{/snippet}
+      </Field>
+      <Field label="Authority" optional hint="Sovereign Clouds, nur https://host">
+        {#snippet children({ id })}<Input {id} bind:value={form.authority} placeholder="https://login.microsoftonline.com" autocomplete="off" />{/snippet}
+      </Field>
+    {:else if form.entraCredential === 'federatedManagedIdentity'}
+      <Field label="Client-ID der Managed Identity" required error={errors.miClientId} hint="nur mit upstream.entra.ambient_identity: true">
+        {#snippet children({ id, describedby, invalid })}<Input {id} bind:value={form.miClientId} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" />{/snippet}
+      </Field>
+    {/if}
+    {#if form.agentMode === 'obo'}
+      <Field label="Erlaubte Zielgruppen (aud)" optional hint="Standard: App-ID des Blueprints und api://<App-ID>" class="sm:col-span-2">
+        {#snippet children({ id })}<Input {id} bind:value={form.oboAudiences} autocomplete="off" />{/snippet}
+      </Field>
+    {/if}
+    <Field label={form.agentMode === 'app' ? 'Scope' : 'Delegierte Scopes'} required error={errors.scopes} hint={form.agentMode === 'app' ? 'genau einer, z. B. api://<app>/.default (App-Rechte des Agenten)' : 'je Zeile – alle aus mcp.auth.token_targets'} class="sm:col-span-2">
+      {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-10 font-mono']} bind:value={form.scopes} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false"></textarea>{/snippet}
+    </Field>
   {:else if form.method === 'oauth2-user'}
     <p class="rounded-md border border-line bg-surface-2 px-3 py-2 text-xs text-fg-muted sm:col-span-2" data-testid="mcp-auth-user-hint">
       Je Nutzer: Jede Person verbindet sich einmal im Browser („Meine Verbindungen“, Authorization Code + PKCE). Das Gateway hält Access- und Refresh-Token verschlüsselt und erneuert sie selbst; ohne Verbindung erhält der Client <span class="font-mono">authorization_required</span> mit Verbinden-Link.
@@ -262,7 +305,7 @@
       {#snippet children({ id })}<Select {id} bind:value={form.scheme} items={[{ value: '', label: 'Standard (Bearer bei authorization)' }, { value: 'Bearer', label: 'Bearer' }, { value: 'none', label: 'ohne (Token unverändert)' }]} />{/snippet}
     </Field>
     {#if named}
-      <Field label="Zuordenbar an" optional hint="„team:name“, „organization:name“, „api-key:name“ je Zeile; leer = jedes Ziel im eigenen Bereich" error={errors.assignableTo} class="sm:col-span-2">
+      <Field label="Zuordenbar an" optional hint="„team:name“, „organization:name“, „api-key:name“, „agent:aussteller/kennung“ je Zeile; leer = jedes Ziel im eigenen Bereich" error={errors.assignableTo} class="sm:col-span-2">
         {#snippet children({ id, describedby, invalid })}<textarea {id} class={[textarea, 'min-h-10 font-mono']} bind:value={form.assignableTo} aria-describedby={describedby} aria-invalid={invalid || undefined} spellcheck="false" placeholder={'team:platform\norganization:acme'}></textarea>{/snippet}
       </Field>
     {/if}

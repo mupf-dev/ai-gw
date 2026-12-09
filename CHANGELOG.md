@@ -7,6 +7,34 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **MCP-Upstream-Anmeldung als Agent mit Microsoft Entra Agent ID** (AIGW-157, Stufe 5 aus
+  Konzept 20): Verfahren `entra-agent-id` – SymphonAI ist Agent-Host und hält das Credential eines
+  Agent Identity Blueprints (Secret, Zertifikat, Workload Identity oder Managed Identity als FIC).
+  Für die anmeldende Agent-Identität (Positivliste `agents`) holt es das Blueprint-Token T1
+  (`fmi_path`) und damit ein Token **als** Agent: `mode: app` (eigene App-Rechte des Agenten,
+  verlangt das App-Token des Agenten) bzw. `mode: obo` (im Auftrag des Nutzers, Token mit `aud` =
+  Blueprint). Nur mit YAML-Opt-in `mcp.auth.agent_blueprints` und Scopes aus
+  `mcp.auth.token_targets`; Tokens nur im RAM. **Ebene `agent`** für `McpGrant` (schränkt ein) und
+  `McpCredentialBinding` (Reihenfolge agent > api-key > team > organization), Ziel
+  `<aussteller>/<kennung>` aus `workloadIdentities`; Migration 0025 (`mcp_grant.subject_text`).
+  „Wirksam für …“ mit `?agent=`. Admin-UI: Profilformular, Ebene „Agent“ in Freigaben und
+  Bindungen, Agent in „Wirksam für …“. Nur gegen Mock-Entra geprüft.
+- **Agent-Attribution:** Request-Log `mcpAuth.agent`/`actingAgent` und Art `agent`,
+  OTel-Attribute `aigw.mcp.auth.identity` und `aigw.mcp.auth.agent`.
+- Lauf-Ereignis **`mcp.authorization_required`** (Code, Verfahren, Profil, Agent – nie Tokens),
+  wenn ein `tools/call` mit Laufkennung an der Upstream-Anmeldung scheitert.
+- Metrik **`aigw_mcp_user_connections{server,status}`** (gespeicherte Verbindungen je Nutzer,
+  Zählung aus der Datenbank alle 60 s).
+
+### Geändert
+
+- Filter `kind=` der Lauf-Zeitleiste erlaubt zusätzlich `.` und `_`.
+- Neue Fehlercodes der MCP-Anmeldung: `agent_token_required`, `agent_not_allowed`,
+  `agent_app_token_required` (`-32003` bzw. Tool-Ergebnis) und `agent_blueprint_not_allowed`
+  (`-32005`).
+
 ## [0.9.0] – 2026-12-09
 
 ### Hinzugefügt

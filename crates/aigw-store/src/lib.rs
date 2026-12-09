@@ -283,6 +283,11 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_user_token",
         include_str!("../migrations/sqlite/0024_mcp_user_token.sql"),
     ),
+    (
+        25,
+        "mcp_agent_level",
+        include_str!("../migrations/sqlite/0025_mcp_agent_level.sql"),
+    ),
 ];
 
 /// Migrationssatz für Postgres (`migrations/postgres/`), gleiche Versionen wie SQLite.
@@ -406,6 +411,11 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         24,
         "mcp_user_token",
         include_str!("../migrations/postgres/0024_mcp_user_token.sql"),
+    ),
+    (
+        25,
+        "mcp_agent_level",
+        include_str!("../migrations/postgres/0025_mcp_agent_level.sql"),
     ),
 ];
 

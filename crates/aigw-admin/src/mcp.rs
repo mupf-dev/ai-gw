@@ -198,6 +198,9 @@ async fn check_server_auth(
     aigw_core::mcp_auth::check_server_token_targets(&st.mcp_token_targets, spec)
         .map_err(invalid)?;
     aigw_core::mcp_auth::check_server_registration(st.mcp_allow_dcr, spec).map_err(invalid)?;
+    // AIGW-157 (E44): Blueprint-Credential nur per YAML-Opt-in.
+    aigw_core::mcp_auth::check_server_agent_blueprints(&st.mcp_agent_blueprints, spec)
+        .map_err(invalid)?;
     if spec.auth.is_some() || !spec.auth_profiles.is_empty() {
         let secrets: HashMap<String, Vec<String>> = st
             .store
@@ -310,6 +313,8 @@ pub struct McpGrantQuery {
     pub team: Option<String>,
     /// Nur Freigaben für diesen API-Key.
     pub api_key: Option<String>,
+    /// Nur Freigaben für diese Agent-Identität (`<aussteller>/<kennung>`, AIGW-157).
+    pub agent: Option<String>,
     /// Nur Freigaben mit diesem Modus (`allow`, `limit`).
     pub mode: Option<McpGrantMode>,
 }
@@ -320,6 +325,8 @@ struct Scopes {
     team_orgs: HashMap<String, String>,
     /// API-Key → (Team, Organisation).
     key_teams: HashMap<String, (Option<String>, String)>,
+    /// Workload-/Agent-Identität (`<aussteller>/<kennung>`) → API-Key (AIGW-157).
+    agent_keys: HashMap<String, String>,
 }
 
 impl Scopes {
@@ -338,10 +345,17 @@ impl Scopes {
             .into_iter()
             .map(|t| (t.metadata.name, t.spec.organization))
             .collect();
-        let key_teams = st
-            .store
-            .list_api_keys()
-            .await?
+        let keys = st.store.list_api_keys().await?;
+        let agent_keys = keys
+            .iter()
+            .flat_map(|k| {
+                k.spec
+                    .workload_identities
+                    .iter()
+                    .map(|w| (w.key().target(), k.metadata.name.clone()))
+            })
+            .collect();
+        let key_teams = keys
             .into_iter()
             .map(|k| (k.metadata.name, (k.spec.team, k.spec.organization)))
             .collect();
@@ -349,7 +363,22 @@ impl Scopes {
             organizations,
             team_orgs,
             key_teams,
+            agent_keys,
         })
+    }
+
+    /// Ebene `agent` (AIGW-157, §4): Rechte wie der Key, an dem die Identität hängt; nicht
+    /// zugeordnet → `422`.
+    fn agent_target(&self, target: &str) -> Result<Target, Problem> {
+        aigw_core::workload::WorkloadKey::parse_target(target)
+            .map_err(|m| Problem::invalid(format!("subject.target: {m}")))?;
+        match self.agent_keys.get(target) {
+            Some(k) => self.key_target(k),
+            None => Err(Problem::invalid(format!(
+                "subject.target: Agent-Identität {target:?} ist keinem API-Key zugeordnet \
+                 (ApiKey.spec.workloadIdentities)"
+            ))),
+        }
     }
 
     /// Geltungsbereich eines API-Keys; unbekannter Key → `422`.
@@ -402,8 +431,10 @@ impl Scopes {
                 ))),
             },
             ScopeLevel::ApiKey => self.key_target(&name),
+            ScopeLevel::Agent => self.agent_target(&name),
             ScopeLevel::ModelGroup => Err(Problem::invalid(
-                "subject.level: nur `global`, `organization`, `team` oder `api-key` erlaubt",
+                "subject.level: nur `global`, `organization`, `team`, `api-key` oder `agent` \
+                 erlaubt",
             )),
         }
     }
@@ -421,6 +452,14 @@ impl Scopes {
                 target,
             ),
             ScopeLevel::ApiKey => match target.as_ref().and_then(|k| self.key_teams.get(k)) {
+                Some((team, org)) => (Some(org.clone()), team.clone()),
+                None => (None, None),
+            },
+            ScopeLevel::Agent => match target
+                .as_ref()
+                .and_then(|a| self.agent_keys.get(a))
+                .and_then(|k| self.key_teams.get(k))
+            {
                 Some((team, org)) => (Some(org.clone()), team.clone()),
                 None => (None, None),
             },
@@ -558,10 +597,11 @@ pub(crate) async fn list_mcp_grants(
                     | ScopeLevel::Organization
                     | ScopeLevel::Team
                     | ScopeLevel::ApiKey
+                    | ScopeLevel::Agent
             )
         ) {
             return Err(Problem::bad_request(
-                "level: `global`, `organization`, `team` oder `api-key`",
+                "level: `global`, `organization`, `team`, `api-key` oder `agent`",
             ));
         }
         filters.push(ListFilter::Level(l.clone()));
@@ -581,6 +621,11 @@ pub(crate) async fn list_mcp_grants(
         q.api_key
             .iter()
             .map(|k| ListFilter::Subject(ScopeLevel::ApiKey, k.clone())),
+    );
+    filters.extend(
+        q.agent
+            .iter()
+            .map(|a| ListFilter::Subject(ScopeLevel::Agent, a.clone())),
     );
     let args = ListArgs {
         limit: q.limit,
@@ -782,6 +827,10 @@ pub struct McpEffectiveQuery {
     /// Wirksamer Nutzer (AIGW-156): Aufruf im Auftrag dieses Nutzers mit delegiertem
     /// Entra-Token (nutzergebundene Verfahren wie `entra-obo`).
     pub user: Option<String>,
+    /// Agent-Identität (`<aussteller>/<kennung>` aus `workloadIdentities` des Keys, AIGW-157):
+    /// Aufruf mit dem Token dieses Agenten (Freigaben und Bindungen der Ebene `agent`,
+    /// `entra-agent-id`).
+    pub agent: Option<String>,
 }
 
 /// Rolle einer anwendbaren Freigabe in der Auswertung.
@@ -858,11 +907,15 @@ pub struct McpEffective {
     /// Team des Keys (falls vorhanden).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub team: Option<String>,
+    /// Ausgewertete Agent-Identität (`?agent=`, AIGW-157).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// Server für den Key freigegeben (Erteilung vorhanden, keine Grenze sperrt ihn).
     pub server_allowed: bool,
     /// Tool-Aufrufe nur mit Laufkennung.
     pub require_run: bool,
-    /// Anwendbare Freigaben, geordnet global → Organisation → Team → Key, je Ebene nach Name.
+    /// Anwendbare Freigaben, geordnet global → Organisation → Team → Key → Agent, je Ebene nach
+    /// Name.
     pub grants: Vec<McpEffectiveGrant>,
     /// Entscheidung je angefragtem Tool (`?tools=`).
     pub tools: Vec<McpEffectiveTool>,
@@ -884,7 +937,7 @@ pub enum McpAuthOrigin {
     None,
 }
 
-/// Anwendbare Bindung in der Reihenfolge der Auflösung (api-key > team > organization).
+/// Anwendbare Bindung in der Reihenfolge der Auflösung (agent > api-key > team > organization).
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct McpEffectiveBinding {
@@ -936,8 +989,12 @@ pub struct McpEffectiveAuth {
     /// Profil des `entra-obo`, von dem auf `oauth2-user` zurückgefallen wird (AIGW-155).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fallback_from: Option<String>,
-    /// Anwendbare Bindungen (api-key > team > organization).
+    /// Anwendbare Bindungen (agent > api-key > team > organization).
     pub bindings: Vec<McpEffectiveBinding>,
+    /// Agent-Identität, als die das Gateway beim Upstream handelt (`entra-agent-id`, App-ID;
+    /// AIGW-157).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acting_agent: Option<String>,
 }
 
 /// Anmeldung für einen Aufrufer erklären (gleiche Auflösung wie die Datenebene).
@@ -954,10 +1011,11 @@ fn effective_auth(
     let order = |s: &Scope| -> Option<u8> {
         let t = s.target.as_deref();
         match s.level {
-            ScopeLevel::ApiKey if t == Some(caller.api_key.as_str()) => Some(0),
-            ScopeLevel::Team if t.is_some() && t == caller.team.as_deref() => Some(1),
+            ScopeLevel::Agent if t.is_some() && t == caller.agent.as_deref() => Some(0),
+            ScopeLevel::ApiKey if t == Some(caller.api_key.as_str()) => Some(1),
+            ScopeLevel::Team if t.is_some() && t == caller.team.as_deref() => Some(2),
             ScopeLevel::Organization if t.is_some() && t == caller.organization.as_deref() => {
-                Some(2)
+                Some(3)
             }
             _ => None,
         }
@@ -1020,7 +1078,33 @@ fn effective_auth(
         connection: None,
         fallback_from: choice.fallback_from.clone(),
         bindings: applicable.into_iter().map(|(_, b)| b).collect(),
+        acting_agent: choice.acting_agent.clone(),
     }
+}
+
+/// „Wirksam für …“ mit Agent (AIGW-157): Bei `entra-agent-id` gilt die Annahme, dass der Agent
+/// mit dem passenden Token aufruft (`app`: App-Token; `obo`: delegiertes Token des Nutzers
+/// `?user=` mit `aud` = Blueprint). Fehler der Positivliste bzw. des Ausstellers bleiben
+/// sichtbar.
+fn with_agent(mut auth: McpEffectiveAuth, user: Option<&str>) -> McpEffectiveAuth {
+    if auth.method != "entra-agent-id" {
+        return auth;
+    }
+    match auth.error_code.as_deref() {
+        Some("agent_app_token_required") => {
+            auth.error = None;
+            auth.error_code = None;
+        }
+        Some("obo_token_required") if user.is_some() => {
+            auth.error = None;
+            auth.error_code = None;
+            if let Some(u) = user {
+                auth.identity = format!("{}/{u}", auth.identity);
+            }
+        }
+        _ => {}
+    }
+    auth
 }
 
 /// „Wirksam für …“ mit Nutzer (AIGW-156): Bei nutzergebundenen Verfahren gilt die Annahme,
@@ -1049,7 +1133,8 @@ fn level_rank(l: ScopeLevel) -> u8 {
         ScopeLevel::Organization => 1,
         ScopeLevel::Team => 2,
         ScopeLevel::ApiKey => 3,
-        ScopeLevel::ModelGroup => 4,
+        ScopeLevel::Agent => 4,
+        ScopeLevel::ModelGroup => 5,
     }
 }
 
@@ -1101,10 +1186,21 @@ pub(crate) async fn effective_mcp_server(
         .as_ref()
         .and_then(|t| scopes.team_orgs.get(t).cloned())
         .unwrap_or(organization);
+    // AIGW-157: Die Agent-Identität muss am ausgewerteten Key hängen (422).
+    if let Some(a) = &q.agent
+        && scopes.agent_keys.get(a) != Some(&q.api_key)
+    {
+        return Err(Problem::invalid(format!(
+            "agent: Agent-Identität {a:?} ist nicht dem API-Key {:?} zugeordnet \
+             (workloadIdentities, Form <aussteller>/<kennung>)",
+            q.api_key
+        )));
+    }
     let caller = aigw_mcp::Caller {
         api_key: &q.api_key,
         team: team.as_deref(),
         organization: Some(organization.as_str()),
+        agent: q.agent.as_deref(),
     };
     let grants: Vec<_> = st
         .store
@@ -1153,17 +1249,21 @@ pub(crate) async fn effective_mcp_server(
             )));
         }
     }
-    let auth = with_user(
-        effective_auth(
-            server_obj,
-            st.store.list::<McpCredentialBindingSpec>().await?,
-            &aigw_mcp::AuthCaller {
-                api_key: q.api_key.clone(),
-                team: team.clone(),
-                organization: Some(organization.clone()),
-                user: q.user.clone(),
-                ..aigw_mcp::AuthCaller::default()
-            },
+    let auth = with_agent(
+        with_user(
+            effective_auth(
+                server_obj,
+                st.store.list::<McpCredentialBindingSpec>().await?,
+                &aigw_mcp::AuthCaller {
+                    api_key: q.api_key.clone(),
+                    team: team.clone(),
+                    organization: Some(organization.clone()),
+                    user: q.user.clone(),
+                    agent: q.agent.clone(),
+                    ..aigw_mcp::AuthCaller::default()
+                },
+            ),
+            q.user.as_deref(),
         ),
         q.user.as_deref(),
     );
@@ -1194,6 +1294,7 @@ pub(crate) async fn effective_mcp_server(
         api_key: q.api_key,
         organization,
         team,
+        agent: q.agent,
         grants: applied,
         tools,
         auth,
@@ -1278,7 +1379,7 @@ fn binding_etag(b: &McpCredentialBinding) -> String {
 
 impl Scopes {
     /// Bereich einer Bindung (§4): `organization` → `InOrganization` (Schreiben) bzw.
-    /// `Organization` (Lesen), `team` → `InTeam` bzw. `Team`, `api-key` wie der Key.
+    /// `Organization` (Lesen), `team` → `InTeam` bzw. `Team`, `api-key` und `agent` wie der Key.
     fn binding_target(&self, subject: &Scope, perm: Permission) -> Result<Target, Problem> {
         let name = subject.target.clone().unwrap_or_default();
         match subject.level {
@@ -1303,8 +1404,9 @@ impl Scopes {
                 ))),
             },
             ScopeLevel::ApiKey => self.key_target(&name),
+            ScopeLevel::Agent => self.agent_target(&name),
             _ => Err(Problem::invalid(
-                "subject.level: nur `organization`, `team` oder `api-key` (agent folgt mit Stufe 5)",
+                "subject.level: nur `organization`, `team`, `api-key` oder `agent`",
             )),
         }
     }
@@ -1364,6 +1466,8 @@ async fn check_binding(
             .map_err(Problem::invalid)?;
         aigw_core::mcp_auth::check_registration(st.mcp_allow_dcr, "auth", a)
             .map_err(Problem::invalid)?;
+        aigw_core::mcp_auth::check_agent_blueprint(&st.mcp_agent_blueprints, "auth", a)
+            .map_err(Problem::invalid)?;
     }
     // Je (Server, Ebene, Ziel) höchstens eine Bindung (§6.2).
     if let Some(other) = st
@@ -1408,10 +1512,15 @@ pub(crate) async fn list_mcp_credential_bindings(
     if let Some(l) = &q.level {
         if !matches!(
             ScopeLevel::parse(l),
-            Some(ScopeLevel::Organization | ScopeLevel::Team | ScopeLevel::ApiKey)
+            Some(
+                ScopeLevel::Organization
+                    | ScopeLevel::Team
+                    | ScopeLevel::ApiKey
+                    | ScopeLevel::Agent
+            )
         ) {
             return Err(Problem::bad_request(
-                "level: `organization`, `team` oder `api-key`",
+                "level: `organization`, `team`, `api-key` oder `agent`",
             ));
         }
         filters.push(ListFilter::Level(l.clone()));

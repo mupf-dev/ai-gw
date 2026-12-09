@@ -684,6 +684,12 @@ fn limit_models(limits: &[LimitSpec], models: &mut Vec<(&'static str, String)>) 
 }
 
 fn scope_ref(field: &str, scope: &Scope, refs: &mut Vec<Ref>, errs: &mut Vec<String>) {
+    if scope.level == ScopeLevel::Agent {
+        errs.push(format!(
+            "{field}: Ebene `agent` gibt es nur bei MCP-Freigaben und -Bindungen"
+        ));
+        return;
+    }
     match (level_kind(scope.level), &scope.target) {
         (None, None) => {}
         (None, Some(_)) => errs.push(format!("{field}: Ebene `global` hat kein Ziel")),
@@ -793,8 +799,12 @@ fn collect_refs(
                 ScopeLevel::Organization | ScopeLevel::Team | ScopeLevel::ApiKey => {
                     scope_ref("spec.subject", &b.subject, refs, errs);
                 }
+                // AIGW-157: `<aussteller>/<kennung>` ist kein Verweis (Format prüft
+                // validate_binding).
+                ScopeLevel::Agent => {}
                 _ => errs.push(
-                    "spec.subject.level: nur `organization`, `team` oder `api-key` erlaubt".into(),
+                    "spec.subject.level: nur `organization`, `team`, `api-key` oder `agent` erlaubt"
+                        .into(),
                 ),
             }
             if let Some(a) = &b.auth {
@@ -805,14 +815,15 @@ fn collect_refs(
         }
         ResourceSpec::McpGrant(g) => {
             refs.push(r("spec.server", ResourceKind::McpServer, &g.server));
-            // E37: global (ohne Ziel), organization, team, api-key.
+            // E37: global (ohne Ziel), organization, team, api-key; AIGW-157: agent (kein
+            // Verweis, Format prüft validate_grant).
             if g.subject.level == ScopeLevel::ModelGroup {
                 errs.push(
-                    "spec.subject.level: nur `global`, `organization`, `team` oder `api-key` \
-                     erlaubt"
+                    "spec.subject.level: nur `global`, `organization`, `team`, `api-key` oder \
+                     `agent` erlaubt"
                         .into(),
                 );
-            } else {
+            } else if g.subject.level != ScopeLevel::Agent {
                 scope_ref("spec.subject", &g.subject, refs, errs);
             }
         }
@@ -988,6 +999,13 @@ fn check_rules(
                             )
                         })
                         .and_then(|()| {
+                            // AIGW-157: Blueprint nur per YAML-Opt-in (E44).
+                            aigw_core::mcp_auth::check_server_agent_blueprints(
+                                &opts.mcp_agent_blueprints,
+                                s,
+                            )
+                        })
+                        .and_then(|()| {
                             // Existenz prüft check_refs; hier: liefert das Ziel das Token-Feld?
                             let target = match (&s.credential, &s.secret) {
                                 (Some(c), _) => fields(ResourceKind::ProviderCredential, c),
@@ -1032,6 +1050,13 @@ fn check_rules(
                                     .and_then(|()| {
                                         aigw_core::mcp_auth::check_registration(
                                             opts.mcp_allow_dynamic_registration,
+                                            "spec.auth",
+                                            a,
+                                        )
+                                    })
+                                    .and_then(|()| {
+                                        aigw_core::mcp_auth::check_agent_blueprint(
+                                            &opts.mcp_agent_blueprints,
                                             "spec.auth",
                                             a,
                                         )

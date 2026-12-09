@@ -138,6 +138,10 @@
       }
       case 'approval-executed':
         return `Freigegebener Aufruf ausgeführt: ${e.server ?? ''}__${e.tool ?? ''}`;
+      case 'mcp.authorization_required': {
+        const d = e.data as { code?: string; actingAgent?: string } | undefined;
+        return `Anmeldung nötig (${d?.code ?? '–'}): ${[e.server, e.tool].filter(Boolean).join(' / ')}${d?.actingAgent ? ` · Agent ${d.actingAgent}` : ''}`;
+      }
       case 'llm':
         return r?.modelGroup ?? r?.modelRequested ?? 'LLM-Aufruf';
       case 'mcp':

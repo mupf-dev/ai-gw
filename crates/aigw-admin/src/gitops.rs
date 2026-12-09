@@ -75,6 +75,8 @@ pub struct GitopsState {
     pub mcp_token_targets: Vec<aigw_core::config::McpTokenTarget>,
     /// `mcp.auth.allow_dynamic_registration` (AIGW-155).
     pub mcp_allow_dynamic_registration: bool,
+    /// `mcp.auth.agent_blueprints` (AIGW-157): YAML-Freigabe für `entra-agent-id`.
+    pub mcp_agent_blueprints: Vec<aigw_core::config::McpAgentBlueprint>,
 }
 
 impl fmt::Debug for GitopsState {
@@ -254,6 +256,7 @@ pub(crate) async fn apply_config(
         manage_users: st.manage_users || p.can(Permission::Write, &Target::Global),
         mcp_token_targets: st.mcp_token_targets.clone(),
         mcp_allow_dynamic_registration: st.mcp_allow_dynamic_registration,
+        mcp_agent_blueprints: st.mcp_agent_blueprints.clone(),
     };
     let report = gitops::apply(&st.store, &st.keyring, &docs, &opts, &ProcessSecrets)
         .await

@@ -159,6 +159,8 @@ impl Processor {
                     binding: a.binding.clone(),
                     identity: a.identity.to_owned(),
                     user: a.user.clone(),
+                    agent: a.agent.clone(),
+                    acting_agent: a.acting_agent.clone(),
                 }
             }),
         }

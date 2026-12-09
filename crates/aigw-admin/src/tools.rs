@@ -137,6 +137,10 @@ pub(crate) async fn scope_target(st: &AdminState, scope: &Scope) -> Result<Targe
             .ok_or_else(|| Problem::invalid("scope.target: Pflicht auf dieser Ebene"))
     };
     match scope.level {
+        // AIGW-157: Ebene `agent` nur bei MCP-Freigaben und -Bindungen.
+        ScopeLevel::Agent => Err(Problem::invalid(
+            "scope.level: `agent` gibt es nur bei MCP-Freigaben und -Bindungen",
+        )),
         ScopeLevel::Global | ScopeLevel::ModelGroup => Ok(Target::Catalog),
         ScopeLevel::Organization => Ok(Target::InOrganization(name()?)),
         ScopeLevel::Team => {
@@ -751,7 +755,7 @@ fn decision_scope(input: &ToolDecisionInput, item: &ToolItem) -> Result<Scope, P
             ScopeLevel::Organization => item.organization.clone(),
             ScopeLevel::Team => item.team.clone(),
             ScopeLevel::ApiKey => item.api_key.clone(),
-            ScopeLevel::Global | ScopeLevel::ModelGroup => None,
+            ScopeLevel::Global | ScopeLevel::ModelGroup | ScopeLevel::Agent => None,
         };
         if scope.target.is_none() {
             return Err(Problem::invalid(

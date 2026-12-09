@@ -3,13 +3,14 @@
 
 //! Prüfung der Upstream-Anmeldung von MCP-Servern (AIGW-154, Konzept 20 §5, §8, §12):
 //! Anmeldeprofile (`spec.auth`, `spec.authProfiles`), Bindungen (`McpCredentialBinding`) und
-//! die Positivliste der Token-Ziele (`mcp.auth.token_targets`, E47).
+//! die Positivliste der Token-Ziele (`mcp.auth.token_targets`, E47) sowie die YAML-Freigabe der
+//! Agent Identity Blueprints für `entra-agent-id` (`mcp.auth.agent_blueprints`, E44, AIGW-157).
 //!
 //! Die Prüfungen gelten gleich für Admin-API und GitOps. Ob ein `Secret` mit dem Feld
 //! existiert, prüft der Aufrufer mit [`check_secret_fields`] (der Kern kennt den Speicher
 //! nicht).
 
-use crate::config::McpTokenTarget;
+use crate::config::{McpAgentBlueprint, McpTokenTarget};
 use crate::resource::{
     DEFAULT_PROFILE, McpAuth, McpClientAuthMethod, McpClientRegistration, McpCredentialBindingSpec,
     McpDiscovery, McpEntraCredential, McpSecretRef, McpServerSpec, McpTransport, Scope, ScopeLevel,
@@ -23,6 +24,15 @@ pub const MAX_PROFILES: usize = 16;
 const MAX_ASSIGNABLE: usize = 64;
 /// Höchstzahl Scopes.
 const MAX_SCOPES: usize = 32;
+/// Höchstzahl Agent-Identitäten je `entra-agent-id`-Profil.
+pub const MAX_AGENTS: usize = 100;
+
+fn is_identity_scope(s: &str) -> bool {
+    matches!(
+        s.to_ascii_lowercase().as_str(),
+        "offline_access" | "openid" | "profile" | "email"
+    )
+}
 
 /// Gültige Kennung (Tenant-/Client-ID: GUID oder Domänenname) – wie bei den Anbietern.
 fn valid_id(s: &str) -> bool {
@@ -82,9 +92,15 @@ fn check_assignable(path: &str, list: &[Scope]) -> Result<(), String> {
     Ok(())
 }
 
-/// Ebene einer Bindung bzw. von `assignableTo`: `organization`, `team` oder `api-key` mit Ziel.
+/// Ebene einer Bindung bzw. von `assignableTo`: `organization`, `team`, `api-key` oder (ab
+/// Stufe 5, AIGW-157) `agent` mit Ziel `<aussteller>/<kennung>`.
 fn check_subject(path: &str, s: &Scope) -> Result<(), String> {
     match s.level {
+        ScopeLevel::Agent => {
+            crate::workload::WorkloadKey::parse_target(s.target.as_deref().unwrap_or_default())
+                .map(drop)
+                .map_err(|m| format!("{path}: {m}"))
+        }
         ScopeLevel::Organization | ScopeLevel::Team | ScopeLevel::ApiKey => {
             match s.target.as_deref() {
                 Some(t) if !t.is_empty() => Ok(()),
@@ -95,8 +111,7 @@ fn check_subject(path: &str, s: &Scope) -> Result<(), String> {
             }
         }
         _ => Err(format!(
-            "{path}: nur `organization`, `team` oder `api-key` (die Ebene `agent` folgt mit \
-             Stufe 5)"
+            "{path}: nur `organization`, `team`, `api-key` oder `agent`"
         )),
     }
 }
@@ -171,12 +186,7 @@ pub fn validate_auth(
                      (z. B. https://graph.microsoft.com/Mail.Read)"
                 ));
             }
-            if a.scopes.iter().any(|s| {
-                matches!(
-                    s.to_ascii_lowercase().as_str(),
-                    "offline_access" | "openid" | "profile" | "email"
-                )
-            }) {
+            if a.scopes.iter().any(|s| is_identity_scope(s)) {
                 return Err(format!(
                     "{path}.scopes: nur Scopes der Ressource (kein offline_access/openid – \
                      OBO-Tokens werden nicht erneuert, nur im RAM gehalten)"
@@ -242,6 +252,7 @@ pub fn validate_auth(
                 return Err(format!("{path}.expiresDays: 1–3650"));
             }
         }
+        McpAuth::EntraAgentId(a) => validate_agent_id(upstreams, path, a)?,
         McpAuth::EntraManagedIdentity(a) => {
             check_header(path, a.header.as_deref())?;
             check_assignable(path, &a.assignable_to)?;
@@ -254,6 +265,133 @@ pub fn validate_auth(
                 ));
             }
         }
+    }
+    Ok(())
+}
+
+/// `entra-agent-id` (AIGW-157): Blueprint wie `entra` (Client-ID Pflicht), Positivliste der
+/// Agent-Identitäten, Scopes je Modus, Aussteller. Ob der Blueprint per YAML freigegeben ist,
+/// prüft [`check_agent_blueprint`] (Startkonfiguration).
+fn validate_agent_id(
+    upstreams: &UpstreamPolicy,
+    path: &str,
+    a: &crate::resource::McpAgentIdAuth,
+) -> Result<(), String> {
+    use crate::resource::McpAgentMode;
+    check_header(path, a.header.as_deref())?;
+    check_assignable(path, &a.assignable_to)?;
+    validate_name(&a.issuer)
+        .map_err(|m| format!("{path}.issuer: Name eines Ausstellers aus auth.jwt.issuers: {m}"))?;
+    if a.agents.is_empty() || a.agents.len() > MAX_AGENTS {
+        return Err(format!(
+            "{path}.agents: 1–{MAX_AGENTS} Agent-Identitäten (App-ID) des Blueprints"
+        ));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for id in &a.agents {
+        if !valid_id(id) {
+            return Err(format!(
+                "{path}.agents: {id:?} ist keine App-ID (GUID) einer Agent-Identität"
+            ));
+        }
+        if !seen.insert(id.to_ascii_lowercase()) {
+            return Err(format!("{path}.agents: {id:?} doppelt"));
+        }
+    }
+    if a.scopes.iter().any(|s| !valid_scope(s)) || a.scopes.iter().any(|s| is_identity_scope(s)) {
+        return Err(format!(
+            "{path}.scopes: nur Scopes der Ressource ohne Leer- und Steuerzeichen (kein \
+             offline_access/openid – Agent-Tokens werden nur im RAM gehalten)"
+        ));
+    }
+    match a.mode {
+        McpAgentMode::App => {
+            if a.scopes.len() != 1 || !a.scopes[0].ends_with("/.default") {
+                return Err(format!(
+                    "{path}.scopes: bei mode: app genau ein Scope `<ressource>/.default` (App-Rechte \
+                     der Agent-Identität)"
+                ));
+            }
+            if !a.audiences.is_empty() {
+                return Err(format!(
+                    "{path}.audiences: nur bei mode: obo (aud des Eingangstokens des Nutzers)"
+                ));
+            }
+        }
+        McpAgentMode::Obo => {
+            if a.scopes.is_empty() || a.scopes.len() > MAX_SCOPES {
+                return Err(format!(
+                    "{path}.scopes: 1–{MAX_SCOPES} delegierte Scopes (z. B. \
+                     https://graph.microsoft.com/Mail.Read)"
+                ));
+            }
+            if a.audiences.len() > MAX_SCOPES
+                || a.audiences
+                    .iter()
+                    .any(|x| x.is_empty() || x.len() > 512 || x.chars().any(char::is_control))
+            {
+                return Err(format!(
+                    "{path}.audiences: höchstens {MAX_SCOPES} Werte (aud des Eingangstokens)"
+                ));
+            }
+        }
+    }
+    if a.blueprint.client_id.is_none() {
+        return Err(format!(
+            "{path}.blueprint.clientId: Pflicht (App-ID des Agent Identity Blueprints)"
+        ));
+    }
+    validate_entra(upstreams, &format!("{path}.blueprint"), &a.blueprint)
+}
+
+/// `entra-agent-id` nur mit YAML-Freigabe des Blueprints (E44, AIGW-157): `blueprint.clientId`
+/// muss in `mcp.auth.agent_blueprints` stehen, der Modus dort erlaubt sein und – falls der
+/// Eintrag Agenten nennt – jede Agent-Identität des Profils darin vorkommen. Gilt für
+/// Admin-API, GitOps und die Laufzeit.
+pub fn check_agent_blueprint(
+    blueprints: &[McpAgentBlueprint],
+    path: &str,
+    auth: &McpAuth,
+) -> Result<(), String> {
+    let McpAuth::EntraAgentId(a) = auth else {
+        return Ok(());
+    };
+    let id = a.blueprint.client_id.as_deref().unwrap_or_default();
+    let Some(entry) = blueprints
+        .iter()
+        .find(|b| b.client_id.eq_ignore_ascii_case(id))
+    else {
+        return Err(format!(
+            "{path}.blueprint.clientId: Blueprint {id:?} ist nicht freigegeben – das Gateway \
+             hält Blueprint-Credentials nur per YAML-Opt-in (mcp.auth.agent_blueprints, E44)"
+        ));
+    };
+    if !entry.allows_mode(a.mode) {
+        return Err(format!(
+            "{path}.mode: {} ist für Blueprint {id:?} nicht freigegeben \
+             (mcp.auth.agent_blueprints[].modes)",
+            a.mode.as_str()
+        ));
+    }
+    if let Some(x) = a.agents.iter().find(|x| !entry.allows_agent(x)) {
+        return Err(format!(
+            "{path}.agents: {x:?} ist für Blueprint {id:?} nicht freigegeben \
+             (mcp.auth.agent_blueprints[].agents)"
+        ));
+    }
+    Ok(())
+}
+
+/// Alle Profile eines Servers gegen [`check_agent_blueprint`] prüfen.
+pub fn check_server_agent_blueprints(
+    blueprints: &[McpAgentBlueprint],
+    spec: &McpServerSpec,
+) -> Result<(), String> {
+    if let Some(a) = &spec.auth {
+        check_agent_blueprint(blueprints, "spec.auth", a)?;
+    }
+    for (name, a) in &spec.auth_profiles {
+        check_agent_blueprint(blueprints, &format!("spec.authProfiles.{name}"), a)?;
     }
     Ok(())
 }
@@ -671,10 +809,12 @@ pub fn ambient_scope(auth: &McpAuth) -> Option<&str> {
 
 /// Alle Scopes eines Profils, die in `mcp.auth.token_targets` stehen müssen (E47): der Scope
 /// der Gateway-Identität ([`ambient_scope`]) bzw. alle Scopes von `entra-obo` (ein Token des
-/// **Nutzers** an einem fremden Host wäre ein Datenabfluss).
+/// **Nutzers** an einem fremden Host wäre ein Datenabfluss) und `entra-agent-id` (Token des
+/// **Agenten**, AIGW-157).
 pub fn target_scopes(auth: &McpAuth) -> Vec<&str> {
     match auth {
         McpAuth::EntraObo(a) => a.scopes.iter().map(String::as_str).collect(),
+        McpAuth::EntraAgentId(a) => a.scopes.iter().map(String::as_str).collect(),
         other => ambient_scope(other).into_iter().collect(),
     }
 }

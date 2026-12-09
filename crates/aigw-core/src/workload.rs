@@ -443,6 +443,42 @@ impl WorkloadKey {
     }
 }
 
+impl WorkloadKey {
+    /// Ziel der Ebene `agent` (AIGW-157): `<aussteller>/<kennung>` in normalisierter Form.
+    pub fn target(&self) -> String {
+        format!("{}/{}", self.issuer, self.subject)
+    }
+
+    /// Ziel der Ebene `agent` lesen und prüfen: `<aussteller>/<kennung>` (Aussteller-Name aus
+    /// `auth.jwt.issuers`, Kennung wie in `workloadIdentities`). Verlangt die normalisierte Form
+    /// (GUIDs klein, ohne Leerzeichen), damit Ziel und Anmeldung exakt verglichen werden können.
+    pub fn parse_target(target: &str) -> Result<Self, String> {
+        let (issuer, subject) = target
+            .split_once('/')
+            .ok_or_else(|| format!("Agent-Ziel {target:?}: `<aussteller>/<kennung>` erwartet"))?;
+        crate::resource::validate_name(issuer)
+            .map_err(|e| format!("Agent-Ziel {target:?}: Aussteller: {e}"))?;
+        if subject.is_empty()
+            || subject.len() > MAX_IDENTITY_LEN
+            || subject.chars().any(char::is_control)
+            || subject != subject.trim()
+        {
+            return Err(format!(
+                "Agent-Ziel {target:?}: Kennung 1–{MAX_IDENTITY_LEN} Zeichen ohne Steuer- und \
+                 Randleerzeichen"
+            ));
+        }
+        let key = Self::new(issuer, subject);
+        if key.target() != target {
+            return Err(format!(
+                "Agent-Ziel {target:?}: normalisierte Form {:?} verwenden (GUID klein)",
+                key.target()
+            ));
+        }
+        Ok(key)
+    }
+}
+
 /// Prüft die Workload-Identitäten eines Keys (Format, Längen, Doppelte).
 pub fn validate_identities(list: &[WorkloadIdentity]) -> Result<(), String> {
     if list.len() > MAX_IDENTITIES_PER_KEY {
@@ -659,6 +695,19 @@ mod tests {
         ];
         assert!(validate_identities(&dup).unwrap_err().contains("doppelt"));
         assert_eq!(dup[0].key(), dup[1].key());
+        // Ziele der Ebene `agent` (AIGW-157).
+        let k = WorkloadKey::parse_target("entra/11112222-bbbb-3333-cccc-4444dddd5555").unwrap();
+        assert_eq!(k, dup[1].key());
+        assert!(WorkloadKey::parse_target("entra/11112222-BBBB-3333-cccc-4444dddd5555").is_err());
+        assert!(WorkloadKey::parse_target("entra").is_err());
+        assert!(WorkloadKey::parse_target("Entra/x").is_err());
+        assert!(WorkloadKey::parse_target("entra/").is_err());
+        assert_eq!(
+            WorkloadKey::parse_target("gh/repo:org/x:ref")
+                .unwrap()
+                .subject,
+            "repo:org/x:ref"
+        );
         // Nicht-GUIDs bleiben exakt.
         assert_ne!(w("g", "Agent").key(), w("g", "agent").key());
     }

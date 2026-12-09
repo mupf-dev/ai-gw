@@ -52,6 +52,7 @@ async fn app(read_only_mode: bool) -> (Router, Store) {
         manage_users: false,
         mcp_token_targets: Vec::new(),
         mcp_allow_dynamic_registration: false,
+        mcp_agent_blueprints: Vec::new(),
     }));
     (read_only::apply(router, read_only_mode), store)
 }

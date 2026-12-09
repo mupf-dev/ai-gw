@@ -172,7 +172,7 @@ pub struct RequestLogRow {
 #[serde(rename_all = "camelCase")]
 pub struct McpAuthRow {
     /// Verfahren (`static`, `oauth2-client-credentials`, `entra-managed-identity`, `entra-obo`,
-    /// `oauth2-user`, `user-token`, `none`).
+    /// `oauth2-user`, `user-token`, `entra-agent-id`, `none`).
     pub method: String,
     /// Profil.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -180,11 +180,17 @@ pub struct McpAuthRow {
     /// Bindung.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binding: Option<String>,
-    /// Art der Upstream-Identität (`shared`, `obo`, `user`).
+    /// Art der Upstream-Identität (`shared`, `obo`, `user`, `agent`).
     pub identity: String,
     /// Wirksamer Nutzer (nur für `admin`/`auditor` sichtbar).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    /// Agent-Identität des Aufrufers (`<aussteller>/<kennung>`, AIGW-157).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// Agent-Identität, als die das Gateway beim Upstream handelte (`entra-agent-id`, App-ID).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acting_agent: Option<String>,
 }
 
 /// Erkennungen eines Guardrail-Plugins in einer Anfrage (Spalte `request_log.guardrails`,

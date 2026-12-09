@@ -104,6 +104,8 @@ pub(crate) struct MetricsSources {
     pub(crate) mcp_guard: Option<Arc<aigw_proxy::mcp::McpGuardMetrics>>,
     /// MCP-Upstream-Anmeldung: `aigw_mcp_auth_*`, `aigw_mcp_upstream_connections` (AIGW-154).
     pub(crate) mcp_gateway: Option<Arc<aigw_proxy::McpGateway>>,
+    /// Verbindungen je Nutzer: `aigw_mcp_user_connections{server,status}` (AIGW-157).
+    pub(crate) mcp_connections: Option<Arc<aigw_admin::mcp_connections::McpConnections>>,
     /// Startup-Overrides: `aigw_startup_overrides_*` (AIGW-145).
     pub(crate) startup: Option<aigw_core::startup::StartupReport>,
     /// WASM-Plugins: `aigw_wasm_*` (AIGW-63).
@@ -157,6 +159,9 @@ impl MetricsSources {
         }
         if let Some(g) = &self.mcp_gateway {
             g.render_auth_prometheus(&mut out);
+        }
+        if let Some(c) = &self.mcp_connections {
+            c.render_prometheus(&mut out);
         }
         if let Some(s) = &self.startup {
             crate::startup_overrides::render_prometheus(&mut out, s);

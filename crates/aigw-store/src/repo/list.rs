@@ -276,6 +276,12 @@ fn filter_sql(kind: ResourceKind, f: &ListFilter, q: &mut Q) -> Result<String, S
                 ScopeLevel::Organization => K::Organization,
                 ScopeLevel::Team => K::Team,
                 ScopeLevel::ApiKey => K::ApiKey,
+                // AIGW-157: Ziel als Text.
+                ScopeLevel::Agent => {
+                    let l = q.arg(Val::text(level.as_str()));
+                    let t = q.arg(Val::text(name.clone()));
+                    return Ok(format!("(t.subject_level = {l} AND t.subject_text = {t})"));
+                }
                 _ => return Err(na()),
             };
             let l = q.arg(Val::text(level.as_str()));
@@ -345,6 +351,10 @@ fn filter_sql(kind: ResourceKind, f: &ListFilter, q: &mut Q) -> Result<String, S
                     id_of(k, q, name)
                 ));
             }
+            // AIGW-157: Ebene `agent` (Ziel als Text).
+            let l = q.arg(Val::text(ScopeLevel::Agent.as_str()));
+            let t = q.arg(Val::text(name.clone()));
+            ors.push(format!("(t.subject_level = {l} AND t.subject_text = {t})"));
             format!("({})", ors.join(" OR "))
         }
         ListFilter::Target(name)

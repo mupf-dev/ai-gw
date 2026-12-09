@@ -98,6 +98,7 @@ impl Env {
             manage_users: false,
             mcp_token_targets: Vec::new(),
             mcp_allow_dynamic_registration: false,
+            mcp_agent_blueprints: Vec::new(),
         }));
         Self { app, dir }
     }

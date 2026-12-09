@@ -518,6 +518,7 @@ fn serve(
                 .with_upstream_policy(upstreams.clone())
                 .with_mcp_token_targets(config.mcp.auth.token_targets.clone())
                 .with_mcp_dynamic_registration(config.mcp.auth.allow_dynamic_registration)
+                .with_mcp_agent_blueprints(config.mcp.auth.agent_blueprints.clone())
                 .with_mcp_connections(std::sync::Arc::clone(&mcp_connections))
                 .with_wasm_max_module_bytes(config.wasm.max_module_bytes)
                 .with_wasm_trust(std::sync::Arc::new(
@@ -576,6 +577,7 @@ fn serve(
                 manage_users: config.gitops.manage_users,
                 mcp_token_targets: config.mcp.auth.token_targets.clone(),
                 mcp_allow_dynamic_registration: config.mcp.auth.allow_dynamic_registration,
+                mcp_agent_blueprints: config.mcp.auth.agent_blueprints.clone(),
             },
         ))
         .merge(aigw_admin::usage::router(aigw_admin::usage::UsageState {
@@ -636,6 +638,7 @@ fn serve(
             runs: run_service.as_ref().map(|r| r.metrics()),
             mcp_guard: Some(mcp_guard.metrics()),
             mcp_gateway: gateway.clone(),
+            mcp_connections: Some(std::sync::Arc::clone(&mcp_connections)),
             startup: Some(startup.clone()),
             #[cfg(feature = "wasm")]
             wasm: wasm_rt.as_ref().map(|r| std::sync::Arc::clone(r.metrics())),
