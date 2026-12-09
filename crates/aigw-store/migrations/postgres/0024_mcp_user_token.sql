@@ -35,7 +35,7 @@ CREATE TABLE mcp_user_token (
     version             BIGINT NOT NULL DEFAULT 1,
     refresh_lease_until TIMESTAMPTZ,
     refresh_lease_owner TEXT,
-    failures            INTEGER NOT NULL DEFAULT 0,
+    failures            BIGINT NOT NULL DEFAULT 0,
     last_error          TEXT,
     created_at          TIMESTAMPTZ NOT NULL,
     updated_at          TIMESTAMPTZ NOT NULL,

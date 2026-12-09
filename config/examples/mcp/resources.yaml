@@ -112,7 +112,7 @@ spec:
 # verbindet sich einmal unter „Meine Verbindungen“; alternativ hinterlegt sie einen eigenen PAT.
 apiVersion: aigw/v1alpha1
 kind: McpServer
-metadata: {name: github}
+metadata: {name: github-user}
 spec:
   url: https://api.githubcopilot.com/mcp/
   auth:                                   # Profil "default": OAuth je Nutzer
@@ -134,7 +134,7 @@ spec:
 ---
 apiVersion: aigw/v1alpha1
 kind: McpGrant
-metadata: {name: acme-github}
+metadata: {name: acme-github-user}
 spec:
-  server: github
+  server: github-user
   subject: {level: organization, target: acme}

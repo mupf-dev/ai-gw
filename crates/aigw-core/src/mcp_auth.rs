@@ -1026,7 +1026,11 @@ mod tests {
         // user-token
         ok(json!({"method": "user-token", "help": "PAT anlegen", "expiresDays": 90})).unwrap();
         assert!(ok(json!({"method": "user-token", "expiresDays": 0})).is_err());
-        assert!(ok(json!({"method": "user-token", "secret": {"name": "x"}})).is_err());
+        assert!(
+            serde_json::from_value::<McpAuth>(json!({"method": "user-token", "secret": {"name": "x"}}))
+                .is_err(),
+            "user-token hat kein Secret"
+        );
         // Rückfall von entra-obo: Profil muss oauth2-user sein.
         let obo = json!({"method": "entra-obo", "issuer": "entra-prod",
             "entra": {"credential": "clientSecret", "tenantId": "t", "clientId": "gw",

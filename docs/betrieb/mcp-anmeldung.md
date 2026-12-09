@@ -571,7 +571,7 @@ ohne Token; wer verbunden wird, ergibt sich aus der Browser-Session.
    Client-Secret erzeugen.
 2. Secret anlegen: `kind: Secret`, `metadata: {name: github-oauth-app}`,
    `data: {clientSecret: {valueFrom: {env: AIGW_SECRET_GITHUB_APP}}}`.
-3. Profil am Server `github` (Beispiel `config/examples/mcp/resources.yaml`): `oauth2-user` mit
+3. Profil am Server `github` (Beispiel `github-user` in `config/examples/mcp/resources.yaml`): `oauth2-user` mit
    `clientId` und dem Secret. GitHub veröffentlicht für `github.com` keine RFC-8414-Metadaten –
    daher `discovery: none` mit `issuer: https://github.com/login/oauth`,
    `authorizationEndpoint: https://github.com/login/oauth/authorize` und

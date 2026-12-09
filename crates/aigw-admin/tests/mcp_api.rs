@@ -941,7 +941,8 @@ async fn obo_profiles(env: &Env) {
                 json!(["api://m365-mcp/Mail.Read"]),
                 json!({"fallback": "oauth2-user:graph"}),
             ),
-            "Stufe 4",
+            // AIGW-155: Rückfall erlaubt, das Profil muss aber existieren und oauth2-user sein.
+            "kein Profil",
         ),
         (
             obo(
