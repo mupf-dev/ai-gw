@@ -3593,50 +3593,6 @@ export interface components {
          * @enum {string}
          */
         McpClientRegistration: "static" | "cimd" | "dcr";
-        /** @description Verbindung aus Sicht eines Admins (Metadaten, nie Tokens). */
-        McpConnectionInfo: {
-            /** @description Ablauf des Access-Tokens. */
-            accessExpiresAt?: string | null;
-            /** @description Angelegt. */
-            createdAt?: string | null;
-            /**
-             * Format: int64
-             * @description Aufeinanderfolgende Fehlschläge der Erneuerung.
-             */
-            failures: number;
-            /**
-             * Format: uuid
-             * @description ID.
-             */
-            id: string;
-            /** @description Issuer. */
-            issuer?: string | null;
-            /** @description Letzter Fehler (Code). */
-            lastError?: string | null;
-            /** @description Zuletzt genutzt. */
-            lastUsedAt?: string | null;
-            /** @description Verfahren. */
-            method: string;
-            /** @description Profil. */
-            profile: string;
-            /** @description Refresh-Token vorhanden. */
-            refreshable: boolean;
-            /** @description Scopes. */
-            scopes?: string | null;
-            /** @description MCP-Server. */
-            server: string;
-            /** @description Zustand. */
-            status: components["schemas"]["McpConnectionState"];
-            /** @description Zuletzt geändert (z. B. Refresh). */
-            updatedAt?: string | null;
-            /** @description Nutzer. */
-            user: string;
-        };
-        /** @description Liste der Verbindungen (Admin). */
-        McpConnectionList: {
-            /** @description Verbindungen. */
-            items: components["schemas"]["McpConnectionInfo"][];
-        };
         /**
          * @description Verbindungszustand eines Servers.
          * @enum {string}
@@ -3741,7 +3697,7 @@ export interface components {
             binding?: string | null;
             /** @description Anwendbare Bindungen (api-key > team > organization). */
             bindings: components["schemas"]["McpEffectiveBinding"][];
-            connection?: components["schemas"]["McpConnectionState"] | null;
+            connection?: components["schemas"]["McpUserConnectionState"] | null;
             /**
              * @description Konfigurationsfehler (z. B. Profil fehlt) bzw. nutzergebundener Fehler – Aufrufe werden
              *     abgelehnt.
@@ -4088,6 +4044,55 @@ export interface components {
          * @enum {string}
          */
         McpTransport: "streamable-http" | "sse" | "stdio" | "builtin";
+        /** @description Verbindung aus Sicht eines Admins (Metadaten, nie Tokens). */
+        McpUserConnection: {
+            /** @description Ablauf des Access-Tokens. */
+            accessExpiresAt?: string | null;
+            /** @description Angelegt. */
+            createdAt?: string | null;
+            /**
+             * Format: int64
+             * @description Aufeinanderfolgende Fehlschläge der Erneuerung.
+             */
+            failures: number;
+            /**
+             * Format: uuid
+             * @description ID.
+             */
+            id: string;
+            /** @description Issuer. */
+            issuer?: string | null;
+            /** @description Letzter Fehler (Code). */
+            lastError?: string | null;
+            /** @description Zuletzt genutzt. */
+            lastUsedAt?: string | null;
+            /** @description Verfahren. */
+            method: string;
+            /** @description Profil. */
+            profile: string;
+            /** @description Refresh-Token vorhanden. */
+            refreshable: boolean;
+            /** @description Scopes. */
+            scopes?: string | null;
+            /** @description MCP-Server. */
+            server: string;
+            /** @description Zustand. */
+            status: components["schemas"]["McpUserConnectionState"];
+            /** @description Zuletzt geändert (z. B. Refresh). */
+            updatedAt?: string | null;
+            /** @description Nutzer. */
+            user: string;
+        };
+        /** @description Liste der Verbindungen (Admin). */
+        McpUserConnectionList: {
+            /** @description Verbindungen. */
+            items: components["schemas"]["McpUserConnection"][];
+        };
+        /**
+         * @description Zustand einer Verbindung aus Sicht des Nutzers.
+         * @enum {string}
+         */
+        McpUserConnectionState: "connected" | "expired" | "revoked" | "needs-consent" | "not-connected";
         /**
          * @description `user-token` (AIGW-155, Konzept 20 K4): Der Nutzer hinterlegt im Self-Service sein eigenes
          *     Token (z. B. einen persönlichen Zugangsschlüssel); Admins können es nicht setzen. Gespeichert
@@ -4183,7 +4188,7 @@ export interface components {
             /** @description MCP-Server. */
             server: string;
             /** @description Zustand. */
-            status: components["schemas"]["McpConnectionState"];
+            status: components["schemas"]["McpUserConnectionState"];
         };
         /** @description Liste der eigenen Verbindungen. */
         MyMcpConnectionList: {
@@ -9795,7 +9800,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["McpConnectionList"];
+                    "application/json": components["schemas"]["McpUserConnectionList"];
                 };
             };
             /** @description Ungültiger Filter */

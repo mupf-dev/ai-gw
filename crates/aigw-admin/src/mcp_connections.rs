@@ -1286,7 +1286,7 @@ pub struct MyMcpConnection {
 /// Liste der eigenen Verbindungen.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct MyMcpUserConnectionList {
+pub struct MyMcpConnectionList {
     /// Angemeldeter Nutzer.
     pub user: String,
     /// Verbindungen und verbindbare Server.
@@ -1631,7 +1631,7 @@ pub(crate) async fn callback(
 #[utoipa::path(
     get, path = "/admin/api/v1/me/mcp-connections", tag = "mcp-connections",
     responses(
-        (status = 200, description = "Eigene Verbindungen (ohne Tokens)", body = MyMcpUserConnectionList),
+        (status = 200, description = "Eigene Verbindungen (ohne Tokens)", body = MyMcpConnectionList),
         (status = 401, description = "Nicht angemeldet", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Keine Browser-Session eines Nutzers", body = Problem, content_type = "application/problem+json"),
     ),
@@ -1712,7 +1712,7 @@ pub(crate) async fn my_connections(
             });
         }
     }
-    let mut res = Json(MyMcpUserConnectionList { user, items }).into_response();
+    let mut res = Json(MyMcpConnectionList { user, items }).into_response();
     res.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok(res)

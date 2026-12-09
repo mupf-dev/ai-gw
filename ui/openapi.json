@@ -5469,7 +5469,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/McpConnectionList"
+                  "$ref": "#/components/schemas/McpUserConnectionList"
                 }
               }
             }
@@ -20877,121 +20877,6 @@
           "dcr"
         ]
       },
-      "McpConnectionInfo": {
-        "type": "object",
-        "description": "Verbindung aus Sicht eines Admins (Metadaten, nie Tokens).",
-        "required": [
-          "id",
-          "user",
-          "server",
-          "profile",
-          "method",
-          "status",
-          "refreshable",
-          "failures"
-        ],
-        "properties": {
-          "accessExpiresAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Ablauf des Access-Tokens."
-          },
-          "createdAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Angelegt."
-          },
-          "failures": {
-            "type": "integer",
-            "format": "int64",
-            "description": "Aufeinanderfolgende Fehlschläge der Erneuerung."
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "ID."
-          },
-          "issuer": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Issuer."
-          },
-          "lastError": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Letzter Fehler (Code)."
-          },
-          "lastUsedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Zuletzt genutzt."
-          },
-          "method": {
-            "type": "string",
-            "description": "Verfahren."
-          },
-          "profile": {
-            "type": "string",
-            "description": "Profil."
-          },
-          "refreshable": {
-            "type": "boolean",
-            "description": "Refresh-Token vorhanden."
-          },
-          "scopes": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Scopes."
-          },
-          "server": {
-            "type": "string",
-            "description": "MCP-Server."
-          },
-          "status": {
-            "$ref": "#/components/schemas/McpConnectionState",
-            "description": "Zustand."
-          },
-          "updatedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Zuletzt geändert (z. B. Refresh)."
-          },
-          "user": {
-            "type": "string",
-            "description": "Nutzer."
-          }
-        }
-      },
-      "McpConnectionList": {
-        "type": "object",
-        "description": "Liste der Verbindungen (Admin).",
-        "required": [
-          "items"
-        ],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/McpConnectionInfo"
-            },
-            "description": "Verbindungen."
-          }
-        }
-      },
       "McpConnectionState": {
         "type": "string",
         "description": "Verbindungszustand eines Servers.",
@@ -21283,7 +21168,7 @@
           "connection": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/McpConnectionState",
+                "$ref": "#/components/schemas/McpUserConnectionState",
                 "description": "Zustand der Verbindung des Nutzers (`oauth2-user`/`user-token`, AIGW-155):\n`connected`, `expired`, `revoked`, `needs-consent` bzw. `not-connected` – ohne Token."
               },
               {
@@ -22203,6 +22088,132 @@
           "builtin"
         ]
       },
+      "McpUserConnection": {
+        "type": "object",
+        "description": "Verbindung aus Sicht eines Admins (Metadaten, nie Tokens).",
+        "required": [
+          "id",
+          "user",
+          "server",
+          "profile",
+          "method",
+          "status",
+          "refreshable",
+          "failures"
+        ],
+        "properties": {
+          "accessExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Ablauf des Access-Tokens."
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Angelegt."
+          },
+          "failures": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Aufeinanderfolgende Fehlschläge der Erneuerung."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "ID."
+          },
+          "issuer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Issuer."
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Letzter Fehler (Code)."
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Zuletzt genutzt."
+          },
+          "method": {
+            "type": "string",
+            "description": "Verfahren."
+          },
+          "profile": {
+            "type": "string",
+            "description": "Profil."
+          },
+          "refreshable": {
+            "type": "boolean",
+            "description": "Refresh-Token vorhanden."
+          },
+          "scopes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Scopes."
+          },
+          "server": {
+            "type": "string",
+            "description": "MCP-Server."
+          },
+          "status": {
+            "$ref": "#/components/schemas/McpUserConnectionState",
+            "description": "Zustand."
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Zuletzt geändert (z. B. Refresh)."
+          },
+          "user": {
+            "type": "string",
+            "description": "Nutzer."
+          }
+        }
+      },
+      "McpUserConnectionList": {
+        "type": "object",
+        "description": "Liste der Verbindungen (Admin).",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpUserConnection"
+            },
+            "description": "Verbindungen."
+          }
+        }
+      },
+      "McpUserConnectionState": {
+        "type": "string",
+        "description": "Zustand einer Verbindung aus Sicht des Nutzers.",
+        "enum": [
+          "connected",
+          "expired",
+          "revoked",
+          "needs-consent",
+          "not-connected"
+        ]
+      },
       "McpUserTokenAuth": {
         "type": "object",
         "description": "`user-token` (AIGW-155, Konzept 20 K4): Der Nutzer hinterlegt im Self-Service sein eigenes\nToken (z. B. einen persönlichen Zugangsschlüssel); Admins können es nicht setzen. Gespeichert\nwie `oauth2-user`, ohne Refresh.",
@@ -22457,7 +22468,7 @@
             "description": "MCP-Server."
           },
           "status": {
-            "$ref": "#/components/schemas/McpConnectionState",
+            "$ref": "#/components/schemas/McpUserConnectionState",
             "description": "Zustand."
           }
         }
