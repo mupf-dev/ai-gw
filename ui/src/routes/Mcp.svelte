@@ -621,7 +621,7 @@
             </thead>
             <tbody>
               {#each eff.grants as g (g.name)}
-                <tr class="border-t border-border">
+                <tr class="border-t border-line">
                   <td class="px-4 py-2 font-mono">{g.name}</td>
                   <td class="px-4 py-2">{subjectText(g.subject)}</td>
                   <td class="px-4 py-2"><Badge tone={ROLE_TONE[g.role]}>{ROLE_LABEL[g.role]}</Badge></td>
@@ -635,7 +635,7 @@
         </Card>
         {#if eff.tools.length}
           <Card flush>
-            <ul class="divide-y divide-border text-sm" data-testid="mcp-effective-tools">
+            <ul class="divide-y divide-line text-sm" data-testid="mcp-effective-tools">
               {#each eff.tools as t (t.name)}
                 <li class="flex flex-wrap items-center gap-2 px-4 py-2">
                   <span class="font-mono">{t.name}</span>

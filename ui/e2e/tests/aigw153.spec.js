@@ -22,6 +22,12 @@ test.beforeAll(async ({ request }) => {
   await ensure(request, 'api-keys', { metadata: { name: KEY }, spec: { organization: ORG, team: TEAM } });
 });
 
+/** Benachrichtigungen schließen (sauberere Aufnahmen). */
+async function closeToasts(page) {
+  const close = page.getByRole('button', { name: 'Benachrichtigung schließen' });
+  while ((await close.count()) > 0) await close.first().click({ timeout: 2000 }).catch(() => {});
+}
+
 async function pick(page, scope, name, option) {
   await scope.getByRole('combobox', { name, exact: true }).click();
   await page.getByRole('option', { name: option, exact: true }).click();
@@ -75,6 +81,7 @@ test('MCP-Freigaben: Ebenen und Modus anlegen, bearbeiten, Herkunft, Filter und 
   await expect(table.locator('tr', { hasText: gAll })).toContainText('Global');
   await expect(table.locator('tr', { hasText: gAll })).toContainText('erteilt');
   await expect(table.locator('tr', { hasText: gTeam })).toContainText(`Team · ${TEAM}`);
+  await closeToasts(page);
   await page.screenshot({ path: `${OUT}/screens/echt-mcp-freigaben-ebenen-hell-desktop.png` });
 
   // Filter: nur Obergrenzen, dann nur Ebene Global.
@@ -129,6 +136,7 @@ test('MCP-Freigaben: Ebenen und Modus anlegen, bearbeiten, Herkunft, Filter und 
   await expect(tools.locator('li', { hasText: 'get_issue' })).toContainText(`erteilt durch ${gTeam}`);
   await expect(tools.locator('li', { hasText: 'create_issue' })).toContainText('nicht erlaubt');
   await expect(tools.locator('li', { hasText: 'create_issue' })).toContainText('Obergrenze Organisation');
+  await closeToasts(page);
   await page.screenshot({ path: `${OUT}/screens/echt-mcp-wirksam-hell-desktop.png` });
 
   for (const n of [gAll, gCeil, gTeam]) await del(request, `mcp-grants/${n}`);
