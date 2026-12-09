@@ -7,12 +7,18 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+## [0.4.0] – 2026-12-09
+
 ### Geändert
 
 - **Produktname SymphonAI** (AIGW-147, E36): Doku, Admin-UI (Wortmarke, Seitentitel, Anmeldung),
   Start-/Logmeldungen, `aigw --help`, OpenAPI-Titel, Image-Labels, Helm-Beschreibung und Release-Titel heißen
   jetzt SymphonAI. Bezeichner unverändert: Binary `aigw`, `AIGW_*`, `aigw__`, `x-aigw-*`, Metriken,
   Image `ghcr.io/mupf-dev/ai-gw`, Helm-Chart `ai-gw`.
+
+### Sicherheit
+
+- serde/serde_core/serde_derive 1.0.230 (1.0.229 wurde zurückgezogen).
 
 ## [0.3.0] – 2026-12-08
 
@@ -616,7 +622,8 @@ Vorabständen):
 
 - GitOps-Manifeste: höchstens 1 024 YAML-Dokumente je Datei.
 
-[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.4.0
 [0.3.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.3.0
 [0.2.1]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.2.1
 [0.1.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.1.0
