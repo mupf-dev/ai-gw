@@ -56,6 +56,16 @@ printf 'server:\n  data:\n    listen: "127.0.0.1:%s"\n  control:\n    listen: "1
   "$FOUR_PORT" "$FOUR_PORT" "$RUN" > "$RUN/four/aigw.yaml"
 printf 'wasm:\n  four_eyes: true\n  require_signature: false\n  sigstore:\n    trusted_root: "%s"\n    identities:\n      - issuer: "https://token\\\\.actions\\\\.githubusercontent\\\\.com"\n        subject: "https://github\\\\.com/sigstore-conformance/.*"\n' \
   "$ROOT/crates/aigw-sigstore/tests/data/trusted_root.public-good.json" >> "$RUN/four/aigw.yaml"
+# AIGW-155: Self-Service-Instanz (OIDC gegen fake-oauth.py, Nutzer ohne Rolle) mit MCP-Server, dessen Authorization
+# Server und IdP ebenfalls fake-oauth.py ist (nur 127.0.0.1, ohne TLS erlaubt).
+SELF_PORT=$((PORT + 4))
+FAKE_OAUTH_PORT=$((PORT + 5))
+mkdir -p "$RUN/self"
+printf 'server:\n  data:\n    listen: "127.0.0.1:%s"\n  control:\n    listen: "127.0.0.1:%s"\nstore:\n  url: "sqlite://%s/self/aigw.db?mode=rwc"\n' \
+  "$SELF_PORT" "$SELF_PORT" "$RUN" > "$RUN/self/aigw.yaml"
+printf 'admin:\n  allow_private_upstreams: ["127.0.0.1"]\n  allow_insecure_upstreams: ["127.0.0.1"]\n  auth:\n    oidc:\n      issuer: "http://127.0.0.1:%s/oidc"\n      client_id: aigw-e2e\n      redirect_url: "http://127.0.0.1:%s/admin/auth/callback"\n      provision_users: false\n      self_service: true\n' \
+  "$FAKE_OAUTH_PORT" "$SELF_PORT" >> "$RUN/self/aigw.yaml"
+printf 'mcp:\n  auth:\n    public_base_url: "http://127.0.0.1:%s"\n' "$SELF_PORT" >> "$RUN/self/aigw.yaml"
 TOKEN="aigw-admin-e2e-$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')"
 # AIGW-145: ein Startwert aus der Umgebung („durch Deployment festgelegt“ in der Startkonfiguration).
 (cd "$RUN" && AIGW_MASTER_KEY=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n') AIGW_BOOTSTRAP_TOKEN="$TOKEN" \
@@ -69,10 +79,17 @@ PID2=$!
 PID4=$!
 python3 "$E2E/fake-retail.py" "$RETAIL_PORT" > "$OUT/fake-retail.log" 2>&1 &
 PID3=$!
-trap 'kill $PID $PID2 $PID3 $PID4 2>/dev/null || true; rm -rf "$RUN"' EXIT
+(cd "$RUN/self" && AIGW_MASTER_KEY=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n') AIGW_BOOTSTRAP_TOKEN="$TOKEN" \
+  exec "$BIN" serve --config "$RUN/self/aigw.yaml") > "$OUT/server-self.log" 2>&1 &
+PID5=$!
+python3 "$E2E/fake-oauth.py" "$FAKE_OAUTH_PORT" > "$OUT/fake-oauth.log" 2>&1 &
+PID6=$!
+trap 'kill $PID $PID2 $PID3 $PID4 $PID5 $PID6 2>/dev/null || true; rm -rf "$RUN"' EXIT
 for _ in $(seq 1 50); do curl -fsS -o /dev/null "http://127.0.0.1:$PORT/admin/" && break; sleep 0.2; done
 for _ in $(seq 1 50); do curl -fsS -o /dev/null "http://127.0.0.1:$OIDC_PORT/admin/api/v1/version" && break; sleep 0.2; done
 for _ in $(seq 1 50); do curl -fsS -o /dev/null "http://127.0.0.1:$FOUR_PORT/admin/api/v1/version" && break; sleep 0.2; done
+for _ in $(seq 1 50); do curl -fsS -o /dev/null "http://127.0.0.1:$SELF_PORT/admin/api/v1/version" && break; sleep 0.2; done
+for _ in $(seq 1 100); do curl -fsS -o /dev/null "http://127.0.0.1:$FAKE_OAUTH_PORT/.well-known/oauth-authorization-server" && break; sleep 0.2; done
 curl -fsS -D "$OUT/headers-admin.txt" -o /dev/null "http://127.0.0.1:$PORT/admin/"
 grep -qi '^content-security-policy:' "$OUT/headers-admin.txt"
 
@@ -81,4 +98,4 @@ if [[ -f pnpm-lock.yaml ]]; then pnpm install --frozen-lockfile; else pnpm insta
 if ! ls "${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" 2>/dev/null | grep -q chromium; then
   pnpm exec playwright install --with-deps chromium > "$OUT/playwright-install.log" 2>&1
 fi
-AIGW_FOUR_EYES_URL="http://127.0.0.1:$FOUR_PORT" AIGW_OIDC_URL="http://127.0.0.1:$OIDC_PORT" AIGW_URL="http://127.0.0.1:$PORT" AIGW_TOKEN="$TOKEN" E2E_OUT="$OUT" pnpm exec playwright test ${E2E_GREP:+--grep "$E2E_GREP"} ${E2E_ARGS:-}
+AIGW_SELF_URL="http://127.0.0.1:$SELF_PORT" AIGW_FAKE_OAUTH_URL="http://127.0.0.1:$FAKE_OAUTH_PORT" AIGW_FOUR_EYES_URL="http://127.0.0.1:$FOUR_PORT" AIGW_OIDC_URL="http://127.0.0.1:$OIDC_PORT" AIGW_URL="http://127.0.0.1:$PORT" AIGW_TOKEN="$TOKEN" E2E_OUT="$OUT" pnpm exec playwright test ${E2E_GREP:+--grep "$E2E_GREP"} ${E2E_ARGS:-}

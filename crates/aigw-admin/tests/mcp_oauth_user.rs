@@ -24,7 +24,8 @@
     clippy::expect_used,
     clippy::panic,
     clippy::print_stderr,
-    clippy::too_many_lines
+    clippy::too_many_lines,
+    clippy::type_complexity
 )]
 
 use std::collections::{HashMap, HashSet};
