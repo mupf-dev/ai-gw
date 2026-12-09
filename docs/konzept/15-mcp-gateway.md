@@ -65,7 +65,7 @@ wirkt wie der zugeordnete Key (Freigaben, Limits, Sessions je Key). Gültiges To
 zugeordneten Key → `403` mit JSON-RPC-Fehler `-32003` (`identity_not_allowed`). Das Token
 erreicht nie einen Upstream-MCP-Server; dort gelten nur dessen eigene Zugangsdaten.
 
-**Protokollversionen:** `2025-11-25` (neueste), `2025-06-18`, `2025-03-26`, `2024-11-05`.
+**Protokollversionen:** `2025-11-25` (neueste unterstützte; aktuell ist die Spezifikation `2026-07-28`, siehe [20-mcp-upstream-anmeldung.md](20-mcp-upstream-anmeldung.md) K12), `2025-06-18`, `2025-03-26`, `2024-11-05`.
 `initialize` antwortet mit der angefragten Version, falls unterstützt, sonst mit der neuesten.
 Ein Header `MCP-Protocol-Version` mit nicht unterstützter Version → `400`; fehlt er, gilt
 `2025-03-26` (Spezifikation).
@@ -113,7 +113,7 @@ kind: McpGrant
 metadata: {name: platform-github}
 spec:
   server: github
-  subject: {level: team, target: platform}     # team | api-key
+  subject: {level: team, target: platform}     # team | api-key (global/organization: Konzept 20)
   tools: ["get_*", "search_*", "!get_secret*"]  # leer = alle
 ```
 
@@ -169,12 +169,15 @@ Verweis existieren und dieses Feld enthalten, sonst `422` mit `issues` (AIGW-90,
 `aigw_core::mcp::check_reference_fields`). Statische Header dürfen keine Geheimnisse und keine Protokoll-Header
 enthalten (`authorization`, `cookie`, `mcp-session-id` … werden abgelehnt).
 
-**OAuth (Erweiterungspunkt, nicht gebaut):** Die MCP-Spezifikation sieht OAuth 2.1 zwischen
-Client und MCP-Server vor. Zwei Ausbaustufen sind vorgesehen: (a) Gateway als OAuth-Client mit
-eigenem Token je Server (Client-Credentials/Refresh-Token als `ProviderCredential`, Erneuerung
-im Pool – Einhängestelle `http_headers` in `client.rs`); (b) Weiterleitung eines Nutzer-Tokens
-(Token-Austausch je Key/Nutzer; braucht Token-Speicher je Nutzer und eine Session je Nutzer statt
-der geteilten Verbindung). Beides ist offen.
+**Anmeldung am Upstream (Konzept AIGW-152, vorgeschlagen, nicht gebaut):** Heute gibt es
+einen Zugang je Server (`credential`/`secret`). Das Konzept in
+[20-mcp-upstream-anmeldung.md](20-mcp-upstream-anmeldung.md) erweitert das um ein typisiertes
+`spec.auth` mit benannten Profilen. Vorgesehene Verfahren: `static`,
+`oauth2-client-credentials`, `entra-managed-identity`, `oauth2-user` (OAuth je Nutzer mit
+Token-Speicher), `user-token`, `entra-obo` und `entra-agent-id`. Dazu kommen Bindungen je
+Ebene (`McpCredentialBinding`), Upstream-Sessions je Identität und Freigaben auf den Ebenen
+global und Organisation (§3). Grundsatz bleibt: Eingehende Tokens erreichen nie einen
+Upstream; OBO tauscht sie gegen ein Token für die Audience des Upstreams.
 
 **Eingebauter Server (`transport: builtin`, AIGW-133):** Name `aigw`, URL `builtin:aigw`;
 das Gateway führt seine Werkzeuge (`web_fetch`) selbst aus – ohne Verbindung und Pool, aber mit
@@ -313,7 +316,8 @@ ENV wie üblich, z. B. `AIGW_MCP__ALLOW_STDIO_COMMANDS=/usr/local/bin/mcp-fs`.
 - stdio-Ende-zu-Ende-Test (braucht ein MCP-Programm im Testsystem).
 - Sessions über mehrere Instanzen (Sticky Sessions oder geteilter Session-Speicher).
 - Wiederaufnahme von SSE-Strömen (`Last-Event-ID`) – nicht umgesetzt.
-- Health-Auskunft über die Admin-API, OAuth (Abschnitt 4), Freigaben auf
+- Health-Auskunft über die Admin-API, Upstream-Anmeldung je Nutzer/OBO/Agent und Freigaben
+  global/Organisation (Konzept: [20-mcp-upstream-anmeldung.md](20-mcp-upstream-anmeldung.md)), Freigaben auf
   Ressourcen-/Prompt-Ebene.
 - Erledigt (AIGW-134): Plugin-Kette auf Tool-Argumente/-Ergebnisse – Bindungen mit
   `spec.mcp`, PII-Maskierung `sensitive`r Ergebnisse, Injection-Erkennung als Signal
