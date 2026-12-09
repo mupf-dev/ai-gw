@@ -5,8 +5,8 @@ name: ai-gw
 description: SymphonAI – AI-Gateway (OpenAI-/Anthropic-kompatibel) mit Admin-API und Admin-UI in einem Binary
 type: application
 # Chart-Version und App-Version laufen gemeinsam mit dem Release (scripts/release-notes.sh).
-version: 0.5.0
-appVersion: "0.5.0"
+version: 0.6.0
+appVersion: "0.6.0"
 kubeVersion: ">=1.29.0-0"
 home: https://github.com/mupf-dev/ai-gw
 sources:

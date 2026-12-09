@@ -11,4 +11,4 @@ components: [../kubernetes/components/tiktoken-fetch]
 images:
   - name: ai-gw
     newName: registry.example.org/ai-gw
-    newTag: 0.5.0
+    newTag: 0.6.0
