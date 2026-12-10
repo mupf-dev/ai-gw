@@ -99,7 +99,8 @@ export function setPath(spec: Record<string, unknown>, path: string, value: unkn
 export function showValue(v: unknown): string {
   if (v === null || v === undefined) return '–';
   if (typeof v === 'boolean') return v ? 'an' : 'aus';
-  if (Array.isArray(v)) return v.length ? v.join(', ') : '(leer)';
+  // Listen von Objekten (z. B. mcp.auth.token_targets, AIGW-160) als JSON je Eintrag.
+  if (Array.isArray(v)) return v.length ? v.map((x) => (x && typeof x === 'object' ? JSON.stringify(x) : String(x))).join(', ') : '(leer)';
   if (typeof v === 'object') return Object.keys(v as object).length ? JSON.stringify(v) : '{}';
   return String(v);
 }

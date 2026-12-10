@@ -35,6 +35,9 @@ export const ORIGIN_LABEL: Record<Origin, string> = {
 export const GROUP_LABEL: Record<string, string> = {
   runs: 'Lauf-Kontrolle',
   'mcp.builtin.approval_status': 'Werkzeug approval_status',
+  mcp: 'MCP-Gateway',
+  'mcp.upstream': 'MCP: Verbindungen je Identität',
+  'mcp.auth': 'MCP: Upstream-Anmeldung',
   egress: 'Egress-Proxy',
   events: 'Ereignis-Webhooks',
   'observe.otlp': 'OpenTelemetry (OTLP)',
@@ -44,6 +47,9 @@ export const GROUP_LABEL: Record<string, string> = {
 /** Auswahlwerte (Aufzählungen und optionale Wahrheitswerte; `null` = laut Profil). */
 export const STARTUP_ENUMS: Record<string, string[]> = {
   'egress.sni': ['require', 'match', 'off'],
+  'mcp.auth.claims_challenge': ['http-401', 'tool-error'],
 };
+/** Optionale Texte: leer = nicht gesetzt (`null`, z. B. Ursprung von admin.auth.oidc.redirect_url). */
+export const NULLABLE_STRING = new Set(['mcp.auth.public_base_url']);
 export const NULLABLE_BOOL = new Set(['runs.require_run', 'runs.rules.sensitive_egress']);
 export const ROLES = ['llm', 'mcp', 'egress'];

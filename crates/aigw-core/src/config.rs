@@ -1115,7 +1115,7 @@ pub struct McpAuthConfig {
     /// Öffentliche Basis-URL der Steuerebene (AIGW-155): OAuth-Callback
     /// (`<url>/admin/auth/mcp/callback`), Verbinden-Links (`connectUrl`) und Client-ID-
     /// Metadatendokument. Ohne Angabe: Ursprung von `admin.auth.oidc.redirect_url`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// (Wird auch als `null` serialisiert, damit die wirksame Startkonfiguration das Feld zeigt.)
     pub public_base_url: Option<String>,
     /// Gültigkeit eines Verbinden-Vorgangs (`state`, PKCE-Verifier) in Sekunden (AIGW-155).
     pub state_ttl_secs: u64,
@@ -1538,6 +1538,20 @@ impl WebFetchConfig {
         })
         .map(|_| ())
         .map_err(|e| format!("mcp.builtin.web_fetch.allow_private_targets: {e}"))
+    }
+}
+
+impl McpConfig {
+    /// Prüft die Upstream-Anmeldung (`mcp.auth`), die nutzergebundenen Verbindungen
+    /// (`mcp.upstream`) und `mcp.max_sessions_per_user` – beim Start und für Startup-Overrides
+    /// (AIGW-160).
+    pub fn validate_upstream(&self) -> std::result::Result<(), String> {
+        self.auth.validate()?;
+        self.upstream.validate()?;
+        if self.max_sessions_per_user == 0 {
+            return Err("mcp.max_sessions_per_user: mindestens 1".into());
+        }
+        Ok(())
     }
 }
 

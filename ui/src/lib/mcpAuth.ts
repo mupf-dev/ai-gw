@@ -439,3 +439,73 @@ export function authSummary(a: AuthJson | null | undefined): string {
   if (a.entra) return `Client Credentials · Entra ${str(o(a.entra).credential)}`;
   return `Client Credentials · ${str(o(a.client).clientId)}`;
 }
+
+// ------------------------------------------------------------------ Vertrauensanker (AIGW-160)
+
+/** Vertrauensanker der Upstream-Anmeldung aus YAML/Umgebung (`GET /admin/api/v1/mcp/auth-policy`, nur lesend). */
+export type AuthPolicy = {
+  tokenTargets: { scopePrefix: string; hosts: string[] }[];
+  agentBlueprints: { clientId: string; modes: string[]; agents: string[] }[];
+  allowDynamicRegistration: boolean;
+};
+
+/** Verfahren, deren Scopes in `mcp.auth.token_targets` stehen müssen (Identität des Gateways bzw. OBO). */
+export function usesTokenTargets(f: Pick<AuthForm, 'method' | 'ccKind'>): boolean {
+  return f.method === 'entra-obo' || f.method === 'entra-managed-identity' || f.method === 'entra-agent-id' || (f.method === 'oauth2-client-credentials' && f.ccKind === 'entra');
+}
+
+/** Host einer http(s)-URL (klein, ohne Port); sonst `''`. */
+export function hostOf(url: string): string {
+  const m = /^https?:\/\/(?:[^/@?#]*@)?(\[[^\]]+\]|[^/:?#]+)/i.exec(url.trim());
+  return m ? m[1].toLowerCase().replace(/\.$/, '') : '';
+}
+
+/** Host passt auf einen Eintrag von `hosts` (`*.domain` = jede Subdomain, nicht die Domain selbst) – wie das Gateway. */
+export function hostMatches(pattern: string, host: string): boolean {
+  const h = host.toLowerCase().replace(/\.$/, '');
+  const p = pattern.toLowerCase();
+  if (p.startsWith('*.')) {
+    const domain = p.slice(1); // „.domain“
+    return h.length > domain.length && h.endsWith(domain);
+  }
+  return h === p;
+}
+
+/** Token-Ziele mit Kennzeichen, ob sie für den Host des Servers gelten (ohne Host: alle passend). */
+export function targetsFor(policy: AuthPolicy | null | undefined, host: string): { scopePrefix: string; hosts: string[]; matches: boolean }[] {
+  return (policy?.tokenTargets ?? []).map((t) => ({ ...t, matches: !host || t.hosts.some((h) => hostMatches(h, host)) }));
+}
+
+/** Verfahren mit genau einem Scope (`.default` der Ressource). */
+export function singleScope(f: Pick<AuthForm, 'method' | 'ccKind' | 'agentMode'>): boolean {
+  return f.method === 'entra-managed-identity' || (f.method === 'oauth2-client-credentials' && f.ccKind === 'entra') || (f.method === 'entra-agent-id' && f.agentMode === 'app');
+}
+
+/** Vorschlag aus einem Präfix: bei genau einem Scope `<präfix>.default`, sonst das Präfix zum Ergänzen. */
+export function scopeFromPrefix(prefix: string, single: boolean): string {
+  return single && prefix.endsWith('/') ? `${prefix}.default` : prefix;
+}
+
+/** Übernimmt einen Scope in das Textfeld: ersetzt bei genau einem Scope, hängt sonst eine Zeile an (ohne Doppelte). */
+export function addScope(text: string, scope: string, single: boolean): string {
+  if (single) return scope;
+  const cur = lines(text);
+  if (cur.includes(scope)) return text;
+  return [...cur, scope].join('\n');
+}
+
+/** Scopes, die mit keinem erlaubten Präfix (für den Host) beginnen – Hinweis vor dem Speichern; das Gateway prüft selbst. */
+export function scopesOutside(text: string, policy: AuthPolicy | null | undefined, host: string): string[] {
+  if (!policy) return [];
+  const ts = targetsFor(policy, host).filter((t) => t.matches);
+  return lines(text).filter((s) => !ts.some((t) => s.startsWith(t.scopePrefix)));
+}
+
+/** Freigabe des Blueprints (`mcp.auth.agent_blueprints`) für App-ID und Modus. */
+export function blueprintStatus(policy: AuthPolicy | null | undefined, clientId: string, mode: string): 'ok' | 'mode' | 'missing' | 'unknown' {
+  if (!policy) return 'unknown';
+  const id = clientId.trim().toLowerCase();
+  const b = policy.agentBlueprints.find((x) => x.clientId.toLowerCase() === id);
+  if (!b) return 'missing';
+  return !b.modes.length || b.modes.includes(mode) ? 'ok' : 'mode';
+}

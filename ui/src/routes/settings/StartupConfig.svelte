@@ -6,7 +6,7 @@
   // YAML/Umgebung (Configuration as Code hat Vorrang), Export als YAML-Schnipsel. Darunter die komplette wirksame
   // Startkonfiguration (gruppiert, durchsuchbar) mit Herkunft je Feld; Geheimnisse redigiert der Server.
   // Nur globale Admins (auch lesend).
-  import { GROUP_LABEL, NULLABLE_BOOL, ORIGIN_LABEL, ROLES, STARTUP_ENUMS, startupConfig, type EffectiveField, type OverrideField, type StartupOverridesView } from '../../lib/api/startup';
+  import { GROUP_LABEL, NULLABLE_BOOL, NULLABLE_STRING, ORIGIN_LABEL, ROLES, STARTUP_ENUMS, startupConfig, type EffectiveField, type OverrideField, type StartupOverridesView } from '../../lib/api/startup';
   import { showValue } from '../../lib/api/runtime';
   import AsyncState from '../../lib/admin/AsyncState.svelte';
   import { handleError, Loader } from '../../lib/admin/errors.svelte';
@@ -27,9 +27,10 @@
   const eff = new Loader(() => startupConfig.effective());
   const writable = $derived(canWrite({ kind: 'global' }));
 
-  type Kind = 'bool' | 'nbool' | 'enum' | 'number' | 'string' | 'list' | 'numbers' | 'roles';
+  type Kind = 'bool' | 'nbool' | 'enum' | 'number' | 'string' | 'nstring' | 'list' | 'numbers' | 'roles';
   function kindOf(f: OverrideField): Kind {
     if (NULLABLE_BOOL.has(f.path)) return 'nbool';
+    if (NULLABLE_STRING.has(f.path)) return 'nstring';
     if (STARTUP_ENUMS[f.path]) return 'enum';
     if (f.path === 'server.roles') return 'roles';
     const v = f.base as unknown;
@@ -89,6 +90,7 @@
       return ns;
     }
     if (k === 'list') return lines;
+    if (k === 'nstring') return text.trim() || null;
     return text.trim();
   }
 
@@ -287,7 +289,7 @@
         {/each}
       </fieldset>
     {:else}
-      <Field label="Wert" class="sm:col-span-2" hint={k === 'list' || k === 'numbers' ? 'Ein Eintrag je Zeile' : undefined}>
+      <Field label="Wert" class="sm:col-span-2" hint={k === 'list' || k === 'numbers' ? 'Ein Eintrag je Zeile' : k === 'nstring' ? 'Leer = nicht gesetzt (Standard)' : undefined}>
         {#snippet children({ id, describedby })}
           {#if k === 'bool'}
             <Select {id} bind:value={text} items={[{ value: 'true', label: 'an' }, { value: 'false', label: 'aus' }]} {describedby} />

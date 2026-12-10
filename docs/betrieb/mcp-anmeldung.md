@@ -142,6 +142,19 @@ Ohne passenden Eintrag lehnen Admin-API und GitOps das Profil ab (`422`), die Da
 (YAML/Umgebung) änderbar – nie über Admin-API oder UI. Die Sperre der Anbieter (nur
 Cognitive-Services-Scopes, `AMBIENT_SCOPES`) bleibt davon unberührt.
 
+**In der Admin-UI sichtbar (AIGW-160):** Das Profilformular zeigt die konfigurierten Werte dieser
+Instanz – erlaubte Token-Ziele (Scope-Präfix → Hosts, passend zum Host der Server-URL; ein Klick
+übernimmt den Präfix bzw. `<präfix>.default`, freie Eingabe bleibt möglich, Scopes außerhalb der
+Liste werden markiert), bei `entra-agent-id` die freigegebenen Blueprints und bei `oauth2-user`,
+ob DCR erlaubt ist. Quelle ist `GET /admin/api/v1/mcp/auth-policy` (nur lesend, für alle mit
+Leserecht auf MCP-Server). Die übrigen Startwerte der Anmeldung (`mcp.auth.claims_challenge`,
+`public_base_url`, `state_ttl_secs`, `token_cache_entries`, `refresh_skew_secs`,
+`max_refresh_per_minute`, `mcp.upstream.*`, `mcp.max_sessions_per_user`) lassen sich unter
+Einstellungen → „Startkonfiguration“ als Startup-Override ändern (wirksam nach Neustart, siehe
+[Konfiguration](konfiguration.md#startkonfiguration-in-der-admin-ui-aigw-145)); die drei
+Vertrauensanker `token_targets`, `agent_blueprints` und `allow_dynamic_registration` bleiben
+reines YAML.
+
 ## 3. Bindungen (`McpCredentialBinding`)
 
 ```yaml

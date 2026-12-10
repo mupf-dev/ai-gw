@@ -4,7 +4,25 @@
 // Unit-Tests der Anmeldeprofile (AIGW-154): Formular ↔ McpAuth, Felderhalt, Prüfungen. Aufruf: `pnpm run test:unit`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { authSummary, blankAuthForm, checkAuthForm, fromAuthForm, isAgentTarget, parseScopes, toAuthForm } from '../../src/lib/mcpAuth.ts';
+import {
+  addScope,
+  authSummary,
+  blankAuthForm,
+  blueprintStatus,
+  checkAuthForm,
+  fromAuthForm,
+  hostMatches,
+  hostOf,
+  isAgentTarget,
+  parseScopes,
+  scopeFromPrefix,
+  scopesOutside,
+  singleScope,
+  targetsFor,
+  toAuthForm,
+  usesTokenTargets,
+  type AuthPolicy,
+} from '../../src/lib/mcpAuth.ts';
 
 test('static: Rundreise und Felderhalt unbekannter Felder', () => {
   const base = { method: 'static', secret: { name: 'pat', field: 'token' }, header: 'x-api-key', assignableTo: [{ level: 'team', target: 'platform' }], zukunft: 1 };
@@ -205,4 +223,66 @@ test('AIGW-157: Ebene agent in assignableTo', () => {
     { level: 'team', target: 'platform' },
   ]);
   assert.equal(parseScopes('agent:kaputt'), null);
+});
+
+// AIGW-160: Vertrauensanker im Profilformular (Token-Ziele, Blueprints).
+const POLICY: AuthPolicy = {
+  tokenTargets: [
+    { scopePrefix: 'https://graph.microsoft.com/', hosts: ['mcp.contoso.com', '*.tools.contoso.com'] },
+    { scopePrefix: 'api://e2e-mcp/', hosts: ['mcp.example.org'] },
+  ],
+  agentBlueprints: [
+    { clientId: '9D4E1B7A-2C6F-4A8E-B3D1-5F0A7C9E2B64', modes: [], agents: [] },
+    { clientId: 'bp-obo', modes: ['obo'], agents: ['a1'] },
+  ],
+  allowDynamicRegistration: false,
+};
+
+test('Token-Ziele: Verfahren, Host-Abgleich wie das Gateway', () => {
+  assert.equal(usesTokenTargets({ method: 'entra-obo', ccKind: 'generic' }), true);
+  assert.equal(usesTokenTargets({ method: 'entra-managed-identity', ccKind: 'generic' }), true);
+  assert.equal(usesTokenTargets({ method: 'entra-agent-id', ccKind: 'generic' }), true);
+  assert.equal(usesTokenTargets({ method: 'oauth2-client-credentials', ccKind: 'entra' }), true);
+  assert.equal(usesTokenTargets({ method: 'oauth2-client-credentials', ccKind: 'generic' }), false);
+  assert.equal(usesTokenTargets({ method: 'oauth2-user', ccKind: 'generic' }), false);
+  assert.equal(hostOf('https://MCP.contoso.com:8443/mcp?x=1'), 'mcp.contoso.com');
+  assert.equal(hostOf('https://u:p@mcp.example.org/'), 'mcp.example.org');
+  assert.equal(hostOf('/usr/bin/mcp'), '');
+  assert.equal(hostMatches('*.tools.contoso.com', 'a.tools.contoso.com'), true);
+  assert.equal(hostMatches('*.tools.contoso.com', 'tools.contoso.com'), false, 'Wildcard nicht die Domain selbst');
+  assert.equal(hostMatches('*.tools.contoso.com', 'eviltools.contoso.com'), false);
+  assert.equal(hostMatches('mcp.contoso.com', 'MCP.contoso.com.'), true);
+  const ts = targetsFor(POLICY, 'mcp.example.org');
+  assert.deepEqual(
+    ts.map((t) => [t.scopePrefix, t.matches]),
+    [
+      ['https://graph.microsoft.com/', false],
+      ['api://e2e-mcp/', true],
+    ],
+  );
+  assert.ok(targetsFor(POLICY, '').every((t) => t.matches), 'ohne Host: alle');
+  assert.deepEqual(targetsFor(null, 'x'), []);
+});
+
+test('Token-Ziele: Scope übernehmen und Abweichungen erkennen', () => {
+  const f = blankAuthForm('entra-agent-id');
+  assert.equal(singleScope(f), true, 'mode app: genau ein Scope');
+  f.agentMode = 'obo';
+  assert.equal(singleScope(f), false);
+  assert.equal(scopeFromPrefix('api://e2e-mcp/', true), 'api://e2e-mcp/.default');
+  assert.equal(scopeFromPrefix('api://e2e-mcp/', false), 'api://e2e-mcp/');
+  assert.equal(addScope('a', 'b', false), 'a\nb');
+  assert.equal(addScope('a\nb', 'b', false), 'a\nb', 'keine Doppelten');
+  assert.equal(addScope('alt', 'neu', true), 'neu');
+  assert.deepEqual(scopesOutside('api://e2e-mcp/.default\nhttps://graph.microsoft.com/Mail.Read', POLICY, 'mcp.example.org'), ['https://graph.microsoft.com/Mail.Read']);
+  assert.deepEqual(scopesOutside('https://graph.microsoft.com/Mail.Read', POLICY, 'x.tools.contoso.com'), []);
+  assert.deepEqual(scopesOutside('irgendwas', null, 'x'), [], 'ohne Policy keine Warnung');
+});
+
+test('Blueprints: Freigabe und Modus', () => {
+  assert.equal(blueprintStatus(POLICY, '9d4e1b7a-2c6f-4a8e-b3d1-5f0a7c9e2b64', 'app'), 'ok', 'Groß/klein egal');
+  assert.equal(blueprintStatus(POLICY, 'bp-obo', 'obo'), 'ok');
+  assert.equal(blueprintStatus(POLICY, 'bp-obo', 'app'), 'mode');
+  assert.equal(blueprintStatus(POLICY, 'fremd', 'app'), 'missing');
+  assert.equal(blueprintStatus(null, 'bp-obo', 'app'), 'unknown');
 });

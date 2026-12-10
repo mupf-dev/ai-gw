@@ -7,6 +7,24 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **Startwerte der MCP-Upstream-Anmeldung in der Admin-UI** (AIGW-160, Konzept 20):
+  `mcp.upstream.{max_identity_connections,max_identity_connections_per_server,identity_idle_secs}`,
+  `mcp.max_sessions_per_user` und `mcp.auth.{claims_challenge,public_base_url,state_ttl_secs,
+  token_cache_entries,refresh_skew_secs,max_refresh_per_minute}` sind als Startup-Override änderbar
+  (wirksam nach Neustart, Prüfung mit den Start-Validatoren, YAML/Umgebung haben Vorrang).
+- **`GET /admin/api/v1/mcp/auth-policy`** (nur lesend, Leserecht auf MCP-Server): erlaubte
+  `token_targets`, freigegebene `agent_blueprints` und `allow_dynamic_registration` dieser Instanz.
+  Das Profilformular zeigt diese Werte, bietet Scopes per Auswahl aus den Präfixen für den Host des
+  Servers an (freie Eingabe bleibt) und markiert Scopes bzw. Blueprints außerhalb der Freigabe.
+
+### Geändert
+
+- Wirksame Startkonfiguration: `mcp.auth.token_targets` und `mcp.auth.agent_blueprints` werden
+  unredigiert gezeigt (Hosts, Präfixe und App-IDs sind keine Geheimnisse), `mcp.auth.public_base_url`
+  erscheint auch ungesetzt (`null`). Die drei Vertrauensanker bleiben reines YAML (K8/E44).
+
 ## [0.10.0] – 2026-12-10
 
 ### Hinzugefügt

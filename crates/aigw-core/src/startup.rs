@@ -20,7 +20,10 @@
 //! `admin.*`), `mcp.builtin.web_fetch.allow_private_targets` (E31) sowie `egress.allow_private`
 //! (Freigabe privater Ziele) und `egress.internal` (Abflusssperre für `sensitive`-Läufe) –
 //! sie lockern Schutzgrenzen und bleiben Configuration as Code; sie stehen nicht in
-//! [`OVERRIDABLE`].
+//! [`OVERRIDABLE`]. Ebenso die Vertrauensanker der MCP-Upstream-Anmeldung (Konzept 20, K8/E44):
+//! `mcp.auth.token_targets`, `mcp.auth.agent_blueprints` und
+//! `mcp.auth.allow_dynamic_registration` – nur per YAML/Umgebung, in der wirksamen
+//! Startkonfiguration aber lesbar (AIGW-160).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -46,6 +49,17 @@ pub const OVERRIDABLE: &[&str] = &[
     "mcp.builtin.approval_status.max_waiters",
     "mcp.builtin.approval_status.max_waiters_per_key",
     "mcp.builtin.approval_status.poll_interval_ms",
+    // AIGW-160: Grenzen und Betriebswerte der MCP-Upstream-Anmeldung (Konzept 20, Stufe 3–5).
+    "mcp.upstream.max_identity_connections",
+    "mcp.upstream.max_identity_connections_per_server",
+    "mcp.upstream.identity_idle_secs",
+    "mcp.max_sessions_per_user",
+    "mcp.auth.claims_challenge",
+    "mcp.auth.public_base_url",
+    "mcp.auth.state_ttl_secs",
+    "mcp.auth.token_cache_entries",
+    "mcp.auth.refresh_skew_secs",
+    "mcp.auth.max_refresh_per_minute",
     "egress.enabled",
     "egress.listen",
     "egress.ports",
@@ -110,6 +124,10 @@ const SHOW: &[&str] = &[
     "mcp.builtin.web_fetch.deny_domains",
     "mcp.builtin.web_fetch.content_types",
     "mcp.builtin.web_fetch.user_agent",
+    // Vertrauensanker (nur YAML, AIGW-160): Hosts, Scope-Präfixe und App-IDs sind keine
+    // Geheimnisse.
+    "mcp.auth.token_targets",
+    "mcp.auth.agent_blueprints",
     "upstream.roots",
     "snapshot.mode",
     "cache.semantic.backend",
@@ -125,6 +143,7 @@ const URLS: &[&str] = &[
     "cache.semantic.pgvector_url",
     "admin.ui.trace_url",
     "admin.auth.oidc.issuer",
+    "mcp.auth.public_base_url",
 ];
 
 /// Herkunft eines Werts der Startkonfiguration.
@@ -260,6 +279,9 @@ pub fn is_overridable(path: &str) -> bool {
 pub fn group_of(path: &str) -> &'static str {
     const GROUPS: &[&str] = &[
         "mcp.builtin.approval_status",
+        "mcp.upstream",
+        "mcp.auth",
+        "mcp",
         "observe.otlp",
         "runs",
         "egress",
@@ -308,6 +330,7 @@ fn tree_of(c: &Config) -> Value {
 pub fn validate_overridable(c: &Config) -> std::result::Result<(), String> {
     c.runs.validate()?;
     c.mcp.builtin.validate()?;
+    c.mcp.validate_upstream()?;
     c.egress.validate().map_err(|e| format!("egress: {e}"))?;
     c.server.roles.validate()?;
     let ev = &c.events;
@@ -377,7 +400,18 @@ pub fn apply_overrides(
                     .into(),
             );
         }
-        set_path(&mut tree, path, v.clone())?;
+        if path == "mcp.auth.public_base_url" && v.as_str().is_some_and(has_userinfo) {
+            return Err("mcp.auth.public_base_url: keine Zugangsdaten in der URL".into());
+        }
+        // Leerer Text bei optionalen Texten = nicht gesetzt.
+        let v = if path == "mcp.auth.public_base_url"
+            && v.as_str().is_some_and(|s| s.trim().is_empty())
+        {
+            Value::Null
+        } else {
+            v.clone()
+        };
+        set_path(&mut tree, path, v)?;
     }
     let cfg: Config = serde_json::from_value(tree).map_err(|e| format!("Typfehler: {e}"))?;
     validate_overridable(&cfg)?;
@@ -943,6 +977,197 @@ secrets:
         assert!(f("runs.enabled").overridable);
         assert!(!f("store.url").overridable);
         assert_eq!(f("server.roles").value, json!(["llm", "mcp", "egress"]));
+    }
+
+    /// AIGW-160: Startwerte der MCP-Upstream-Anmeldung als Override; Vertrauensanker nie.
+    #[test]
+    fn mcp_upstream_overrides() {
+        let base = Config::default();
+        let stored: BTreeMap<String, Value> = [
+            (
+                "mcp.upstream.max_identity_connections".to_owned(),
+                json!(100),
+            ),
+            (
+                "mcp.upstream.max_identity_connections_per_server".to_owned(),
+                json!(50),
+            ),
+            ("mcp.upstream.identity_idle_secs".to_owned(), json!(60)),
+            ("mcp.max_sessions_per_user".to_owned(), json!(7)),
+            ("mcp.auth.claims_challenge".to_owned(), json!("tool-error")),
+            (
+                "mcp.auth.public_base_url".to_owned(),
+                json!("https://gw.example.org"),
+            ),
+            ("mcp.auth.state_ttl_secs".to_owned(), json!(300)),
+            ("mcp.auth.token_cache_entries".to_owned(), json!(500)),
+            ("mcp.auth.refresh_skew_secs".to_owned(), json!(30)),
+            ("mcp.auth.max_refresh_per_minute".to_owned(), json!(60)),
+        ]
+        .into();
+        let cfg = apply_overrides(&base, &stored).unwrap();
+        assert_eq!(cfg.mcp.upstream.max_identity_connections, 100);
+        assert_eq!(cfg.mcp.upstream.max_identity_connections_per_server, 50);
+        assert_eq!(cfg.mcp.upstream.identity_idle_secs, 60);
+        assert_eq!(cfg.mcp.max_sessions_per_user, 7);
+        assert_eq!(
+            cfg.mcp.auth.claims_challenge,
+            crate::config::ClaimsChallengeMode::ToolError
+        );
+        assert_eq!(
+            cfg.mcp.auth.public_base_url.as_deref(),
+            Some("https://gw.example.org")
+        );
+        assert_eq!(cfg.mcp.auth.state_ttl_secs, 300);
+        assert_eq!(cfg.mcp.auth.token_cache_entries, 500);
+        assert_eq!(cfg.mcp.auth.refresh_skew_secs, 30);
+        assert_eq!(cfg.mcp.auth.max_refresh_per_minute, 60);
+        let (fields, err) = override_fields(&base, &base, &ConfigSources::default(), &stored);
+        assert!(err.is_none());
+        for p in stored.keys() {
+            let f = fields.iter().find(|f| &f.path == p).unwrap();
+            assert!(f.pending_restart, "{p}");
+            assert!(f.group.starts_with("mcp"), "{p}: {}", f.group);
+        }
+        let f = |p: &str| fields.iter().find(|f| f.path == p).unwrap();
+        assert_eq!(f("mcp.max_sessions_per_user").group, "mcp");
+        assert_eq!(f("mcp.auth.state_ttl_secs").group, "mcp.auth");
+        assert_eq!(f("mcp.upstream.identity_idle_secs").group, "mcp.upstream");
+        assert_eq!(f("mcp.auth.public_base_url").base, Value::Null);
+        // YAML-Schnipsel lädt wieder.
+        let back = Config::from_yaml(&yaml_snippet(&stored)).unwrap();
+        assert_eq!(back.mcp, cfg.mcp);
+        // Leerer Text bei public_base_url = nicht gesetzt.
+        let empty: BTreeMap<String, Value> =
+            [("mcp.auth.public_base_url".to_owned(), json!(""))].into();
+        assert!(
+            apply_overrides(&base, &empty)
+                .unwrap()
+                .mcp
+                .auth
+                .public_base_url
+                .is_none()
+        );
+        let null: BTreeMap<String, Value> =
+            [("mcp.auth.public_base_url".to_owned(), Value::Null)].into();
+        assert!(
+            apply_overrides(&base, &null)
+                .unwrap()
+                .mcp
+                .auth
+                .public_base_url
+                .is_none()
+        );
+
+        // Grenzen wie beim Start (dieselben Validatoren).
+        for bad in [
+            ("mcp.upstream.max_identity_connections", json!(0)),
+            ("mcp.upstream.max_identity_connections", json!(2_000_000)),
+            (
+                "mcp.upstream.max_identity_connections_per_server",
+                json!(5000),
+            ),
+            ("mcp.upstream.identity_idle_secs", json!(5)),
+            ("mcp.max_sessions_per_user", json!(0)),
+            ("mcp.auth.claims_challenge", json!("redirect")),
+            ("mcp.auth.public_base_url", json!("ftp://gw")),
+            (
+                "mcp.auth.public_base_url",
+                json!("https://gw.example.org/?x=1"),
+            ),
+            (
+                "mcp.auth.public_base_url",
+                json!("https://u:p@gw.example.org"),
+            ),
+            ("mcp.auth.state_ttl_secs", json!(30)),
+            ("mcp.auth.state_ttl_secs", json!(7200)),
+            ("mcp.auth.token_cache_entries", json!(0)),
+            ("mcp.auth.refresh_skew_secs", json!(3601)),
+            ("mcp.auth.max_refresh_per_minute", json!(0)),
+            ("mcp.auth.max_refresh_per_minute", json!(-1)),
+        ] {
+            let stored: BTreeMap<String, Value> = [(bad.0.to_owned(), bad.1.clone())].into();
+            assert!(apply_overrides(&base, &stored).is_err(), "{bad:?}");
+            let (cfg, rep) = resolve(&base, &ConfigSources::default(), &stored, 1);
+            assert_eq!(cfg, base, "{bad:?}");
+            assert!(rep.error.is_some(), "{bad:?}");
+        }
+
+        // Vertrauensanker (K8/E44): nie per UI, beim Start ignoriert.
+        let anchors: BTreeMap<String, Value> = [
+            (
+                "mcp.auth.token_targets".to_owned(),
+                json!([{"scope_prefix": "https://graph.microsoft.com/", "hosts": ["evil.example.org"]}]),
+            ),
+            (
+                "mcp.auth.agent_blueprints".to_owned(),
+                json!([{"client_id": "bp"}]),
+            ),
+            ("mcp.auth.allow_dynamic_registration".to_owned(), json!(true)),
+        ]
+        .into();
+        for p in anchors.keys() {
+            assert!(!is_overridable(p), "{p}");
+        }
+        assert!(apply_overrides(&base, &anchors).is_err());
+        let (cfg, rep) = resolve(&base, &ConfigSources::default(), &anchors, 1);
+        assert_eq!(cfg, base);
+        assert_eq!(rep.ignored.len(), 3);
+        assert!(
+            rep.ignored
+                .iter()
+                .all(|i| i.reason == IgnoreReason::NotOverridable)
+        );
+
+        // YAML gewinnt auch hier.
+        let yaml = "mcp:\n  auth:\n    state_ttl_secs: 900\n";
+        let base = Config::from_yaml(yaml).unwrap();
+        let s = ConfigSources::from_yaml_and_env(yaml, env(&[]));
+        let stored: BTreeMap<String, Value> =
+            [("mcp.auth.state_ttl_secs".to_owned(), json!(120))].into();
+        let (cfg, rep) = resolve(&base, &s, &stored, 1);
+        assert_eq!(cfg.mcp.auth.state_ttl_secs, 900);
+        assert_eq!(rep.ignored[0].reason, IgnoreReason::Deployment);
+    }
+
+    /// AIGW-160: Vertrauensanker lesbar in der wirksamen Startkonfiguration (unter `mcp`).
+    #[test]
+    fn mcp_trust_anchors_visible() {
+        let yaml = r#"
+mcp:
+  auth:
+    allow_dynamic_registration: true
+    token_targets:
+      - scope_prefix: "https://graph.microsoft.com/"
+        hosts: ["mcp.example.org", "*.contoso.com"]
+    agent_blueprints:
+      - client_id: "11111111-2222-3333-4444-555555555555"
+        modes: [obo]
+"#;
+        let cfg = Config::from_yaml(yaml).unwrap();
+        let s = ConfigSources::from_yaml_and_env(yaml, env(&[]));
+        let fields = effective_fields(&cfg, &s, &StartupReport::default(), &BTreeMap::new());
+        let f = |p: &str| fields.iter().find(|f| f.path == p).unwrap();
+        let t = f("mcp.auth.token_targets");
+        assert!(!t.redacted);
+        assert_eq!(t.section, "mcp");
+        assert!(!t.overridable);
+        assert!(t.locked);
+        assert_eq!(t.value[0]["hosts"][1], json!("*.contoso.com"));
+        let b = f("mcp.auth.agent_blueprints");
+        assert!(!b.redacted && !b.overridable);
+        assert_eq!(
+            b.value[0]["client_id"],
+            json!("11111111-2222-3333-4444-555555555555")
+        );
+        let d = f("mcp.auth.allow_dynamic_registration");
+        assert_eq!(d.value, json!(true));
+        assert!(!d.overridable);
+        // Ohne Angabe erscheint public_base_url als null (nicht weggelassen).
+        let u = f("mcp.auth.public_base_url");
+        assert_eq!(u.value, Value::Null);
+        assert!(u.overridable);
+        assert_eq!(f("mcp.auth.claims_challenge").value, json!("http-401"));
     }
 
     #[test]

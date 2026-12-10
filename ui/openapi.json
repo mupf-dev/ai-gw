@@ -7474,6 +7474,55 @@
         ]
       }
     },
+    "/admin/api/v1/mcp/auth-policy": {
+      "get": {
+        "tags": [
+          "mcp-servers"
+        ],
+        "summary": "Vertrauensanker der MCP-Upstream-Anmeldung (Token-Ziele, Blueprints, DCR), nur lesend.",
+        "operationId": "auth_policy",
+        "responses": {
+          "200": {
+            "description": "Werte aus YAML/Umgebung dieser Instanz",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAuthPolicy"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Kein Leserecht auf MCP-Server",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/admin/api/v1/me/mcp-connections": {
       "get": {
         "tags": [
@@ -20558,6 +20607,35 @@
           }
         }
       },
+      "McpAgentBlueprintView": {
+        "type": "object",
+        "description": "Freigegebener Agent Identity Blueprint (`mcp.auth.agent_blueprints`).",
+        "required": [
+          "clientId",
+          "modes",
+          "agents"
+        ],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Obergrenze der Agent-Identitäten; leer = jede Agent-Identität des Blueprints."
+          },
+          "clientId": {
+            "type": "string",
+            "description": "App-ID des Blueprints."
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpAgentMode"
+            },
+            "description": "Erlaubte Modi; leer = beide."
+          }
+        }
+      },
       "McpAgentIdAuth": {
         "type": "object",
         "description": "`entra-agent-id` (AIGW-157, Konzept 20 §5.3, §7.4, E44): Das Gateway ist **Agent-Host** und\nhält das Credential des Agent Identity Blueprints. Für eine anmeldende Agent-Identität aus\n`agents` holt es erst das Blueprint-Token T1 (`fmi_path` = Agent-Identität) und damit das\nToken **als** Agent-Identität – autonom (`mode: app`) oder im Auftrag des Nutzers\n(`mode: obo`). Nur, wenn der Blueprint in `mcp.auth.agent_blueprints` (YAML) freigegeben ist;\ndas Eingangstoken wird nie weitergereicht.",
@@ -20813,6 +20891,35 @@
           "legacy",
           "none"
         ]
+      },
+      "McpAuthPolicy": {
+        "type": "object",
+        "description": "Vertrauensanker der MCP-Upstream-Anmeldung (nur YAML/Umgebung).",
+        "required": [
+          "tokenTargets",
+          "agentBlueprints",
+          "allowDynamicRegistration"
+        ],
+        "properties": {
+          "agentBlueprints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpAgentBlueprintView"
+            },
+            "description": "Freigegebene Agent Identity Blueprints (`entra-agent-id`; leer = Verfahren aus)."
+          },
+          "allowDynamicRegistration": {
+            "type": "boolean",
+            "description": "Dynamic Client Registration (`oauth2-user`, `client.registration: dcr`) erlaubt."
+          },
+          "tokenTargets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpTokenTargetView"
+            },
+            "description": "Erlaubte Token-Ziele der Gateway-Identität (`entra-obo`, `entra-managed-identity`,\n`oauth2-client-credentials` mit Entra, `entra-agent-id`)."
+          }
+        }
       },
       "McpAuthRow": {
         "type": "object",
@@ -22224,6 +22331,27 @@
               "$ref": "#/components/schemas/McpServerState"
             },
             "description": "Server (nach Name sortiert)."
+          }
+        }
+      },
+      "McpTokenTargetView": {
+        "type": "object",
+        "description": "Erlaubtes Token-Ziel (`mcp.auth.token_targets`).",
+        "required": [
+          "scopePrefix",
+          "hosts"
+        ],
+        "properties": {
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Erlaubte Hosts der MCP-Server-URL (`*.domain` = jede Subdomain)."
+          },
+          "scopePrefix": {
+            "type": "string",
+            "description": "Präfix des Scopes, z. B. `https://graph.microsoft.com/`."
           }
         }
       },

@@ -215,11 +215,8 @@ fn serve(
     // AIGW-135: Rollen der Instanz; AIGW-133: eingebaute MCP-Werkzeuge.
     config.server.roles.validate()?;
     config.mcp.builtin.validate()?;
-    config.mcp.auth.validate()?;
-    config.mcp.upstream.validate()?;
-    if config.mcp.max_sessions_per_user == 0 {
-        return Err("mcp.max_sessions_per_user: mindestens 1".into());
-    }
+    // AIGW-154/156: Upstream-Anmeldung, Verbindungen je Identität, Sessions je Nutzer.
+    config.mcp.validate_upstream()?;
     // AIGW-129/131: Lauf-Kontrolle.
     config.runs.validate()?;
 

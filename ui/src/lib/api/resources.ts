@@ -203,6 +203,8 @@ export const HEALTH: Record<S['HealthState'], { label: string; tone: 'success' |
 
 /** Verbindungszustand der MCP-Upstreams (GET /mcp-servers:status). */
 export const mcpStatus = () => unwrap<S['McpStatusList']>(api.GET('/admin/api/v1/mcp-servers:status'));
+/** Vertrauensanker der MCP-Upstream-Anmeldung aus YAML/Umgebung (AIGW-160, nur lesend). */
+export const mcpAuthPolicy = () => unwrap<S['McpAuthPolicy']>(api.GET('/admin/api/v1/mcp/auth-policy'));
 export type PluginBinding = S['PluginBinding'];
 export const pluginBindingsRes = resource<PluginBinding, S['PluginBindingInput'], { q?: string; plugin?: string; level?: string; target?: string }>(
   'plugin-bindings',

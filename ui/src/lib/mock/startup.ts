@@ -31,6 +31,17 @@ const BASE: [string, string, unknown, string, string?][] = [
   ['observe.otlp.traces.enabled', 'observe.otlp', true, 'default'],
   ['observe.otlp.traces.sampling_ratio', 'observe.otlp', 1, 'default'],
   ['server.roles', 'server', ['llm', 'mcp', 'egress'], 'default'],
+  // AIGW-160: MCP-Upstream-Anmeldung (Konzept 20, Stufe 3–5).
+  ['mcp.upstream.max_identity_connections', 'mcp.upstream', 2000, 'default'],
+  ['mcp.upstream.max_identity_connections_per_server', 'mcp.upstream', 500, 'default'],
+  ['mcp.upstream.identity_idle_secs', 'mcp.upstream', 300, 'default'],
+  ['mcp.max_sessions_per_user', 'mcp', 100, 'default'],
+  ['mcp.auth.claims_challenge', 'mcp.auth', 'http-401', 'default'],
+  ['mcp.auth.public_base_url', 'mcp.auth', null, 'default'],
+  ['mcp.auth.state_ttl_secs', 'mcp.auth', 600, 'default'],
+  ['mcp.auth.token_cache_entries', 'mcp.auth', 10000, 'default'],
+  ['mcp.auth.refresh_skew_secs', 'mcp.auth', 120, 'yaml'],
+  ['mcp.auth.max_refresh_per_minute', 'mcp.auth', 600, 'default'],
 ];
 
 let state: { values: Obj; rev: number } | null = null;
@@ -114,6 +125,15 @@ function effective(): Obj {
       f('egress.ports', [443], 'override'),
       f('observe.otlp.endpoint', '', 'default'),
       f('observe.otlp.headers', '<redacted>', 'yaml', { redacted: true }),
+      f('mcp.max_sessions_per_user', 100, 'default'),
+      f('mcp.upstream.identity_idle_secs', 300, 'default'),
+      f('mcp.auth.claims_challenge', 'http-401', 'default'),
+      f('mcp.auth.public_base_url', null, 'default'),
+      f('mcp.auth.state_ttl_secs', 600, 'default'),
+      f('mcp.auth.refresh_skew_secs', 120, 'yaml'),
+      f('mcp.auth.token_targets', [{ scope_prefix: 'https://graph.microsoft.com/', hosts: ['mcp.contoso.com', '*.mcp.contoso.com'] }], 'yaml'),
+      f('mcp.auth.agent_blueprints', [{ client_id: '9d4e1b7a-2c6f-4a8e-b3d1-5f0a7c9e2b64', modes: [], agents: [] }], 'yaml'),
+      f('mcp.auth.allow_dynamic_registration', false, 'default'),
     ],
     startup: view().startup,
   };
@@ -137,6 +157,8 @@ export function startupMock(method: string, parts: string[], text: string, heade
     if (b[3] !== 'default') return problem(409, 'conflict', 'Konflikt', `${p}: durch Deployment festgelegt – Configuration as Code hat Vorrang`);
     if (typeof b[2] === 'number' && (typeof v !== 'number' || v < 0)) return problem(422, 'validation-failed', 'Ungültige Eingabe', `${p}: Zahl erwartet`);
     if (p === 'runs.sync_interval_ms' && ((v as number) < 100 || (v as number) > 60000)) return problem(422, 'validation-failed', 'Ungültige Eingabe', 'runs.sync_interval_ms: 100–60000');
+    if (p === 'mcp.auth.state_ttl_secs' && ((v as number) < 60 || (v as number) > 3600)) return problem(422, 'validation-failed', 'Ungültige Eingabe', 'mcp.auth.state_ttl_secs: 60–3600');
+    if (p === 'mcp.auth.public_base_url' && v !== null && !/^https?:\/\/[^/?#\s@]+/.test(String(v))) return problem(422, 'validation-failed', 'Ungültige Eingabe', 'mcp.auth.public_base_url: absolute URL der Steuerebene ohne Query/Fragment');
     if (p === 'runs.default_ttl_secs' && (v as number) < 1) return problem(422, 'validation-failed', 'Ungültige Eingabe', 'runs.default_ttl_secs: 1 bis max_ttl_secs');
   }
   if (!same(values, s.values)) {

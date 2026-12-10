@@ -707,6 +707,7 @@ async fn scenario(store: Store) {
     credential_bindings(&env, &key_team, &ta).await;
     obo_profiles(&env).await;
     agent_profiles(&env, &ta).await;
+    auth_policy(&env, &ta).await;
     env.admin(Method::DELETE, "/mcp-servers/fake", None)
         .await
         .expect(StatusCode::NO_CONTENT);
@@ -719,6 +720,50 @@ async fn scenario(store: Store) {
 
     gitops_rules(&env).await;
     env.reloader.shutdown().await;
+}
+
+/// AIGW-160: Vertrauensanker der Upstream-Anmeldung nur lesend (`GET /mcp/auth-policy`): wer
+/// MCP-Server lesen darf, sieht Token-Ziele, Blueprints und DCR; schreiben geht nicht.
+async fn auth_policy(env: &Env, ta: &str) {
+    send(
+        env.addr,
+        Method::GET,
+        "/admin/api/v1/mcp/auth-policy",
+        &[],
+        None,
+    )
+    .await
+    .expect(StatusCode::UNAUTHORIZED);
+    let want = json!({
+        "tokenTargets": [{"scopePrefix": "api://m365-mcp/", "hosts": ["127.0.0.1"]}],
+        "agentBlueprints": [
+            {"clientId": "bp-app", "modes": [], "agents": []},
+            {"clientId": "bp-obo", "modes": ["obo"], "agents": []},
+        ],
+        "allowDynamicRegistration": false,
+    });
+    let p = env
+        .admin(Method::GET, "/mcp/auth-policy", None)
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(p, want);
+    // Team-Admin (Leserecht auf den Katalog) darf lesen.
+    let p = env
+        .as_(ta, Method::GET, "/mcp/auth-policy", None)
+        .await
+        .expect(StatusCode::OK)
+        .json();
+    assert_eq!(p, want);
+    // Nur lesend.
+    let r = env
+        .admin(
+            Method::PUT,
+            "/mcp/auth-policy",
+            Some(json!({"allowDynamicRegistration": true})),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::METHOD_NOT_ALLOWED, "{}", r.text());
 }
 
 /// AIGW-154 (Konzept 20 §4/§5/§8, Stufe 2): Anmeldeprofile am Server (Secret-Feld, Token-Ziele),

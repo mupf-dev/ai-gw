@@ -52,6 +52,21 @@ test('Startkonfiguration: Override speichern, Neustart nötig, Deployment hat Vo
   expect(f('store.url')).toMatchObject({ origin: 'yaml', overridable: false });
   const ov = await api(request, 'PUT', 'config/startup-overrides', { values: { 'events.concurrency': 2 } }, TOKEN, { 'if-match': '*' });
   expect(ov.status).toBe(409);
+  // AIGW-160: Vertrauensanker der MCP-Anmeldung lesbar (unter mcp), aber nie per UI änderbar.
+  expect(f('mcp.auth.token_targets')).toMatchObject({
+    section: 'mcp',
+    origin: 'yaml',
+    redacted: false,
+    overridable: false,
+    value: [{ scope_prefix: 'api://e2e-mcp/', hosts: ['mcp.example.org'] }],
+  });
+  expect(f('mcp.auth.agent_blueprints')).toMatchObject({ section: 'mcp', redacted: false, overridable: false });
+  expect(f('mcp.auth.allow_dynamic_registration')).toMatchObject({ value: false, overridable: false });
+  expect(f('mcp.auth.state_ttl_secs')).toMatchObject({ value: 600, overridable: true });
+  for (const path of ['mcp.auth.token_targets', 'mcp.auth.agent_blueprints', 'mcp.auth.allow_dynamic_registration']) {
+    const r = await api(request, 'PUT', 'config/startup-overrides', { values: { [path]: true } }, TOKEN, { 'if-match': '*' });
+    expect(r.status, path).toBe(422);
+  }
 
   // Durchsuchbare Liste aller Werte.
   const all = card.getByTestId('effective-config');
@@ -60,6 +75,43 @@ test('Startkonfiguration: Override speichern, Neustart nötig, Deployment hat Vo
   await expect(all.getByTestId('eff-store.url')).toContainText('YAML-Datei');
   await expect(all.getByTestId('eff-runs.enabled')).toHaveCount(0);
   await page.screenshot({ path: `${OUT}/screens/echt-startkonfiguration-hell-desktop.png`, fullPage: true });
+  await all.getByRole('textbox', { name: 'Startkonfiguration durchsuchen' }).fill('token_targets');
+  await expect(all.getByTestId('eff-mcp.auth.token_targets')).toContainText('api://e2e-mcp/');
+
+  // AIGW-160: Startwerte der MCP-Upstream-Anmeldung – Grenzen wie beim Start, Auswahl beim Enum, leere URL = nicht gesetzt.
+  await expect(card).toContainText('MCP: Upstream-Anmeldung');
+  await expect(card).toContainText('MCP: Verbindungen je Identität');
+  const ttl = card.getByTestId('startup-mcp.auth.state_ttl_secs');
+  await ttl.getByRole('button', { name: /ändern$/ }).click();
+  await dlg.getByRole('textbox', { name: 'Wert', exact: true }).fill('30');
+  await dlg.getByRole('button', { name: 'Speichern' }).click();
+  await expect(dlg).toContainText('state_ttl_secs: 60–3600');
+  await dlg.getByRole('textbox', { name: 'Wert', exact: true }).fill('300');
+  await dlg.getByRole('button', { name: 'Speichern' }).click();
+  await expect(dlg).toBeHidden();
+  await expect(card.getByTestId('startup-pending')).toContainText('mcp.auth.state_ttl_secs: 600 → 300');
+  const cc = card.getByTestId('startup-mcp.auth.claims_challenge');
+  await cc.getByRole('button', { name: /ändern$/ }).click();
+  await dlg.getByRole('combobox', { name: 'Wert', exact: true }).click();
+  await page.getByRole('option', { name: 'tool-error', exact: true }).click();
+  await dlg.getByRole('button', { name: 'Speichern' }).click();
+  await expect(dlg).toBeHidden();
+  await expect(card.getByTestId('startup-pending')).toContainText('mcp.auth.claims_challenge: http-401 → tool-error');
+  const pbu = card.getByTestId('startup-mcp.auth.public_base_url');
+  await pbu.getByRole('button', { name: /ändern$/ }).click();
+  await dlg.getByRole('textbox', { name: 'Wert', exact: true }).fill('gateway.example.org');
+  await dlg.getByRole('button', { name: 'Speichern' }).click();
+  await expect(dlg).toContainText('public_base_url');
+  await dlg.getByRole('textbox', { name: 'Wert', exact: true }).fill('https://gw.example.org');
+  await dlg.getByRole('button', { name: 'Speichern' }).click();
+  await expect(dlg).toBeHidden();
+  await expect(card.getByTestId('startup-pending')).toContainText('mcp.auth.public_base_url: – → https://gw.example.org');
+  await expect(card.getByTestId('startup-mcp.auth.token_targets')).toHaveCount(0);
+  for (const r of [ttl, cc, pbu]) {
+    await r.getByRole('button', { name: /zurücksetzen$/ }).click();
+    await expect(r.getByRole('button', { name: /zurücksetzen$/ })).toHaveCount(0);
+  }
+  await expect(card.getByTestId('startup-pending')).not.toContainText('mcp.auth');
 
   // Zurücksetzen: kein Neustart mehr nötig.
   await row.getByRole('button', { name: /zurücksetzen$/ }).click();
@@ -77,6 +129,10 @@ test('Mock-Modus: Startkonfiguration', async ({ page }) => {
   await expect(card.getByTestId('startup-runs.sync_interval_ms')).toContainText('AIGW_RUNS__SYNC_INTERVAL_MS');
   await card.getByTestId('effective-config').locator('summary').click();
   await expect(card.getByTestId('eff-store.url')).toContainText('postgres://db.internal:5432/aigw');
+  // AIGW-160: MCP-Startwerte (einer per YAML festgelegt) und Vertrauensanker lesbar.
+  await expect(card.getByTestId('startup-mcp.auth.refresh_skew_secs')).toContainText('durch Deployment festgelegt');
+  await expect(card.getByTestId('startup-mcp.auth.state_ttl_secs').getByRole('button', { name: /ändern$/ })).toBeVisible();
+  await expect(card.getByTestId('eff-mcp.auth.token_targets')).toContainText('https://graph.microsoft.com/');
   await page.screenshot({ path: `${OUT}/screens/mock-startkonfiguration-hell-desktop.png`, fullPage: true });
   clean(page);
 });

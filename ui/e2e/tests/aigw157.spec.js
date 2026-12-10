@@ -67,14 +67,26 @@ test('MCP-Anmeldung entra-agent-id: Profil, Ebene agent und Wirksam für Agent',
   await def.getByRole('textbox', { name: 'Agent-Identitäten (App-ID)' }).fill(AGENT);
   await pick(page, def, 'Anmeldung des Blueprints bei Entra', 'Client-Secret (nur Test)');
   await def.getByRole('textbox', { name: 'Tenant-ID' }).fill(TID);
-  await def.getByRole('textbox', { name: 'App-ID des Blueprints' }).fill(BP);
+  // AIGW-160: freigegebene Blueprints aus YAML im Formular; unbekannte App-ID → Hinweis.
+  await def.getByRole('textbox', { name: 'App-ID des Blueprints' }).fill('fremd');
+  await expect(def.getByTestId('mcp-auth-blueprint-status')).toContainText('nicht als Blueprint freigegeben');
+  await expect(def.getByTestId('mcp-auth-blueprints')).toContainText(BP);
+  await def.getByRole('button', { name: `Blueprint ${BP} übernehmen` }).click();
+  await expect(def.getByRole('textbox', { name: 'App-ID des Blueprints' })).toHaveValue(BP);
+  await expect(def.getByTestId('mcp-auth-blueprint-status')).toHaveCount(0);
   await pick(page, def, 'Secret (Client-Secret)', CRED);
   // mode app: genau ein /.default-Scope – erst falsch, dann richtig.
   await def.getByRole('textbox', { name: 'Scope' }).fill('api://e2e-mcp/Tickets.Read');
   await page.getByTestId('mcp-server-form-submit').click();
   await expect(def).toContainText('genau ein Scope <ressource>/.default');
   expect((await api(request, 'GET', `mcp-servers/${server}`)).status).toBe(404);
-  await def.getByRole('textbox', { name: 'Scope' }).fill('api://e2e-mcp/.default');
+  // AIGW-160: Scope per Auswahl aus mcp.auth.token_targets (Präfix für den Host des Servers).
+  const targets = def.getByTestId('mcp-auth-targets');
+  await expect(targets).toContainText('api://e2e-mcp/');
+  await expect(targets).toContainText('mcp.example.org');
+  await targets.getByRole('button', { name: 'Scope api://e2e-mcp/.default übernehmen' }).click();
+  await expect(def.getByRole('textbox', { name: 'Scope' })).toHaveValue('api://e2e-mcp/.default');
+  await expect(def.getByTestId('mcp-auth-scope-outside')).toHaveCount(0);
   await closeToasts(page);
   await def.evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await page.screenshot({ path: `${OUT}/screens/echt-mcp-agent-profil-hell-desktop.png` });
@@ -193,4 +205,38 @@ test('MCP-Anmeldung entra-agent-id: YAML-Opt-in und Ebene agent (422)', async ({
   });
   expect(g.status, JSON.stringify(g.body)).toBe(422);
   await del(request, `mcp-servers/${server}`);
+});
+
+test('MCP-Anmeldung: Vertrauensanker aus YAML im Profilformular (AIGW-160)', async ({ page, request }) => {
+  // Lesender Endpunkt: Werte aus run.sh (token_targets, agent_blueprints, DCR aus).
+  const pol = await api(request, 'GET', 'mcp/auth-policy');
+  expect(pol.status).toBe(200);
+  expect(pol.body).toEqual({
+    tokenTargets: [{ scopePrefix: 'api://e2e-mcp/', hosts: ['mcp.example.org'] }],
+    agentBlueprints: [{ clientId: BP, modes: [], agents: [] }],
+    allowDynamicRegistration: false,
+  });
+  await useToken(page);
+  await gotoReal(page, '/mcp');
+  await page.getByTestId('create-mcp-server').click();
+  const sd = page.getByTestId('mcp-server-form');
+  await sd.getByRole('textbox', { name: 'URL' }).fill('https://other.example.net/mcp');
+  await pick(page, sd, 'Anmeldung', 'Anmeldeprofil (static, OAuth, Managed Identity)');
+  const def = page.getByTestId('mcp-auth-default-editor');
+  // entra-obo: Präfix gilt nicht für den Host → als „anderer Host“, freie Eingabe außerhalb → Hinweis.
+  await pick(page, def, 'Verfahren', 'entra-obo – je Nutzer per Entra On-Behalf-Of');
+  const targets = def.getByTestId('mcp-auth-targets');
+  await expect(targets).toContainText('anderer Host');
+  await def.getByRole('textbox', { name: 'Delegierte Scopes' }).fill('api://e2e-mcp/Tickets.Read');
+  await expect(def.getByTestId('mcp-auth-scope-outside')).toContainText('api://e2e-mcp/Tickets.Read');
+  // Passender Host: Präfix übernehmen hängt eine Zeile an.
+  await sd.getByRole('textbox', { name: 'URL' }).fill('https://mcp.example.org/mcp');
+  await expect(def.getByTestId('mcp-auth-scope-outside')).toHaveCount(0);
+  await def.getByRole('textbox', { name: 'Delegierte Scopes' }).fill('');
+  await targets.getByRole('button', { name: 'Scope api://e2e-mcp/ übernehmen' }).click();
+  await expect(def.getByRole('textbox', { name: 'Delegierte Scopes' })).toHaveValue('api://e2e-mcp/');
+  // oauth2-user: DCR laut YAML nicht erlaubt.
+  await pick(page, def, 'Verfahren', 'oauth2-user – je Nutzer per OAuth (Verbinden im Browser)');
+  await expect(def.getByTestId('mcp-auth-dcr')).toContainText('nicht erlaubt');
+  await expect(def.getByTestId('mcp-auth-targets')).toHaveCount(0);
 });

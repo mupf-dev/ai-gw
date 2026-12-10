@@ -52,6 +52,7 @@ use crate::{admin_keys as ak, session as s};
         m::list_mcp_credential_bindings, m::create_mcp_credential_binding,
         m::get_mcp_credential_binding, m::put_mcp_credential_binding,
         m::delete_mcp_credential_binding,
+        crate::mcp_auth_policy::auth_policy,
         crate::mcp_connections::connect, crate::mcp_connections::callback,
         crate::mcp_connections::my_connections, crate::mcp_connections::put_my_token,
         crate::mcp_connections::delete_my_connection, crate::mcp_connections::list_connections,
@@ -344,6 +345,7 @@ mod tests {
             "/admin/api/v1/tools/{id}/approve",
             "/admin/api/v1/config/effective",
             "/admin/api/v1/config/startup-overrides",
+            "/admin/api/v1/mcp/auth-policy",
         ] {
             assert!(json["paths"][p].is_object(), "Pfad {p} fehlt");
         }
@@ -374,6 +376,7 @@ mod tests {
             "GuardrailProfileApplyResult",
             "ToolPolicyList",
             "ToolDetail",
+            "McpAuthPolicy",
         ] {
             assert!(
                 json["components"]["schemas"][s].is_object(),

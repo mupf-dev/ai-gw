@@ -43,6 +43,7 @@ pub mod deployments;
 pub mod gitops;
 pub mod guardrail_profiles;
 pub mod mcp;
+pub mod mcp_auth_policy;
 pub mod mcp_connections;
 pub mod mcp_status;
 pub mod oidc;
@@ -506,6 +507,7 @@ pub fn router_with(state: AdminState) -> Router {
         .merge(prices::router())
         .merge(price_suggestions::router())
         .merge(mcp::router())
+        .merge(mcp_auth_policy::router())
         .merge(mcp_connections::router())
         .merge(plugin_bindings::router())
         .merge(tools::router())

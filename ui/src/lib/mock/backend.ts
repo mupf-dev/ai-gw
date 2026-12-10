@@ -761,6 +761,16 @@ function extra(method: string, parts: string[], q: URLSearchParams): Response | 
   if (a === 'wasm-modules' && method === 'GET' && !b) return json(200, { items: [], signatureRequired: false, trustedKeys: [], sigstoreIdentities: [], fourEyes: false, pending: [] });
   if (a === 'plugin-bindings' || a === 'wasm-modules' || a === 'tool-policies' || a === 'tools' || a === 'secrets' || a === 'mcp-servers' || a === 'mcp-grants' || a === 'mcp-credential-bindings' || a === 'approvals' || a === 'plugin-bindings:test') return method === 'GET' && !b ? json(200, { items: [] }) : json(403, { type: 'urn:aigw:problem:forbidden', title: 'Im Mock-Modus nicht verfügbar', status: 403, code: 'forbidden', detail: null });
   if (a === 'mcp-servers:status') return json(200, { gatewayEnabled: true, items: [] });
+  // AIGW-160: Vertrauensanker der MCP-Upstream-Anmeldung (nur YAML, lesend).
+  if (a === 'mcp' && b === 'auth-policy' && method === 'GET')
+    return json(200, {
+      tokenTargets: [
+        { scopePrefix: 'https://graph.microsoft.com/', hosts: ['mcp.contoso.com', '*.mcp.contoso.com'] },
+        { scopePrefix: 'api://11111111-2222-3333-4444-555555555555/', hosts: ['tools.example.org'] },
+      ],
+      agentBlueprints: [{ clientId: '9d4e1b7a-2c6f-4a8e-b3d1-5f0a7c9e2b64', modes: ['app', 'obo'], agents: [] }],
+      allowDynamicRegistration: false,
+    });
   if (a === 'providers' && !b && method === 'GET') return json(200, providerOverviewMock());
   if (a === 'users' && b && c === 'invitation') {
     const [s, body] = invitation(method, b);

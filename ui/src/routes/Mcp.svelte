@@ -14,9 +14,9 @@
   import { DropdownMenu, Tabs } from 'bits-ui';
   import { untrack } from 'svelte';
   import { listPage } from '../lib/api/client';
-  import { CONNECTION_STATE, credentials, mcpBindings, mcpEffective, mcpGrants, mcpServers, mcpStatus, NAME_HINT, NAME_RE, revokeUserConnection, secrets, userConnections, type McpBinding, type McpEffective, type McpGrant, type McpServer, type S, type UserConnection } from '../lib/api/resources';
+  import { CONNECTION_STATE, credentials, mcpAuthPolicy, mcpBindings, mcpEffective, mcpGrants, mcpServers, mcpStatus, NAME_HINT, NAME_RE, revokeUserConnection, secrets, userConnections, type McpBinding, type McpEffective, type McpGrant, type McpServer, type S, type UserConnection } from '../lib/api/resources';
   import McpAuthEditor from '../lib/admin/McpAuthEditor.svelte';
-  import { authSummary, blankAuthForm, checkAuthForm, fromAuthForm, isAgentTarget, METHOD_SHORT, toAuthForm, type AuthForm, type AuthJson } from '../lib/mcpAuth';
+  import { authSummary, type AuthPolicy, blankAuthForm, checkAuthForm, fromAuthForm, isAgentTarget, METHOD_SHORT, toAuthForm, type AuthForm, type AuthJson } from '../lib/mcpAuth';
   import AsyncState from '../lib/admin/AsyncState.svelte';
   import ConfirmDialog from '../lib/admin/ConfirmDialog.svelte';
   import { formErrorOf, handleError, Loader, splitList } from '../lib/admin/errors.svelte';
@@ -102,6 +102,8 @@
 
   // Verweise (nur Namen – Werte sind nie lesbar).
   let refs = $state<{ secrets: string[]; credentials: string[]; keys: string[]; agents: string[] }>({ secrets: [], credentials: [], keys: [], agents: [] });
+  // AIGW-160: Vertrauensanker aus YAML (Token-Ziele, Blueprints, DCR) für das Profilformular; `null` = nicht lesbar.
+  let authPolicy = $state<AuthPolicy | null>(null);
   let refsLoaded = false;
   async function loadRefs() {
     if (refsLoaded) return;
@@ -111,7 +113,8 @@
     const keyList = await listPage<KeyRef>('/admin/api/v1/api-keys', {}, 200)
       .then((p) => p.items)
       .catch(() => [] as KeyRef[]);
-    const [s, c] = await Promise.all([names(secrets.list()), names(credentials.list())]);
+    const [s, c, pol] = await Promise.all([names(secrets.list()), names(credentials.list()), mcpAuthPolicy().catch(() => null)]);
+    authPolicy = pol;
     // AIGW-157: Ziele der Ebene `agent` aus den Workload-Identitäten der Keys (GUIDs klein wie im Gateway).
     const guid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
     const agents = keyList.flatMap((k) =>
@@ -1001,7 +1004,7 @@
   {#if sf.auth === 'profile'}
     <fieldset class="rounded-md border border-line p-3 sm:col-span-2" data-testid="mcp-auth-default">
       <legend class="px-1 text-sm font-medium">Standardprofil (default)</legend>
-      <McpAuthEditor bind:form={sDefault} secrets={refs.secrets} errors={sAuthErr} testid="mcp-auth-default-editor" />
+      <McpAuthEditor bind:form={sDefault} secrets={refs.secrets} errors={sAuthErr} policy={authPolicy} serverUrl={sf.url} testid="mcp-auth-default-editor" />
     </fieldset>
   {:else if sf.auth === 'secret'}
     <Field label="Secret" required error={sErr.secret} hint={refs.secrets.length ? undefined : 'Noch keine Secrets – unter „Secrets“ anlegen.'}>
@@ -1054,7 +1057,7 @@
             </Field>
             <Button variant="ghost" size="sm" icon="trash" aria-label={`Profil ${p.name || i + 1} entfernen`} onclick={() => (sProfiles = sProfiles.filter((_, j) => j !== i))}></Button>
           </div>
-          <McpAuthEditor bind:form={p.form} secrets={refs.secrets} named errors={sProfErr[i] ?? {}} testid="mcp-profile-editor" />
+          <McpAuthEditor bind:form={p.form} secrets={refs.secrets} named errors={sProfErr[i] ?? {}} policy={authPolicy} serverUrl={sf.url} testid="mcp-profile-editor" />
         </div>
       {/each}
       <div class="flex justify-end">

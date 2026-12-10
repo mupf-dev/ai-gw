@@ -67,6 +67,9 @@ Datenbank, Migration 0021):
 |---|---|
 | `runs` | `enabled`, `default_ttl_secs`, `max_ttl_secs`, `sync_interval_ms`, `require_run`, `rules.sensitive_egress` |
 | `mcp.builtin.approval_status` | `max_waiters`, `max_waiters_per_key`, `poll_interval_ms` |
+| `mcp` (AIGW-160) | `max_sessions_per_user` |
+| `mcp.upstream` (AIGW-160) | `max_identity_connections`, `max_identity_connections_per_server`, `identity_idle_secs` |
+| `mcp.auth` (AIGW-160) | `claims_challenge` (Auswahl `http-401`/`tool-error`), `public_base_url` (leer = nicht gesetzt, ohne Zugangsdaten), `state_ttl_secs`, `token_cache_entries`, `refresh_skew_secs`, `max_refresh_per_minute` |
 | `egress` | `enabled`, `listen`, `ports`, `internal`, `allow_private`, `sni`, `max_connections`, `max_tunnels_per_key`, `handshake_timeout_secs`, `connect_timeout_secs`, `idle_timeout_secs`, `max_duration_secs`, `shutdown_grace_secs` |
 | `events` | `queue_capacity`, `concurrency`, `retry_initial_ms`, `retry_max_ms`, `dedup` |
 | `observe.otlp` | `endpoint` (ohne Zugangsdaten), `timeout_ms`, `service_name`, `traces.{enabled,sampling_ratio,parent_based,accept_traceparent,propagate,queue_capacity,batch_size,flush_interval_ms}`, `logs.{enabled,include_payload}`, `retry.*` |
@@ -74,15 +77,19 @@ Datenbank, Migration 0021):
 
 **Nie per UI** (Schutz vor Aussperren, E34): `store.*`, `secrets.*` (Master-Key), Listener der
 Steuerebene und alles unter `admin.*` (Anmeldung, Bootstrap, Upstream-Regeln),
-`mcp.builtin.web_fetch.allow_private_targets` (E31), `egress.allow_private` und `egress.internal` (lockern SSRF-Schutz bzw. Abflusssperre), `observe.otlp.headers` (Geheimnisse) sowie
-alle übrigen Felder. Der Egress-Proxy hat keine eigenen Anmeldefelder (Anmeldung wie die
+`mcp.builtin.web_fetch.allow_private_targets` (E31), `egress.allow_private` und `egress.internal` (lockern SSRF-Schutz bzw. Abflusssperre), `observe.otlp.headers` (Geheimnisse),
+die **Vertrauensanker der MCP-Upstream-Anmeldung** `mcp.auth.token_targets`,
+`mcp.auth.agent_blueprints` und `mcp.auth.allow_dynamic_registration` (Konzept 20, K8/E44 – sie
+stehen lesbar unter `mcp` in der wirksamen Startkonfiguration und im Profilformular, `PUT` → `422`)
+sowie alle übrigen Felder. Der Egress-Proxy hat keine eigenen Anmeldefelder (Anmeldung wie die
 Datenebene).
 
 - **Hinweis:** Wer die vollständige Beispieldatei `config/aigw.example.yaml` übernimmt, legt
   damit jeden Wert per YAML fest – Werte, die in der UI änderbar bleiben sollen, in der Datei
   weglassen (bzw. auskommentieren).
-- **Prüfung beim Speichern** mit den Start-Validatoren (`runs`, `mcp.builtin`, `egress`,
-  `server.roles`, `events`, `observe.otlp`, Egress-Adresse ≠ HTTP-Listener) → `422`.
+- **Prüfung beim Speichern** mit den Start-Validatoren (`runs`, `mcp.builtin`, `mcp.auth`,
+  `mcp.upstream`, `mcp.max_sessions_per_user`, `egress`, `server.roles`, `events`,
+  `observe.otlp`, Egress-Adresse ≠ HTTP-Listener) → `422`.
 - **Beim Start** liest `aigw serve` die Overrides vor dem Aufbau der Laufzeit. Ungültige oder
   nicht lesbare Overrides **brechen den Start nie ab**: Es gelten die Werte aus YAML/Umgebung,
   mit Warnung im Log, Metrik `aigw_startup_overrides_invalid 1` und Banner in der UI. Scheitert

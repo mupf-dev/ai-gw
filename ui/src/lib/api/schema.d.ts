@@ -815,6 +815,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/mcp/auth-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Vertrauensanker der MCP-Upstream-Anmeldung (Token-Ziele, Blueprints, DCR), nur lesend. */
+        get: operations["auth_policy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/me/mcp-connections": {
         parameters: {
             query?: never;
@@ -3506,6 +3523,15 @@ export interface components {
             /** @description Ebene und Ziel. */
             scope: components["schemas"]["Scope"];
         };
+        /** @description Freigegebener Agent Identity Blueprint (`mcp.auth.agent_blueprints`). */
+        McpAgentBlueprintView: {
+            /** @description Obergrenze der Agent-Identitäten; leer = jede Agent-Identität des Blueprints. */
+            agents: string[];
+            /** @description App-ID des Blueprints. */
+            clientId: string;
+            /** @description Erlaubte Modi; leer = beide. */
+            modes: components["schemas"]["McpAgentMode"][];
+        };
         /**
          * @description `entra-agent-id` (AIGW-157, Konzept 20 §5.3, §7.4, E44): Das Gateway ist **Agent-Host** und
          *     hält das Credential des Agent Identity Blueprints. Für eine anmeldende Agent-Identität aus
@@ -3579,6 +3605,18 @@ export interface components {
          * @enum {string}
          */
         McpAuthOrigin: "binding" | "server-default" | "legacy" | "none";
+        /** @description Vertrauensanker der MCP-Upstream-Anmeldung (nur YAML/Umgebung). */
+        McpAuthPolicy: {
+            /** @description Freigegebene Agent Identity Blueprints (`entra-agent-id`; leer = Verfahren aus). */
+            agentBlueprints: components["schemas"]["McpAgentBlueprintView"][];
+            /** @description Dynamic Client Registration (`oauth2-user`, `client.registration: dcr`) erlaubt. */
+            allowDynamicRegistration: boolean;
+            /**
+             * @description Erlaubte Token-Ziele der Gateway-Identität (`entra-obo`, `entra-managed-identity`,
+             *     `oauth2-client-credentials` mit Entra, `entra-agent-id`).
+             */
+            tokenTargets: components["schemas"]["McpTokenTargetView"][];
+        };
         /** @description Upstream-Anmeldung eines MCP-Tool-Aufrufs im Request-Log (AIGW-155). */
         McpAuthRow: {
             /** @description Agent-Identität, als die das Gateway beim Upstream handelte (`entra-agent-id`, App-ID). */
@@ -4100,6 +4138,13 @@ export interface components {
             gatewayEnabled: boolean;
             /** @description Server (nach Name sortiert). */
             items: components["schemas"]["McpServerState"][];
+        };
+        /** @description Erlaubtes Token-Ziel (`mcp.auth.token_targets`). */
+        McpTokenTargetView: {
+            /** @description Erlaubte Hosts der MCP-Server-URL (`*.domain` = jede Subdomain). */
+            hosts: string[];
+            /** @description Präfix des Scopes, z. B. `https://graph.microsoft.com/`. */
+            scopePrefix: string;
         };
         /**
          * @description Transport zu einem Upstream-MCP-Server.
@@ -11181,6 +11226,44 @@ export interface operations {
                 };
             };
             /** @description Keine Berechtigung */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    auth_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Werte aus YAML/Umgebung dieser Instanz */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpAuthPolicy"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Kein Leserecht auf MCP-Server */
             403: {
                 headers: {
                     [name: string]: unknown;

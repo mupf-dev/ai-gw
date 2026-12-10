@@ -45,6 +45,11 @@ observe:
       authorization: "Bearer OTLP-GEHEIM"
 runs:
   max_ttl_secs: 72000
+mcp:
+  auth:
+    token_targets:
+      - scope_prefix: "https://graph.microsoft.com/"
+        hosts: ["mcp.example.org"]
 admin:
   auth:
     oidc:
@@ -237,7 +242,16 @@ async fn scenario(store: Store) {
     assert_eq!(field(&v["fields"], "runs.enabled")["locked"], false);
 
     // If-Match fehlt → 428.
-    let body = json!({"values": {"runs.enabled": false, "egress.ports": [443, 8443]}});
+    let body = json!({"values": {
+        "runs.enabled": false,
+        "egress.ports": [443, 8443],
+        // AIGW-160: MCP-Upstream-Anmeldung.
+        "mcp.auth.state_ttl_secs": 300,
+        "mcp.auth.claims_challenge": "tool-error",
+        "mcp.auth.public_base_url": "https://gw.example.org",
+        "mcp.upstream.identity_idle_secs": 120,
+        "mcp.max_sessions_per_user": 20,
+    }});
     let (s, _, _) = env
         .call(
             Method::PUT,
@@ -267,6 +281,10 @@ async fn scenario(store: Store) {
         "admin.auth.bootstrap",
         "mcp.builtin.web_fetch.allow_private_targets",
         "observe.otlp.headers",
+        // AIGW-160: Vertrauensanker der MCP-Upstream-Anmeldung (K8/E44).
+        "mcp.auth.token_targets",
+        "mcp.auth.agent_blueprints",
+        "mcp.auth.allow_dynamic_registration",
     ] {
         let (s, p, _) = env
             .call(
@@ -286,6 +304,19 @@ async fn scenario(store: Store) {
         ("server.roles", json!(["quatsch"])),
         ("runs.enabled", json!("ja")),
         ("observe.otlp.endpoint", json!("https://user:pw@otel:4318")),
+        // AIGW-160: Grenzen wie beim Start.
+        ("mcp.upstream.identity_idle_secs", json!(1)),
+        (
+            "mcp.upstream.max_identity_connections_per_server",
+            json!(999_999),
+        ),
+        ("mcp.max_sessions_per_user", json!(0)),
+        ("mcp.auth.claims_challenge", json!("redirect")),
+        ("mcp.auth.public_base_url", json!("gateway.example.org")),
+        ("mcp.auth.state_ttl_secs", json!(10)),
+        ("mcp.auth.token_cache_entries", json!(0)),
+        ("mcp.auth.refresh_skew_secs", json!(9999)),
+        ("mcp.auth.max_refresh_per_minute", json!(0)),
     ] {
         let (s, p, _) = env
             .call(
@@ -315,6 +346,22 @@ async fn scenario(store: Store) {
     assert_eq!(en["value"], false);
     assert_eq!(en["pendingRestart"], true);
     assert!(v["yaml"].as_str().unwrap().contains("egress:"), "{v}");
+    let ttl = field(&v["fields"], "mcp.auth.state_ttl_secs");
+    assert_eq!(ttl["group"], "mcp.auth");
+    assert_eq!(ttl["current"], 600);
+    assert_eq!(ttl["next"], 300);
+    assert_eq!(
+        field(&v["fields"], "mcp.auth.claims_challenge")["next"],
+        "tool-error"
+    );
+    assert_eq!(
+        field(&v["fields"], "mcp.max_sessions_per_user")["group"],
+        "mcp"
+    );
+    assert!(
+        v["yaml"].as_str().unwrap().contains("state_ttl_secs: 300"),
+        "{v}"
+    );
     assert_ne!(etag2.as_deref(), Some(etag.as_str()));
     // Alter ETag → 412.
     let (s, _, _) = env
@@ -330,6 +377,33 @@ async fn scenario(store: Store) {
     // Wirksam erst nach Neustart: effektive Konfiguration unverändert.
     let (_, eff, _) = env.call(Method::GET, "/config/effective", None, None).await;
     assert_eq!(field(&eff["fields"], "runs.enabled")["value"], true);
+    // AIGW-160: Vertrauensanker lesbar, gruppiert unter mcp, nicht änderbar.
+    for path in [
+        "mcp.auth.token_targets",
+        "mcp.auth.agent_blueprints",
+        "mcp.auth.allow_dynamic_registration",
+    ] {
+        let f = field(&eff["fields"], path);
+        assert_eq!(f["section"], "mcp", "{path}");
+        assert_eq!(f["redacted"], false, "{path}: {f}");
+        assert_eq!(f["overridable"], false, "{path}");
+    }
+    assert_eq!(
+        field(&eff["fields"], "mcp.auth.token_targets")["value"][0]["hosts"][0],
+        "mcp.example.org"
+    );
+    assert_eq!(
+        field(&eff["fields"], "mcp.auth.token_targets")["origin"],
+        "yaml"
+    );
+    assert_eq!(
+        field(&eff["fields"], "mcp.auth.state_ttl_secs")["value"],
+        600
+    );
+    assert_eq!(
+        field(&eff["fields"], "mcp.auth.state_ttl_secs")["overridable"],
+        true
+    );
 
     // Audit-Eintrag mit Änderungen.
     let (s, log, _) = env
