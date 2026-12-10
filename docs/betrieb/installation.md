@@ -26,7 +26,7 @@ Jeder Release (Tag `v<version>`, [Releases](https://github.com/mupf-dev/ai-gw/re
 | Helm-Chart | [`deploy/helm/ai-gw`](../../deploy/helm/ai-gw/) im Quellstand des Tags, siehe [helm.md](helm.md) |
 
 ```sh
-V=0.10.0; A=amd64        # oder arm64
+V=0.11.0; A=amd64        # oder arm64
 curl -fLO https://github.com/mupf-dev/ai-gw/releases/download/v$V/ai-gw-$V-linux-$A.tar.gz
 curl -fLO https://github.com/mupf-dev/ai-gw/releases/download/v$V/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
@@ -48,8 +48,8 @@ Repository und dem Workflow `.github/workflows/release.yml` stammt. Ablauf für 
 
 ```sh
 docker build -t ai-gw:dev .                       # BuildKit nötig (RUN --mount)
-docker build -t ai-gw:0.10.0 \
-  --build-arg VERSION=0.10.0 \
+docker build -t ai-gw:0.11.0 \
+  --build-arg VERSION=0.11.0 \
   --build-arg REVISION=$(git rev-parse HEAD) \
   --build-arg CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ) .
 ```
@@ -96,9 +96,9 @@ amd64-Build. Die C-Anteile werden mit demselben Cross-GCC gebaut:
 
 ```sh
 scripts/build-images.sh                               # beide Architekturen → ai-gw:dev-amd64, ai-gw:dev-arm64
-PLATFORMS=linux/arm64 TAG=0.10.0 SAVE_DIR=dist scripts/build-images.sh   # + dist/ai-gw-0.10.0-arm64.tar.gz
+PLATFORMS=linux/arm64 TAG=0.11.0 SAVE_DIR=dist scripts/build-images.sh   # + dist/ai-gw-0.11.0-arm64.tar.gz
 SMOKE=1 scripts/build-images.sh                       # danach scripts/container-smoke.sh je Image
-PUSH=registry.example.org/ai-gw TAG=0.10.0 scripts/build-images.sh       # Multi-Arch-Manifest pushen
+PUSH=registry.example.org/ai-gw TAG=0.11.0 scripts/build-images.sh       # Multi-Arch-Manifest pushen
 ```
 
 Direkt mit buildx (Multi-Arch-Manifest braucht den containerd-Image-Store oder einen
@@ -106,7 +106,7 @@ Direkt mit buildx (Multi-Arch-Manifest braucht den containerd-Image-Store oder e
 
 ```sh
 docker buildx build --platform linux/amd64,linux/arm64 \
-  --build-arg VERSION=0.10.0 -t registry.example.org/ai-gw:0.10.0 --push .
+  --build-arg VERSION=0.11.0 -t registry.example.org/ai-gw:0.11.0 --push .
 ```
 
 Testen eines fremden Architektur-Images: `SMOKE=1` registriert bei Bedarf QEMU über
@@ -115,8 +115,8 @@ vollständigen Container-Smoke (SQLite read-only, Compose mit Postgres/Redis/OTe
 arm64-Image aus. Auf einem arm64-Host genügt `docker load` des Tarballs:
 
 ```sh
-gunzip -c ai-gw-0.10.0-arm64.tar.gz | docker load
-docker run -d --name aigw -p 4001:4001 -e AIGW_MASTER_KEY=$(docker run --rm ai-gw:0.10.0-arm64 keygen) ai-gw:0.10.0-arm64
+gunzip -c ai-gw-0.11.0-arm64.tar.gz | docker load
+docker run -d --name aigw -p 4001:4001 -e AIGW_MASTER_KEY=$(docker run --rm ai-gw:0.11.0-arm64 keygen) ai-gw:0.11.0-arm64
 curl -fsS http://127.0.0.1:4001/readyz
 ```
 
