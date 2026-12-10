@@ -21,6 +21,7 @@ pub mod runs;
 pub mod runtime_settings;
 pub mod snapshot;
 pub mod startup;
+pub mod tls;
 pub mod tools;
 pub mod types;
 pub mod upstream;

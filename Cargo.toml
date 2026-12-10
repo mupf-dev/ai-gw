@@ -71,7 +71,9 @@ hyper = { version = "1.12", default-features = false, features = ["client", "ser
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
 tokio = { version = "1.54", default-features = false, features = ["rt", "rt-multi-thread", "macros", "signal", "sync", "time", "net", "io-util"] }
 # TLS nur über rustls mit aws-lc-rs (kein OpenSSL, kein ring).
-rustls = { version = "0.23.35", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+# `prefer-post-quantum` (AIGW-148): X25519MLKEM768 zuerst auch dort, wo Crates den
+# Standard-Provider selbst bauen (sqlx/Postgres); sonst gilt `tls.key_exchange`.
+rustls = { version = "0.23.35", default-features = false, features = ["aws_lc_rs", "std", "tls12", "prefer-post-quantum"] }
 
 # Persistenz (E4): SQLite (gebündelt) Standard, Postgres optional. Ohne Compile-Zeit-Makros
 # (kein DB-Zugriff beim Bauen), ohne SQLite-Erweiterungsladen.
@@ -98,6 +100,8 @@ webpki-roots = "1.0.12"
 # Sigstore-Prüfung (AIGW-106): Zertifikatsketten mit rustls-webpki (ohnehin über rustls im Baum).
 rustls-webpki = { version = "0.103.17", default-features = false, features = ["aws-lc-rs", "std"] }
 rustls-pki-types = "1.16"
+# TLS am Listener (AIGW-148, `server.*.tls`); ohnehin über hyper-rustls im Baum.
+tokio-rustls = { version = "0.26.4", default-features = false, features = ["aws_lc_rs", "tls12"] }
 base64 = "0.22.1"
 url = "2.5.8"
 # Eigener DNS-Resolver mit SSRF-Filter für ausgehende Webhooks (AIGW-61; ohnehin über hyper-util im Baum).

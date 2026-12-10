@@ -42,6 +42,7 @@ const BASE: [string, string, unknown, string, string?][] = [
   ['mcp.auth.token_cache_entries', 'mcp.auth', 10000, 'default'],
   ['mcp.auth.refresh_skew_secs', 'mcp.auth', 120, 'yaml'],
   ['mcp.auth.max_refresh_per_minute', 'mcp.auth', 600, 'default'],
+  ['tls.key_exchange', 'tls', 'hybrid-preferred', 'default'],
 ];
 
 let state: { values: Obj; rev: number } | null = null;
@@ -134,6 +135,7 @@ function effective(): Obj {
       f('mcp.auth.token_targets', [{ scope_prefix: 'https://graph.microsoft.com/', hosts: ['mcp.contoso.com', '*.mcp.contoso.com'] }], 'yaml'),
       f('mcp.auth.agent_blueprints', [{ client_id: '9d4e1b7a-2c6f-4a8e-b3d1-5f0a7c9e2b64', modes: [], agents: [] }], 'yaml'),
       f('mcp.auth.allow_dynamic_registration', false, 'default'),
+      f('tls.key_exchange', 'hybrid-preferred', 'default'),
     ],
     startup: view().startup,
   };

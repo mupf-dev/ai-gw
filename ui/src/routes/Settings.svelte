@@ -19,6 +19,7 @@
   import { href } from '../lib/router.svelte';
   import RuntimeSettings from './settings/RuntimeSettings.svelte';
   import StartupConfig from './settings/StartupConfig.svelte';
+  import TlsStatus from './settings/TlsStatus.svelte';
   import { canReadGlobal, isGlobalAdmin } from '../lib/rbac.svelte';
 
   loadVersion();
@@ -85,6 +86,10 @@
 
   {#if isMock() || (auth.session && isGlobalAdmin())}
     <StartupConfig />
+  {/if}
+
+  {#if isMock() || (auth.session && canReadGlobal())}
+    <TlsStatus />
   {/if}
 
   <Card title="GitOps" description="Konfiguration als YAML-Manifeste (aigw/v1alpha1) exportieren, prüfen und anwenden." testid="gitops-card">

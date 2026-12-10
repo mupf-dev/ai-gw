@@ -13509,6 +13509,55 @@
         ]
       }
     },
+    "/admin/api/v1/tls": {
+      "get": {
+        "tags": [
+          "tls"
+        ],
+        "summary": "TLS-Status: Schlüsselaustausch, Listener, ausgehandelte Gruppen seit dem Start.",
+        "operationId": "tls_status",
+        "responses": {
+          "200": {
+            "description": "TLS-Status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TlsStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Keine globalen Leserechte",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/admin/api/v1/tool-policies": {
       "get": {
         "tags": [
@@ -20153,6 +20202,48 @@
           }
         }
       },
+      "HandshakeCounts": {
+        "type": "object",
+        "description": "Zählerstand einer Richtung.",
+        "required": [
+          "groups",
+          "postQuantum",
+          "total",
+          "failed"
+        ],
+        "properties": {
+          "failed": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Gescheiterte Handshakes (nur eingehend gezählt).",
+            "minimum": 0
+          },
+          "groups": {
+            "type": "object",
+            "description": "Gruppe → erfolgreiche Handshakes seit dem Start (nur Gruppen mit Zählerstand > 0).",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "postQuantum": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Davon mit hybrider (post-quanten-sicherer) Gruppe.",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Alle erfolgreichen Handshakes.",
+            "minimum": 0
+          }
+        }
+      },
       "HealthState": {
         "type": "string",
         "description": "Zustand eines Deployments bzw. Endpunkts.",
@@ -20391,6 +20482,15 @@
           }
         }
       },
+      "KeyExchange": {
+        "type": "string",
+        "description": "Schlüsselaustausch im TLS-Handshake (`tls.key_exchange`).",
+        "enum": [
+          "hybrid-preferred",
+          "hybrid-only",
+          "classic"
+        ]
+      },
       "Kpi": {
         "type": "object",
         "description": "Eine KPI mit Vergleich.",
@@ -20570,6 +20670,29 @@
           "calendar-week",
           "calendar-month"
         ]
+      },
+      "ListenerTlsStatus": {
+        "type": "object",
+        "description": "TLS an einem Listener.",
+        "required": [
+          "listener",
+          "tls",
+          "keyExchange"
+        ],
+        "properties": {
+          "keyExchange": {
+            "$ref": "#/components/schemas/KeyExchange",
+            "description": "Schlüsselaustausch dieses Listeners (Steuerebene: nur YAML/Umgebung, E34)."
+          },
+          "listener": {
+            "type": "string",
+            "description": "`data`, `control` oder `combined` (gemeinsame Adresse)."
+          },
+          "tls": {
+            "type": "boolean",
+            "description": "TLS direkt am Listener (`server.*.tls`); sonst Klartext hinter einem Reverse Proxy."
+          }
+        }
       },
       "LogoutResult": {
         "type": "object",
@@ -26674,6 +26797,50 @@
           }
         }
       },
+      "TlsStatus": {
+        "type": "object",
+        "description": "TLS-Status dieser Instanz.",
+        "required": [
+          "keyExchange",
+          "origin",
+          "groups",
+          "listeners",
+          "inbound",
+          "outbound"
+        ],
+        "properties": {
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Angebotene Gruppen in Reihenfolge der Präferenz (IANA-Namen)."
+          },
+          "inbound": {
+            "$ref": "#/components/schemas/HandshakeCounts",
+            "description": "Eingehende Handshakes (nur mit TLS am Listener)."
+          },
+          "keyExchange": {
+            "$ref": "#/components/schemas/KeyExchange",
+            "description": "Wirksamer Schlüsselaustausch (Outbound-Client und Datenebene)."
+          },
+          "listeners": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ListenerTlsStatus"
+            },
+            "description": "Listener."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Origin",
+            "description": "Herkunft von `tls.key_exchange`."
+          },
+          "outbound": {
+            "$ref": "#/components/schemas/HandshakeCounts",
+            "description": "Neue ausgehende TLS-Verbindungen (Anbieter, MCP, Webhooks, OIDC/JWKS, OTLP)."
+          }
+        }
+      },
       "TokenPrices": {
         "type": "object",
         "description": "Preise je 1 Mio. Tokens bzw. je Einheit; fehlende Werte gelten als 0.",
@@ -28383,6 +28550,10 @@
     {
       "name": "startup-config",
       "description": "Startkonfiguration: wirksame Werte mit Herkunft (redigiert), neustartpflichtige Startwerte als Startup-Overrides – wirksam beim nächsten Start, YAML/Umgebung haben Vorrang (AIGW-145)"
+    },
+    {
+      "name": "tls",
+      "description": "TLS-Status der Instanz: Schlüsselaustausch (hybrid post-quanten-sicher X25519MLKEM768), TLS an den Listenern, ausgehandelte Gruppen (AIGW-148)"
     },
     {
       "name": "egress-policies",

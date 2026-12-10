@@ -93,6 +93,7 @@ pub const OVERRIDABLE: &[&str] = &[
     "observe.otlp.retry.initial_backoff_ms",
     "observe.otlp.retry.max_backoff_ms",
     "server.roles",
+    "tls.key_exchange",
 ];
 
 /// Texte, Listen und Maps, die unredigiert gezeigt werden (Positivliste; `*` = ein Segment).
@@ -131,6 +132,7 @@ const SHOW: &[&str] = &[
     "upstream.roots",
     "snapshot.mode",
     "cache.semantic.backend",
+    "tls.key_exchange",
 ];
 
 /// URL-Felder: gezeigt ohne Zugangsdaten (`user:pass@`), Query und Fragment.
@@ -287,6 +289,7 @@ pub fn group_of(path: &str) -> &'static str {
         "egress",
         "events",
         "server",
+        "tls",
     ];
     GROUPS
         .iter()
@@ -1179,5 +1182,37 @@ mcp:
         assert_eq!(sanitize_url("sqlite:aigw.db"), "sqlite:aigw.db");
         assert_eq!(sanitize_url("redis://u:p@r:1/0#x"), "redis://r:1/0");
         assert_eq!(sanitize_url("weird:u:p@host"), REDACTED);
+    }
+
+    #[test]
+    fn tls_key_exchange_override_yaml_and_env() {
+        use crate::tls::KeyExchange;
+        // UI-Override gilt ohne YAML/Umgebung; ungültige Werte fallen auf YAML zurück.
+        let base = Config::default();
+        let s = ConfigSources::default();
+        let stored: BTreeMap<String, Value> =
+            [("tls.key_exchange".to_owned(), json!("hybrid-only"))].into();
+        let (cfg, rep) = resolve(&base, &s, &stored, 1);
+        assert_eq!(cfg.tls.key_exchange, KeyExchange::HybridOnly);
+        assert!(rep.error.is_none());
+        let bad: BTreeMap<String, Value> =
+            [("tls.key_exchange".to_owned(), json!("pq-only"))].into();
+        let (cfg, rep) = resolve(&base, &s, &bad, 2);
+        assert_eq!(cfg.tls.key_exchange, KeyExchange::HybridPreferred);
+        assert!(rep.error.is_some());
+        // Umgebung hat Vorrang vor dem Override.
+        let vars = env(&[("AIGW_TLS__KEY_EXCHANGE", "classic")]);
+        let base = Config::from_yaml_with_env("", vars.clone()).unwrap();
+        let s = ConfigSources::from_yaml_and_env("", vars);
+        let (cfg, rep) = resolve(&base, &s, &stored, 3);
+        assert_eq!(cfg.tls.key_exchange, KeyExchange::Classic);
+        assert_eq!(rep.ignored[0].reason, IgnoreReason::Deployment);
+        // YAML wird geprüft (Tippfehler fallen auf), gezeigt wird der Wert unredigiert.
+        assert!(Config::from_yaml("tls:\n  key_exchange: hybrid\n").is_err());
+        assert_eq!(group_of("tls.key_exchange"), "tls");
+        assert_eq!(
+            redact("tls.key_exchange", &json!("classic")).0,
+            json!("classic")
+        );
     }
 }

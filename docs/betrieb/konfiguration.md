@@ -74,6 +74,7 @@ Datenbank, Migration 0021):
 | `events` | `queue_capacity`, `concurrency`, `retry_initial_ms`, `retry_max_ms`, `dedup` |
 | `observe.otlp` | `endpoint` (ohne Zugangsdaten), `timeout_ms`, `service_name`, `traces.{enabled,sampling_ratio,parent_based,accept_traceparent,propagate,queue_capacity,batch_size,flush_interval_ms}`, `logs.{enabled,include_payload}`, `retry.*` |
 | `server` | `roles` |
+| `tls` | `key_exchange` (gilt für Datenebene und ausgehende Verbindungen; der Listener der Steuerebene nimmt nur YAML/Umgebung, AIGW-148) |
 
 **Nie per UI** (Schutz vor Aussperren, E34): `store.*`, `secrets.*` (Master-Key), Listener der
 Steuerebene und alles unter `admin.*` (Anmeldung, Bootstrap, Upstream-Regeln),
@@ -665,6 +666,56 @@ egress:
   Container-Apps-Secret per Umgebungsvariable). Entra-ID-Anmeldung an Postgres wird noch nicht
   unterstützt.
 
+### TLS und Post-Quanten-Schlüsselaustausch (AIGW-148)
+
+Konzept: [21-post-quanten.md](../konzept/21-post-quanten.md). Der Schlüsselaustausch aller
+TLS-Verbindungen über rustls/aws-lc-rs:
+
+```yaml
+tls:
+  key_exchange: hybrid-preferred   # Standard; hybrid-only | classic
+```
+
+| Wert | Gruppen | Wann |
+|---|---|---|
+| `hybrid-preferred` | `X25519MLKEM768` (ML-KEM-768 + X25519, RFC 10024), dann `X25519`, `secp256r1`, `secp384r1` | Standard: post-quanten-sicher, wo die Gegenstelle es kann, sonst klassisch |
+| `hybrid-only` | nur `X25519MLKEM768`, nur TLS 1.3 | Vorgabe „nur PQ“; Gegenstellen ohne ML-KEM scheitern |
+| `classic` | `X25519`, `secp256r1`, `secp384r1` | Middleboxes, die große ClientHellos nicht vertragen |
+
+Umgebung `AIGW_TLS__KEY_EXCHANGE=hybrid-only`; per UI als Startwert (Einstellungen →
+Startkonfiguration, Neustart nötig). Geltung: alle ausgehenden Verbindungen über den
+gemeinsamen Client (Anbieter, MCP-Upstreams und Token-Endpunkte, Webhooks, Guardrail-Dienste,
+OIDC/JWKS, OTLP) und die Datenebene. Redis nimmt nur den Wert aus YAML/Umgebung, Postgres
+(sqlx) bevorzugt immer `X25519MLKEM768`. Vor `hybrid-only` prüfen, ob alle Anbieter ML-KEM
+sprechen: Metrik `aigw_tls_handshakes_total{direction="outbound"}` je `group`.
+
+**TLS direkt am Listener** (optional; ohne bleibt es Klartext hinter dem Reverse Proxy):
+
+```yaml
+server:
+  data:
+    tls:
+      cert_file: /etc/aigw/tls/tls.crt   # PEM-Kette, Blatt zuerst
+      key_file: /etc/aigw/tls/tls.key    # PEM: PKCS#8, PKCS#1 oder SEC1
+  control:
+    tls:
+      cert_file: /etc/aigw/tls/admin.crt
+      key_file: /etc/aigw/tls/admin.key
+```
+
+ENV z. B. `AIGW_SERVER__DATA__TLS__CERT_FILE=/etc/aigw/tls/tls.crt`. Beide Dateien oder keine
+(sonst bricht der Start bzw. `aigw config check` ab). Bei gemeinsamer Adresse gilt
+`server.data.tls`. ALPN `h2`/`http/1.1`, Handshake-Frist = `server.http.header_read_timeout_secs`.
+Erneuerte Dateien (cert-manager, ACME) lädt der Listener ohne Neustart (Prüfung höchstens alle
+30 s; ein ungültiges neues Paar wird verworfen, das alte bleibt). Über `max_connections` wird
+eine TLS-Verbindung ohne Antwort geschlossen. Hinter einem Reverse Proxy entscheidet dessen
+TLS-Stack über PQ (nginx/HAProxy mit OpenSSL ≥ 3.5, Envoy, Caddy/Go ≥ 1.24 sprechen
+`X25519MLKEM768`).
+
+Sichtbar in Einstellungen → „TLS & Post-Quanten“ (`GET /admin/api/v1/tls`), in `/metrics`
+(`aigw_tls_handshakes_total{direction,group}`, `aigw_tls_handshake_failures_total`) und auf
+`debug` im Log (Feld `tls_group`).
+
 ### Verbindungsgrenzen
 
 Je Listener eine Höchstzahl gleichzeitiger Verbindungen, dazu Lese-Timeouts und
@@ -689,8 +740,8 @@ server:
 ENV z. B. `AIGW_SERVER__DATA__MAX_CONNECTIONS=20000`,
 `AIGW_SERVER__HTTP__IDLE_TIMEOUT_SECS=300`. Laufende Antworten (SSE-Streams) brechen die
 Lese-Timeouts nicht ab. `idle_timeout_secs` größer wählen als das Leerlauf-Timeout eines
-vorgeschalteten Load Balancers. Limits **je Client-IP** und TLS bleiben Aufgabe des Reverse
-Proxys. Wirkung, Metriken (`aigw_server_*`) und Hinweise: [haertung.md](haertung.md).
+vorgeschalteten Load Balancers. Limits **je Client-IP** bleiben Aufgabe des Reverse Proxys,
+TLS ebenfalls, sofern nicht `server.*.tls` gesetzt ist (oben). Wirkung, Metriken (`aigw_server_*`) und Hinweise: [haertung.md](haertung.md).
 
 ### Prompt-Filter und Prompt-Leck (AIGW-109/111/112)
 

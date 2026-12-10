@@ -30,6 +30,7 @@ mod runtime;
 mod serve;
 mod server;
 mod startup_overrides;
+mod tls_listener;
 mod tokenizer;
 mod wasm_sign;
 
@@ -183,17 +184,20 @@ fn serve(
     config_path: PathBuf,
     traces: &aigw_observe::otel::TraceActivator,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // rustls: aws-lc-rs als einziger Krypto-Provider (kein ring, kein OpenSSL).
-    if rustls::crypto::aws_lc_rs::default_provider()
+    // AIGW-145: Herkunft je Wert (YAML-Datei, Umgebung) für Anzeige und Vorrang vor Overrides.
+    let (config, sources) = aigw_core::startup::load(&config_path)?;
+    tracing::info!(config = %config_path.display(), "Konfiguration geladen");
+    // rustls: aws-lc-rs als einziger Krypto-Provider (kein ring, kein OpenSSL), Gruppen nach
+    // `tls.key_exchange` aus YAML/Umgebung (AIGW-148; gilt für Crates mit Prozess-Provider wie
+    // Redis). Der Outbound-Client und die Listener übernehmen unten den wirksamen Wert.
+    if aigw_outbound::crypto_provider(config.tls.key_exchange)
         .install_default()
         .is_err()
     {
         tracing::debug!("rustls-Krypto-Provider war bereits gesetzt");
     }
-
-    // AIGW-145: Herkunft je Wert (YAML-Datei, Umgebung) für Anzeige und Vorrang vor Overrides.
-    let (config, sources) = aigw_core::startup::load(&config_path)?;
-    tracing::info!(config = %config_path.display(), "Konfiguration geladen");
+    aigw_outbound::set_key_exchange(config.tls.key_exchange);
+    config.server.validate_tls()?;
     // Vertrauensanker aller ausgehenden Verbindungen (upstream.roots/ca_file, AIGW-72); vor
     // dem Bau des ersten Clients, Fehler (z. B. unlesbare CA-Datei) brechen den Start ab.
     aigw_outbound::install_default_tls(aigw_outbound::TlsOptions::from_config(&config.upstream))
@@ -228,6 +232,8 @@ fn serve(
         // Overrides → Start mit den YAML-Werten, nie Abbruch).
         let base = config;
         let (mut config, mut startup) = startup_overrides::resolve(&base, &sources).await;
+        // AIGW-148: Schlüsselaustausch des Outbound-Clients (inklusive Startup-Override).
+        aigw_outbound::set_key_exchange(config.tls.key_exchange);
         // Rangtabellen o200k/cl100k zur Laufzeit (AIGW-95, AIGW-92).
         tokenizer::init(&config).await?;
         let runtime_state = match runtime::Runtime::start(&config, traces).await {
@@ -235,16 +241,25 @@ fn serve(
             Err(e) if !startup.applied.is_empty() => {
                 startup_overrides::fall_back(&mut startup, "Start der Laufzeit", &e);
                 config = base.clone();
+                aigw_outbound::set_key_exchange(config.tls.key_exchange);
                 runtime::Runtime::start(&config, traces).await?
             }
             Err(e) => return Err(e),
         };
         let config = config;
-        let listeners = server::Listeners::bind(&config.server).await?;
+        let listeners = server::Listeners::bind(&config.server).await?.with_tls(
+            &config.server,
+            config.tls.key_exchange,
+            base.tls.key_exchange,
+        )?;
         let (data, control) = listeners.local_addrs()?;
+        let (data_tls, control_tls) = listeners.tls_enabled();
         tracing::info!(
             data = %data,
             control = %control,
+            data_tls,
+            control_tls,
+            tls_key_exchange = config.tls.key_exchange.as_str(),
             combined = config.server.is_combined(),
             roles = ?config.server.roles.names(),
             version = aigw_core::VERSION,

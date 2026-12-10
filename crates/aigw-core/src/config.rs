@@ -75,6 +75,8 @@ pub struct Config {
     pub egress: crate::egress::EgressConfig,
     /// Lauf-Kontrolle: Laufkennung, Laufzustand, eingebaute Regeln (AIGW-129/131).
     pub runs: RunsConfig,
+    /// TLS-Schlüsselaustausch (post-quanten-sicher hybrid, AIGW-148).
+    pub tls: crate::tls::TlsConfig,
 }
 
 /// Profil der Lauf-Kontrolle (`runs.profile`).
@@ -707,6 +709,17 @@ impl ServerConfig {
     pub fn is_combined(&self) -> bool {
         self.data.listen == self.control.listen
     }
+
+    /// TLS-Dateien der Listener (beide oder keine; bei gemeinsamer Adresse nur
+    /// `server.data.tls`).
+    pub fn validate_tls(&self) -> std::result::Result<(), String> {
+        self.data.tls.validate("server.data.tls")?;
+        self.control.tls.validate("server.control.tls")?;
+        if self.is_combined() && self.control.tls.enabled() && self.control.tls != self.data.tls {
+            return Err("server.control.tls: bei gemeinsamer Adresse gilt server.data.tls".into());
+        }
+        Ok(())
+    }
 }
 
 /// Standardgrenze für Request-Bodies der Datenebene (32 MiB, wie die Anthropic-API).
@@ -732,6 +745,9 @@ pub struct DataListenerConfig {
     /// Verbindungen bekommen sofort `503` und werden geschlossen (S-32). Gilt bei gemeinsamer
     /// Adresse für den gemeinsamen Listener.
     pub max_connections: usize,
+    /// TLS direkt am Listener (AIGW-148, optional); gilt bei gemeinsamer Adresse für den
+    /// gemeinsamen Listener.
+    pub tls: crate::tls::ListenerTls,
 }
 
 impl Default for DataListenerConfig {
@@ -742,6 +758,7 @@ impl Default for DataListenerConfig {
             routing_headers: true,
             max_audio_bytes: DEFAULT_MAX_AUDIO_BYTES,
             max_connections: 10_000,
+            tls: crate::tls::ListenerTls::default(),
         }
     }
 }
@@ -754,6 +771,9 @@ pub struct ControlListenerConfig {
     pub listen: SocketAddr,
     /// Höchstzahl gleichzeitiger Verbindungen (Standard 1 024, `0` = unbegrenzt, S-32).
     pub max_connections: usize,
+    /// TLS direkt am Listener (AIGW-148, optional; bei gemeinsamer Adresse gilt
+    /// `server.data.tls`).
+    pub tls: crate::tls::ListenerTls,
 }
 
 impl Default for ControlListenerConfig {
@@ -761,6 +781,7 @@ impl Default for ControlListenerConfig {
         Self {
             listen: SocketAddr::from(([127, 0, 0, 1], 4001)),
             max_connections: 1024,
+            tls: crate::tls::ListenerTls::default(),
         }
     }
 }

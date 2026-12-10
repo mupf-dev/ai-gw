@@ -62,6 +62,7 @@ pub mod runtime_settings;
 pub mod secrets;
 pub mod session;
 pub mod startup_config;
+pub mod tls_status;
 pub mod tools;
 pub mod ui;
 pub mod usage;
@@ -513,6 +514,7 @@ pub fn router_with(state: AdminState) -> Router {
         .merge(tools::router())
         .merge(runtime_settings::router())
         .merge(startup_config::router())
+        .merge(tls_status::router())
         .merge(runs::router())
         .merge(approvals::router())
         .merge(plugins::router())

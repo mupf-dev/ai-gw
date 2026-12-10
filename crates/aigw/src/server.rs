@@ -31,6 +31,8 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::serve::{HttpLimits, ServerMetrics, serve};
+use crate::tls_listener;
+use aigw_core::tls::KeyExchange;
 
 /// Gebundene Listener.
 #[derive(Debug)]
@@ -47,6 +49,10 @@ pub(crate) struct Listeners {
     limits: Arc<HttpLimits>,
     /// Verbindungsmetriken (`/metrics`).
     metrics: Arc<ServerMetrics>,
+    /// TLS am Listener der Datenebene bzw. am gemeinsamen Listener (AIGW-148).
+    data_tls: Option<tls_listener::Acceptor>,
+    /// TLS am Listener der Steuerebene (AIGW-148).
+    control_tls: Option<tls_listener::Acceptor>,
 }
 
 /// Länge der Accept-Warteschlange der Datenebene (vom Kernel auf `net.core.somaxconn`
@@ -84,7 +90,40 @@ impl Listeners {
             control_max: cfg.control.max_connections,
             limits: Arc::new(HttpLimits::from(&cfg.http)),
             metrics: Arc::new(ServerMetrics::default()),
+            data_tls: None,
+            control_tls: None,
         })
+    }
+
+    /// TLS an den Listenern nach `server.data.tls` / `server.control.tls` (AIGW-148).
+    ///
+    /// `data_kx` gilt für die Datenebene (wirksamer Wert inklusive Startup-Override),
+    /// `control_kx` für die Steuerebene und einen gemeinsamen Listener (nur YAML/Umgebung –
+    /// ein Override aus der UI soll Admins nicht aussperren, E34).
+    pub(crate) fn with_tls(
+        mut self,
+        cfg: &ServerConfig,
+        data_kx: KeyExchange,
+        control_kx: KeyExchange,
+    ) -> Result<Self, String> {
+        cfg.validate_tls()?;
+        if self.control.is_none() {
+            self.data_tls = tls_listener::acceptor("server.data.tls", &cfg.data.tls, control_kx)?;
+        } else {
+            self.data_tls = tls_listener::acceptor("server.data.tls", &cfg.data.tls, data_kx)?;
+            self.control_tls =
+                tls_listener::acceptor("server.control.tls", &cfg.control.tls, control_kx)?;
+        }
+        Ok(self)
+    }
+
+    /// TLS an (Daten, Steuerung)?
+    pub(crate) fn tls_enabled(&self) -> (bool, bool) {
+        let data = self.data_tls.is_some();
+        match &self.control {
+            Some(_) => (data, self.control_tls.is_some()),
+            None => (data, data),
+        }
     }
 
     /// Verbindungsmetriken für `/metrics` (`aigw_server_*`).
@@ -188,12 +227,23 @@ pub(crate) async fn run(
         control_max,
         limits,
         metrics,
+        data_tls,
+        control_tls,
     } = listeners;
     match control {
         None => {
             // `/healthz` und `/readyz` liefert bereits der Daten-Router.
             let app = data_router.merge(control_router(control_plane, None));
-            serve(data, app, data_max, limits, Arc::clone(&metrics.data), rx).await
+            serve(
+                data,
+                app,
+                data_max,
+                limits,
+                Arc::clone(&metrics.data),
+                rx,
+                data_tls.map(|a| a.0),
+            )
+            .await
         }
         Some(control) => {
             let data = serve(
@@ -203,6 +253,7 @@ pub(crate) async fn run(
                 Arc::clone(&limits),
                 Arc::clone(&metrics.data),
                 rx.clone(),
+                data_tls.map(|a| a.0),
             );
             let ctrl = serve(
                 control,
@@ -211,6 +262,7 @@ pub(crate) async fn run(
                 limits,
                 Arc::clone(&metrics.control),
                 rx,
+                control_tls.map(|a| a.0),
             );
             tokio::try_join!(data, ctrl).map(|_| ())
         }

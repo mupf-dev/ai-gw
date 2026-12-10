@@ -8,8 +8,10 @@ AIGW-58). Verweise `S-xx` beziehen sich auf die dortigen Befunde.
 - **Datenebene (`:4000`) und Steuerebene (`:4001`) trennen.** Die Steuerebene (Admin-API, UI,
   `/metrics`) nur im Verwaltungsnetz bzw. hinter dem Ingress mit Zugriffsbeschränkung
   veröffentlichen. Zusammenlegen nur, wenn beide ohnehin gleich exponiert sind.
-- **Reverse Proxy / Ingress vor die Datenebene**: TLS-Terminierung (SymphonAI spricht selbst nur
-  Klartext-HTTP/1.1 und h2c, daher auch kein TLS-Handshake-Timeout im Gateway), Verbindungs-
+- **Reverse Proxy / Ingress vor die Datenebene**: TLS-Terminierung (ohne `server.*.tls` spricht
+  SymphonAI selbst nur Klartext-HTTP/1.1 und h2c; mit `server.*.tls` terminiert der Listener TLS
+  selbst, Schlüsselaustausch nach `tls.key_exchange`, Standard hybrid `X25519MLKEM768`, AIGW-148,
+  [konfiguration.md](konfiguration.md)), Verbindungs-
   und Ratenlimits **je Client-IP**, maximale Header-Größe. Der Gateway begrenzt selbst
   Body-Größe (`server.data.max_body_bytes`), liest den Body erst nach gültigem Schlüssel (S-02)
   und hat Verbindungsgrenzen und Lese-Timeouts (S-32, unten).
@@ -177,3 +179,14 @@ AIGW-58). Verweise `S-xx` beziehen sich auf die dortigen Befunde.
 
 - `scripts/check.sh` führt `cargo deny` aus; zusätzlich `pnpm audit --prod` im UI.
 - Ausnahme `RUSTSEC-2026-0459` bis 2027-01-31 erneut prüfen (deny.toml). Stand 2026-11-14 (AIGW-64): sqlx 0.9.0 pinnt libsqlite3-sys <0.38, gepatcht erst ab 0.39 – noch nicht lösbar.
+
+## Post-Quanten-Schlüsselaustausch (AIGW-148, S-45)
+
+- Standard `tls.key_exchange: hybrid-preferred` belassen; `classic` nur bei nachgewiesenen
+  Interop-Problemen (Middleboxes), `hybrid-only` erst, wenn `aigw_tls_handshakes_total` zeigt,
+  dass alle Gegenstellen `X25519MLKEM768` sprechen.
+- Steht ein Reverse Proxy vor dem Gateway: dessen TLS-Stack auf `X25519MLKEM768` prüfen (z. B.
+  `openssl s_client -groups X25519MLKEM768 -connect host:443` mit OpenSSL ≥ 3.5) oder TLS am
+  Listener (`server.*.tls`) nutzen.
+- Alarm: `increase(aigw_tls_handshake_failures_total[15m]) > 0` nach einem Wechsel auf
+  `hybrid-only`.

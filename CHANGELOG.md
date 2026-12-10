@@ -24,6 +24,24 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 - Wirksame Startkonfiguration: `mcp.auth.token_targets` und `mcp.auth.agent_blueprints` werden
   unredigiert gezeigt (Hosts, Präfixe und App-IDs sind keine Geheimnisse), `mcp.auth.public_base_url`
   erscheint auch ungesetzt (`null`). Die drei Vertrauensanker bleiben reines YAML (K8/E44).
+- **Post-Quanten-Schlüsselaustausch** (AIGW-148, Konzept 21, E49): `tls.key_exchange`
+  (`hybrid-preferred` Standard, `hybrid-only`, `classic`) wählt die TLS-Gruppen von
+  rustls/aws-lc-rs – hybrid `X25519MLKEM768` (ML-KEM-768 + X25519, RFC 10024) zuerst. Gilt für
+  alle ausgehenden Verbindungen (Anbieter, MCP-Upstreams und Token-Endpunkte, Webhooks,
+  Guardrail-Dienste, OIDC/JWKS, OTLP), die Datenebene und Redis; Postgres bevorzugt
+  `X25519MLKEM768` immer. Per YAML, `AIGW_TLS__KEY_EXCHANGE` und als Startwert in der Admin-UI;
+  die Steuerebene nimmt nur YAML/Umgebung.
+- **TLS am Listener** (optional): `server.data.tls` / `server.control.tls` mit `cert_file` und
+  `key_file` (PEM), ALPN h2/http1.1, Reload erneuerter Zertifikate ohne Neustart.
+- **Sichtbarkeit:** Metriken `aigw_tls_handshakes_total{direction,group}` und
+  `aigw_tls_handshake_failures_total`, Log-Feld `tls_group` (debug), Admin-API
+  `GET /admin/api/v1/tls` und Karte „TLS & Post-Quanten“ unter Einstellungen.
+
+### Geändert
+
+- Ausgehende TLS-Verbindungen bieten `X25519MLKEM768` jetzt **zuerst** an (bisher stand es ohne
+  das rustls-Feature `prefer-post-quantum` hinten, der Handshake lief damit klassisch über
+  `X25519`). Bei Middleboxes, die große ClientHellos verwerfen: `tls.key_exchange: classic`.
 
 ## [0.10.0] – 2026-12-10
 

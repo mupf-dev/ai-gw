@@ -1422,6 +1422,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/tls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** TLS-Status: Schlüsselaustausch, Listener, ausgehandelte Gruppen seit dem Start. */
+        get: operations["tls_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/tool-policies": {
         parameters: {
             query?: never;
@@ -3323,6 +3340,28 @@ export interface components {
             /** @description Plugin (`pii`, `prompt-filter`, `content-safety` …). */
             plugin: string;
         };
+        /** @description Zählerstand einer Richtung. */
+        HandshakeCounts: {
+            /**
+             * Format: int64
+             * @description Gescheiterte Handshakes (nur eingehend gezählt).
+             */
+            failed: number;
+            /** @description Gruppe → erfolgreiche Handshakes seit dem Start (nur Gruppen mit Zählerstand > 0). */
+            groups: {
+                [key: string]: number;
+            };
+            /**
+             * Format: int64
+             * @description Davon mit hybrider (post-quanten-sicherer) Gruppe.
+             */
+            postQuantum: number;
+            /**
+             * Format: int64
+             * @description Alle erfolgreichen Handshakes.
+             */
+            total: number;
+        };
         /**
          * @description Zustand eines Deployments bzw. Endpunkts.
          * @enum {string}
@@ -3433,6 +3472,11 @@ export interface components {
             /** @description Laufkennung (Wert für den Header). */
             token: string;
         };
+        /**
+         * @description Schlüsselaustausch im TLS-Handshake (`tls.key_exchange`).
+         * @enum {string}
+         */
+        KeyExchange: "hybrid-preferred" | "hybrid-only" | "classic";
         /** @description Eine KPI mit Vergleich. */
         Kpi: {
             amount?: components["schemas"]["Amount"] | null;
@@ -3509,6 +3553,15 @@ export interface components {
          * @enum {string}
          */
         LimitWindow: "second" | "minute" | "hour" | "day" | "30d" | "calendar-day" | "calendar-week" | "calendar-month";
+        /** @description TLS an einem Listener. */
+        ListenerTlsStatus: {
+            /** @description Schlüsselaustausch dieses Listeners (Steuerebene: nur YAML/Umgebung, E34). */
+            keyExchange: components["schemas"]["KeyExchange"];
+            /** @description `data`, `control` oder `combined` (gemeinsame Adresse). */
+            listener: string;
+            /** @description TLS direkt am Listener (`server.*.tls`); sonst Klartext hinter einem Reverse Proxy. */
+            tls: boolean;
+        };
         /** @description Ergebnis der Abmeldung. */
         LogoutResult: {
             /** @description Hierhin navigieren (Logout beim IdP oder die Admin-UI). */
@@ -5794,6 +5847,21 @@ export interface components {
             to: string;
             /** @description Einheit. */
             unit: components["schemas"]["Unit"];
+        };
+        /** @description TLS-Status dieser Instanz. */
+        TlsStatus: {
+            /** @description Angebotene Gruppen in Reihenfolge der Präferenz (IANA-Namen). */
+            groups: string[];
+            /** @description Eingehende Handshakes (nur mit TLS am Listener). */
+            inbound: components["schemas"]["HandshakeCounts"];
+            /** @description Wirksamer Schlüsselaustausch (Outbound-Client und Datenebene). */
+            keyExchange: components["schemas"]["KeyExchange"];
+            /** @description Listener. */
+            listeners: components["schemas"]["ListenerTlsStatus"][];
+            /** @description Herkunft von `tls.key_exchange`. */
+            origin: components["schemas"]["Origin"];
+            /** @description Neue ausgehende TLS-Verbindungen (Anbieter, MCP, Webhooks, OIDC/JWKS, OTLP). */
+            outbound: components["schemas"]["HandshakeCounts"];
         };
         /** @description Preise je 1 Mio. Tokens bzw. je Einheit; fehlende Werte gelten als 0. */
         TokenPrices: {
@@ -15226,6 +15294,44 @@ export interface operations {
             };
             /** @description If-Match fehlt (F38) */
             428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    tls_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description TLS-Status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TlsStatus"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Keine globalen Leserechte */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

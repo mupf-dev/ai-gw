@@ -115,3 +115,11 @@ Status: **entschieden** (freigegeben am 2026-12-09; Umsetzung in Stufen, siehe K
 | E46 | Fehlende Anmeldung | `tools/call` liefert ein Tool-Ergebnis `isError` mit `_meta.aigw.code = authorization_required` und `connectUrl` (Muster aus E23). Andere Methoden liefern JSON-RPC `-32007`. URL-Elicitation (`mode: url`), wenn der Client sie anmeldet. Nie stiller Rückfall auf eine andere Identität. |
 | E47 | Token-Ziele | Entra-Scopes für Managed Identity und OBO nur aus der YAML-Positivliste `mcp.auth.token_targets` (Scope ↔ erlaubte Hosts). Nicht per Admin-API oder UI erweiterbar. Damit gilt die Regel aus AIGW-82/90 weiter: ambiente Identität nicht für beliebige Ressourcen. |
 | E48 | Ausbaustufen | 1 Freigaben global/Organisation, 2 `spec.auth` + geteilte Verfahren + Bindungen, 3 `entra-obo` + Sessions je Identität, 4 `oauth2-user` + `user-token` + Self-Service, 5 `entra-agent-id` + Ebene `agent`. Jede Stufe hat einen eigenen Release-Stand und eigene Migrationen ab 0022. |
+
+## Post-Quanten-Kryptografie (AIGW-148, [21-post-quanten.md](21-post-quanten.md))
+
+Status: **entschieden und umgesetzt** (2026-12-10).
+
+| # | Thema | Entscheidung |
+|---|---|---|
+| E49 | Post-Quanten-Kryptografie (AIGW-148) | Schlüsselaustausch hybrid `X25519MLKEM768` (RFC 10024, ML-KEM nach FIPS 203) über rustls/aws-lc-rs, Standard `tls.key_exchange: hybrid-preferred` (klassischer Rückfall), wählbar `hybrid-only` (nur TLS 1.3) und `classic`; Startwert mit üblichem Vorrang (Umgebung > YAML > UI-Override > Standard), Steuerebene nur YAML/Umgebung (wie E34). Optional TLS am Listener (`server.*.tls`). Keine eigene Krypto: nur Auswahl und Reihenfolge der rustls-Gruppen. Signaturen (WebPKI, JWT, Sigstore) bleiben klassisch, bis IdPs/CAs/Sigstore ML-DSA anbieten; AES-256-GCM und SHA-256/HMAC bleiben. Sichtbarkeit über Metrik, Log und Admin-UI. Details: [21-post-quanten.md](21-post-quanten.md). |

@@ -48,6 +48,7 @@ Wichtige Metriken:
 | `aigw_mcp_calls_total`, `aigw_mcp_call_duration_seconds` | MCP-Gateway |
 | `aigw_egress_requests_total`, `aigw_egress_tunnel_end_total`, `aigw_egress_bytes_total`, `aigw_egress_active`, `aigw_egress_duration_seconds` | Egress-Proxy (AIGW-138, nur mit `egress.enabled`): Verbindungen je Art (`connect`/`http`) und Ergebnis (`allow`, `auth_missing`, `not_allowed`, `excluded`, `port`, `ssrf`, `limit`, `sni_mismatch` …), Tunnel-Ende (`closed`, `idle`, `max_duration`, `shutdown`, `error`), Bytes hin/zurück, offene Verbindungen, Dauer |
 | `aigw_server_connections_active`, `aigw_server_connections_rejected_total`, `aigw_server_timeouts_total` | Client-Verbindungen je Listener, wegen `max_connections` abgewiesene (`503`), Timeouts (`kind`: header, body, idle, keepalive) |
+| `aigw_tls_handshakes_total{direction,group}`, `aigw_tls_handshake_failures_total{direction}` | TLS-Handshakes je Richtung (`inbound`: TLS-Listener, `outbound`: neue Verbindungen des Outbound-Clients) und ausgehandelter Gruppe (`X25519MLKEM768` = hybrid post-quanten-sicher, `X25519`, `secp256r1` …); gescheiterte eingehende Handshakes (AIGW-148) |
 | `aigw_server_role{role}` | Rollen der Instanz (`server.roles`, `llm`/`mcp`/`egress`): 1 = aktiv (AIGW-135) |
 
 Vorschläge für Alarme:

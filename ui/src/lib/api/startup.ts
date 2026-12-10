@@ -42,12 +42,14 @@ export const GROUP_LABEL: Record<string, string> = {
   events: 'Ereignis-Webhooks',
   'observe.otlp': 'OpenTelemetry (OTLP)',
   server: 'Instanz',
+  tls: 'TLS (Schlüsselaustausch)',
 };
 
 /** Auswahlwerte (Aufzählungen und optionale Wahrheitswerte; `null` = laut Profil). */
 export const STARTUP_ENUMS: Record<string, string[]> = {
   'egress.sni': ['require', 'match', 'off'],
   'mcp.auth.claims_challenge': ['http-401', 'tool-error'],
+  'tls.key_exchange': ['hybrid-preferred', 'hybrid-only', 'classic'],
 };
 /** Optionale Texte: leer = nicht gesetzt (`null`, z. B. Ursprung von admin.auth.oidc.redirect_url). */
 export const NULLABLE_STRING = new Set(['mcp.auth.public_base_url']);

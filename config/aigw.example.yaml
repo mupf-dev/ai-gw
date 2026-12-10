@@ -364,3 +364,15 @@ runs:
     tainted_write: null            # tainted + effect write → Freigabe erforderlich (null = nach profile)
     sensitive_egress: null         # sensitive + effect egress → gesperrt (null = nach profile)
   approval_ttl_secs: 86400         # Gültigkeit eines Freigabeantrags (AIGW-132; 60 s – 7 Tage, nie länger als der Lauf)
+
+# TLS-Schlüsselaustausch (AIGW-148, docs/konzept/21-post-quanten.md): hybrid-preferred (Standard,
+# X25519MLKEM768 zuerst) | hybrid-only | classic. Auch per UI als Startwert änderbar – hier nur
+# setzen, wenn der Wert durch das Deployment festgelegt sein soll.
+# tls:
+#   key_exchange: hybrid-preferred
+# TLS direkt am Listener (optional, sonst Klartext hinter dem Reverse Proxy):
+# server:
+#   data:
+#     tls:
+#       cert_file: /etc/aigw/tls/tls.crt
+#       key_file: /etc/aigw/tls/tls.key

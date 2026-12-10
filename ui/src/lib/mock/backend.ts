@@ -876,6 +876,11 @@ export async function mockFetch(req: Request): Promise<Response> {
         return json(r.status, r.body ?? null, r.headers);
       }
     }
+    // AIGW-148: TLS-Status.
+    if (parts[0] === 'tls' && parts.length === 1 && req.method === 'GET') {
+      const { tlsMock } = await import('./tls');
+      return json(200, tlsMock());
+    }
     // AIGW-144: Laufzeit-Einstellungen, Egress-Regeln, Webhooks.
     if (['gateway-settings', 'gateway-settings:effective', 'egress-policies', 'webhooks', 'webhooks:config'].includes(parts[0])) {
       const { runtimeMock } = await import('./runtime');

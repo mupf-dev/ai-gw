@@ -20,6 +20,7 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioTimer};
 
 use crate::error::OutboundError;
+use crate::kx::KxRecorder;
 use crate::resolve::{AddressGuard, GuardedResolver, Resolve, SystemResolver};
 use crate::tls::{Fingerprint, TlsOptions, default_tls};
 
@@ -106,7 +107,7 @@ pub struct Reply {
     pub body: Bytes,
 }
 
-type Inner = Client<HttpsConnector<HttpConnector<GuardedResolver>>, Full<Bytes>>;
+type Inner = Client<KxRecorder<HttpsConnector<HttpConnector<GuardedResolver>>>, Full<Bytes>>;
 
 /// Schlüssel einer Pool-Variante: Vertrauensanker und Zeitlimit des Verbindungsaufbaus.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -241,7 +242,7 @@ fn build_inner(
             .http2_keep_alive_while_idle(opts.http2_keep_alive_interval.is_some())
             .http2_adaptive_window(opts.http2_adaptive_window);
     }
-    b.build(https)
+    b.build(KxRecorder { inner: https })
 }
 
 impl OutboundClient {

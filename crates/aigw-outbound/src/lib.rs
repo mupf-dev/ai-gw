@@ -17,6 +17,9 @@
 //!   ([`FetchLimits`]).
 //! - **TLS** nur über rustls mit aws-lc-rs (TLS 1.2/1.3), Vertrauensanker nach
 //!   `upstream.roots` (`webpki`|`system`|`both`) plus zusätzliche CA-Dateien ([`TlsOptions`]).
+//!   Schlüsselaustausch nach `tls.key_exchange` ([`crypto_provider`], Standard hybrid
+//!   `X25519MLKEM768` zuerst, AIGW-148); die ausgehandelte Gruppe neuer Verbindungen zählt
+//!   `aigw_tls_handshakes_total{direction="outbound"}`.
 //! - HTTP/2 (ALPN) und HTTP/1.1, Keep-Alive-Pool je Endpunkt, TCP-Keep-Alive, `TCP_NODELAY`.
 //!
 //! Für Ziele aus der Startkonfiguration (OIDC-IdP, OTLP-Collector) gilt
@@ -28,6 +31,7 @@
 
 mod client;
 mod error;
+mod kx;
 mod resolve;
 mod tcp;
 mod tls;
@@ -38,7 +42,10 @@ pub use client::{FetchLimits, OutboundBuilder, OutboundClient, OutboundOptions, 
 pub use error::OutboundError;
 pub use resolve::{AddressGuard, Resolve, ResolveFuture, StaticResolver, SystemResolver};
 pub use tcp::connect_tcp;
-pub use tls::{TlsOptions, default_tls, install_default_tls};
+pub use tls::{
+    TlsOptions, crypto_provider, default_tls, group_name, install_default_tls, key_exchange,
+    negotiated_group, set_key_exchange,
+};
 
 /// `User-Agent` ausgehender Aufrufe ohne eigenen Wert.
 pub const USER_AGENT: &str = concat!("ai-gw/", env!("CARGO_PKG_VERSION"));

@@ -24,8 +24,10 @@
 //!
 //! Antworten laufen ohne Lese-Timeout: Solange eine Antwort (auch ein langer SSE-Stream) läuft,
 //! zählt die Verbindung als beschäftigt ([`ResponseBody`] hält den Zähler bis zum Ende).
-//! TLS terminiert SymphonAI nicht (Reverse Proxy, docs/betrieb/haertung.md), daher gibt es keinen
-//! TLS-Handshake-Timeout.
+//! TLS (AIGW-148, optional `server.*.tls`): Der Handshake läuft in der Verbindungsaufgabe (die
+//! Accept-Schleife blockiert nicht) mit dem Kopf-Timeout als Frist (ohne Kopf-Timeout 10 s);
+//! über der Verbindungsgrenze wird eine TLS-Verbindung ohne Antwort geschlossen. Ohne
+//! `server.*.tls` terminiert ein Reverse Proxy TLS (docs/betrieb/haertung.md).
 
 use std::convert::Infallible;
 use std::fmt::Write as _;
@@ -38,6 +40,7 @@ use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use aigw_core::config::HttpServerConfig;
+use aigw_core::tls::{Direction, record_failure, record_handshake};
 use axum::Router;
 use bytes::Bytes;
 use hyper::body::{Body, Frame, Incoming, SizeHint};
@@ -48,6 +51,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Notify, Semaphore, watch};
 use tokio::time::{Instant, Sleep};
+use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt as _;
 
 /// Grenzen und Timeouts einer Verbindung (aus `server.http`).
@@ -204,11 +208,14 @@ impl ServerMetrics {
                 );
             }
         }
+        // TLS-Handshakes je Richtung und Gruppe (AIGW-148).
+        aigw_core::tls::render_prometheus(out);
     }
 }
 
 /// Betreibt `listener`, bis `shutdown` auf `true` steht; wartet dann auf alle Verbindungen
 /// (laufende Anfragen und Streams werden abgeschlossen, Leerlauf-Verbindungen geschlossen).
+/// Mit `tls` spricht der Listener nur TLS (AIGW-148).
 pub(crate) async fn serve(
     listener: TcpListener,
     router: Router,
@@ -216,6 +223,7 @@ pub(crate) async fn serve(
     limits: Arc<HttpLimits>,
     metrics: Arc<ListenerMetrics>,
     mut shutdown: watch::Receiver<bool>,
+    tls: Option<TlsAcceptor>,
 ) -> io::Result<()> {
     let slots = (max_connections > 0).then(|| Arc::new(Semaphore::new(max_connections)));
     let builder = Arc::new(limits.builder());
@@ -240,7 +248,10 @@ pub(crate) async fn serve(
                 Ok(p) => Some(p),
                 Err(_) => {
                     metrics.rejected.fetch_add(1, Relaxed);
-                    reject(&stream);
+                    // TLS: Klartext-503 wäre sinnlos – nur schließen.
+                    if tls.is_none() {
+                        reject(&stream);
+                    }
                     continue;
                 }
             },
@@ -254,6 +265,7 @@ pub(crate) async fn serve(
             limits: Arc::clone(&limits),
             metrics: Arc::clone(&metrics),
             shutdown: shutdown.clone(),
+            tls: tls.clone(),
         };
         let done = done_rx.clone();
         tokio::spawn(async move {
@@ -403,11 +415,53 @@ struct Conn {
     limits: Arc<HttpLimits>,
     metrics: Arc<ListenerMetrics>,
     shutdown: watch::Receiver<bool>,
+    tls: Option<TlsAcceptor>,
 }
 
+/// Frist für den TLS-Handshake ohne Kopf-Timeout.
+const TLS_HANDSHAKE_DEFAULT: Duration = Duration::from_secs(10);
+
 impl Conn {
+    /// TLS-Handshake (falls konfiguriert) mit Frist; zählt die ausgehandelte Gruppe.
+    async fn accept_tls(&self, stream: TcpStream) -> Option<Stream> {
+        let Some(acceptor) = &self.tls else {
+            return Some(Stream::Plain(stream));
+        };
+        let limit = self
+            .limits
+            .header_read_timeout
+            .unwrap_or(TLS_HANDSHAKE_DEFAULT);
+        match tokio::time::timeout(limit, acceptor.accept(stream)).await {
+            Ok(Ok(tls)) => {
+                let (_, conn) = tls.get_ref();
+                let group = aigw_outbound::negotiated_group(conn);
+                record_handshake(Direction::Inbound, group);
+                tracing::debug!(
+                    tls_group = group.unwrap_or("none"),
+                    tls_version = ?conn.protocol_version(),
+                    "TLS-Handshake (eingehend)"
+                );
+                Some(Stream::Tls(Box::new(tls)))
+            }
+            Ok(Err(e)) => {
+                record_failure(Direction::Inbound);
+                tracing::debug!(error = %e, "TLS-Handshake (eingehend) fehlgeschlagen");
+                None
+            }
+            Err(_) => {
+                record_failure(Direction::Inbound);
+                self.metrics.timeout_header.fetch_add(1, Relaxed);
+                None
+            }
+        }
+    }
+
     async fn run(mut self, stream: TcpStream) {
         self.metrics.active.fetch_add(1, Relaxed);
+        let Some(stream) = self.accept_tls(stream).await else {
+            self.metrics.active.fetch_sub(1, Relaxed);
+            return;
+        };
         let state = Arc::new(ConnState::new());
         let io = TokioIo::new(TrackedIo {
             inner: stream,
@@ -489,9 +543,74 @@ impl Conn {
     }
 }
 
-/// TCP-Strom, der gelesene Bytes an [`ConnState`] meldet (Kopfbeginn, HTTP/2-Erkennung).
+/// Strom einer Verbindung: Klartext oder TLS (AIGW-148).
+enum Stream {
+    Plain(TcpStream),
+    Tls(Box<tokio_rustls::server::TlsStream<TcpStream>>),
+}
+
+impl AsyncRead for Stream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Plain(s) => Pin::new(s).poll_read(cx, buf),
+            Self::Tls(s) => Pin::new(s.as_mut()).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for Stream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match self.get_mut() {
+            Self::Plain(s) => Pin::new(s).poll_write(cx, buf),
+            Self::Tls(s) => Pin::new(s.as_mut()).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        match self.get_mut() {
+            Self::Plain(s) => Pin::new(s).poll_write_vectored(cx, bufs),
+            Self::Tls(s) => Pin::new(s.as_mut()).poll_write_vectored(cx, bufs),
+        }
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        match self {
+            Self::Plain(s) => s.is_write_vectored(),
+            Self::Tls(s) => s.is_write_vectored(),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Plain(s) => Pin::new(s).poll_flush(cx),
+            Self::Tls(s) => Pin::new(s.as_mut()).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Plain(s) => Pin::new(s).poll_shutdown(cx),
+            Self::Tls(s) => Pin::new(s.as_mut()).poll_shutdown(cx),
+        }
+    }
+}
+
+/// Strom, der gelesene (entschlüsselte) Bytes an [`ConnState`] meldet (Kopfbeginn,
+/// HTTP/2-Erkennung).
 struct TrackedIo {
-    inner: TcpStream,
+    inner: Stream,
     state: Arc<ConnState>,
     proto: Proto,
 }
@@ -817,6 +936,10 @@ mod tests {
 
     impl Server {
         async fn start(l: HttpLimits, max: usize) -> Self {
+            Self::start_tls(l, max, None).await
+        }
+
+        async fn start_tls(l: HttpLimits, max: usize, tls: Option<TlsAcceptor>) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
             let metrics = Arc::new(ListenerMetrics::default());
@@ -828,6 +951,7 @@ mod tests {
                 Arc::new(l),
                 Arc::clone(&metrics),
                 rx,
+                tls,
             ));
             Self {
                 addr,
@@ -1106,5 +1230,118 @@ mod tests {
         let mut out = String::new();
         m.render_prometheus(&mut out, false);
         assert!(!out.contains("control"));
+    }
+
+    // --- TLS am Listener (AIGW-148) ------------------------------------------------------
+
+    use aigw_core::tls::{KeyExchange, ListenerTls};
+    use rustls::pki_types::CertificateDer;
+    use rustls::pki_types::pem::PemObject as _;
+
+    /// Listener mit TLS und Schlüsselaustausch `kx`.
+    async fn tls_server(kx: KeyExchange, tag: &str) -> Server {
+        let dir = std::env::temp_dir().join(format!("aigw-serve-tls-{}-{tag}", std::process::id()));
+        let (c, k) = crate::tls_listener::tests::write_pair(&dir);
+        let cfg = ListenerTls {
+            cert_file: Some(c),
+            key_file: Some(k),
+        };
+        let acceptor = crate::tls_listener::acceptor("server.data.tls", &cfg, kx)
+            .unwrap()
+            .unwrap();
+        Server::start_tls(limits(2000, 0, 0, 10_000), 0, Some(acceptor.0)).await
+    }
+
+    /// rustls-Client mit Schlüsselaustausch `kx`, vertraut der Test-CA.
+    fn tls_client(kx: KeyExchange) -> tokio_rustls::TlsConnector {
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_slice(crate::tls_listener::tests::CA.as_bytes()).unwrap())
+            .unwrap();
+        let mut cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
+            aigw_outbound::crypto_provider(kx),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
+        tokio_rustls::TlsConnector::from(Arc::new(cfg))
+    }
+
+    /// Handshake + `GET /`; liefert die ausgehandelte Gruppe (bzw. den Fehler).
+    async fn tls_get(addr: std::net::SocketAddr, kx: KeyExchange) -> Result<&'static str, String> {
+        let tcp = TcpStream::connect(addr).await.unwrap();
+        let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        let mut s = tls_client(kx)
+            .connect(name, tcp)
+            .await
+            .map_err(|e| e.to_string())?;
+        let group = aigw_outbound::negotiated_group(s.get_ref().1).unwrap_or("none");
+        s.write_all(b"GET / HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut out = Vec::new();
+        let _ = tokio::time::timeout(D::from_secs(5), s.read_to_end(&mut out)).await;
+        let text = String::from_utf8_lossy(&out);
+        assert!(
+            text.starts_with("HTTP/1.1 200") && text.ends_with("ok"),
+            "{text}"
+        );
+        Ok(group)
+    }
+
+    #[tokio::test]
+    async fn tls_listener_negotiates_configured_group() {
+        use KeyExchange::{Classic, HybridOnly, HybridPreferred};
+        let only = tls_server(HybridOnly, "only").await;
+        let before = aigw_core::tls::handshake_counts(Direction::Inbound);
+        assert_eq!(
+            tls_get(only.addr, HybridPreferred).await.unwrap(),
+            "X25519MLKEM768"
+        );
+        assert_eq!(
+            tls_get(only.addr, HybridOnly).await.unwrap(),
+            "X25519MLKEM768"
+        );
+        // Client ohne ML-KEM: Handshake scheitert, wird gezählt.
+        assert!(tls_get(only.addr, Classic).await.is_err());
+        eventually(|| aigw_core::tls::handshake_counts(Direction::Inbound).failed > before.failed)
+            .await;
+        let after = aigw_core::tls::handshake_counts(Direction::Inbound);
+        assert!(after.post_quantum >= before.post_quantum + 2);
+        // Klartext an einen TLS-Listener: kein HTTP.
+        let mut plain = TcpStream::connect(only.addr).await.unwrap();
+        plain
+            .write_all(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n")
+            .await
+            .unwrap();
+        let (text, _) = read_until_closed(&mut plain, D::from_secs(5)).await;
+        assert!(!text.contains("200"), "{text}");
+        only.shutdown().await;
+
+        let classic = tls_server(Classic, "classic").await;
+        assert_eq!(
+            tls_get(classic.addr, HybridPreferred).await.unwrap(),
+            "X25519"
+        );
+        assert_eq!(tls_get(classic.addr, Classic).await.unwrap(), "X25519");
+        assert!(tls_get(classic.addr, HybridOnly).await.is_err());
+        classic.shutdown().await;
+
+        let preferred = tls_server(HybridPreferred, "preferred").await;
+        assert_eq!(
+            tls_get(preferred.addr, HybridPreferred).await.unwrap(),
+            "X25519MLKEM768"
+        );
+        assert_eq!(tls_get(preferred.addr, Classic).await.unwrap(), "X25519");
+        preferred.shutdown().await;
+        let mut prom = String::new();
+        aigw_core::tls::render_prometheus(&mut prom);
+        assert!(
+            prom.contains(
+                "aigw_tls_handshakes_total{direction=\"inbound\",group=\"X25519MLKEM768\"}"
+            )
+        );
     }
 }
