@@ -7,6 +7,8 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+## [0.10.0] – 2026-12-10
+
 ### Hinzugefügt
 
 - **MCP-Upstream-Anmeldung als Agent mit Microsoft Entra Agent ID** (AIGW-157, Stufe 5 aus
@@ -788,7 +790,8 @@ Vorabständen):
 
 - GitOps-Manifeste: höchstens 1 024 YAML-Dokumente je Datei.
 
-[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.10.0
 [0.9.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.9.0
 [0.8.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.8.0
 [0.7.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.7.0

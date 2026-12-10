@@ -42,7 +42,7 @@ dependencies = [
 
 [[package]]
 name = "aigw"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-admin",
  "aigw-billing",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-admin"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-billing",
  "aigw-core",
@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-billing"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-core",
  "aigw-outbound",
@@ -137,7 +137,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-cache"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-core",
  "aigw-store",
@@ -156,7 +156,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-sigstore",
  "arc-swap",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-counters"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-core",
  "aigw-store",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-egress"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-core",
  "aigw-outbound",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-jwt"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-core",
  "aigw-outbound",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-mcp"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-core",
  "aigw-oauth",
@@ -252,7 +252,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-oauth"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-core",
  "aigw-outbound",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-observe"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-core",
  "aigw-outbound",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-outbound"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-core",
  "axum",
@@ -319,14 +319,14 @@ dependencies = [
 
 [[package]]
 name = "aigw-pii"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "divan",
 ]
 
 [[package]]
 name = "aigw-plugins"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aho-corasick",
  "aigw-core",
@@ -351,7 +351,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-providers"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-core",
  "aigw-oauth",
@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-proxy"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-billing",
  "aigw-cache",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-sigstore"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -426,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-store"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-billing",
  "aigw-core",
@@ -451,7 +451,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-tokenizer"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
@@ -464,7 +464,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-wasm"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-core",
  "aigw-plugins",
@@ -481,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "aigw-webhook"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aigw-core",
  "aigw-outbound",
