@@ -267,7 +267,9 @@ Gateway meldet diese Fähigkeiten nicht an); `ping` wird beantwortet.
   `aigw_mcp_call_duration_seconds{server,tool,status}` (Summe/Anzahl). Höchstens 2000 Serien,
   danach `tool="other"`. Zusätzlich erscheinen Tool-Aufrufe in `aigw_requests_total` mit
   `ingress="mcp"`.
-- **Traces:** Wurzel-Span `mcp tools/call <server>__<tool>`; der Upstream erhält `traceparent`.
+- **Traces:** Wurzel-Span `tools/call <server>__<tool>` (Art SERVER, MCP-Semconv) und je Aufruf beim
+  Upstream ein Client-Span; der Upstream erhält `traceparent`/`tracestate` als Header und in
+  `params._meta` (AIGW-149, [22-opentelemetry.md](22-opentelemetry.md)).
 - **Plugins:** Die Plugin-Kette (AIGW-36) arbeitet auf der Chat-IR und greift bei MCP noch
   nicht; Tool-Argumente/-Ergebnisse durch Plugins (z. B. PII) ist ein offener Punkt.
 

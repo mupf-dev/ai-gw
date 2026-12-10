@@ -39,11 +39,13 @@ use tracing::{Event, Metadata, Subscriber};
 use tracing_subscriber::layer::{Context, Filter, Layer, SubscriberExt as _};
 use tracing_subscriber::registry::{LookupSpan, Registry};
 
+use super::content::{CONTENT_KEYS, STRUCTURED_KEYS, content_attr, structured};
 use super::http::{OtlpClient, OtlpConfigError, Signal};
 use super::proto::{
     AnyValue, EventData, KeyValue, Origin, SpanData, SpanKind, StatusCode, encode_traces,
 };
 use super::{OtlpMetrics, origin};
+use crate::mask::{PayloadMasker, PiiMasker};
 
 /// Unix-Nanosekunden jetzt.
 pub(crate) fn now_unix_nano() -> u64 {
@@ -155,12 +157,14 @@ fn parse_run_id(s: &str) -> Option<aigw_core::resource::Id> {
 }
 
 /// Kontext eines Spans (auch nicht gesampelter) in den Extensions der Registry.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct SpanCtx {
     trace_id: [u8; 16],
     span_id: [u8; 8],
     sampled: bool,
     propagate: bool,
+    /// Eingehender W3C-`tracestate` (unverändert weitergegeben, AIGW-149).
+    tracestate: Option<Arc<str>>,
 }
 
 impl SpanCtx {
@@ -182,10 +186,15 @@ struct Fields {
     status: Option<StatusCode>,
     status_message: Option<String>,
     traceparent: Option<String>,
+    tracestate: Option<String>,
     run_id: Option<String>,
     run_root: bool,
     message: Option<String>,
     attrs: Vec<KeyValue>,
+    /// `otel.content`: `full` = Inhalte unmaskiert, sonst maskiert (AIGW-149).
+    content_full: bool,
+    /// Inhalts-Attribute als JSON-Text (Umwandlung/Maskierung im Export-Task).
+    content: Vec<(String, String)>,
 }
 
 impl Fields {
@@ -213,8 +222,17 @@ impl Visit for Fields {
             }
             "otel.status_message" => self.status_message = Some(value.to_owned()),
             "otel.traceparent" => self.traceparent = Some(value.to_owned()),
+            "otel.tracestate" => self.tracestate = Some(value.to_owned()),
+            "otel.content" => self.content_full = value == "full",
             "otel.run_id" => self.run_id = Some(value.to_owned()),
             "message" => self.message = Some(value.to_owned()),
+            name if CONTENT_KEYS.contains(&name) => {
+                match self.content.iter_mut().find(|(k, _)| k == name) {
+                    Some(kv) => value.clone_into(&mut kv.1),
+                    None => self.content.push((name.to_owned(), value.to_owned())),
+                }
+            }
+            name if STRUCTURED_KEYS.contains(&name) => self.set(name, structured(value)),
             name => self.set(name, AnyValue::Str(value.to_owned())),
         }
     }
@@ -441,6 +459,9 @@ impl TraceActivator {
             .map_err(|_| OtlpConfigError::Endpoint("Tracing ist bereits aktiviert".into()))?;
         // Für `aigw_core::observe::current_traceparent` (Upstream-Header).
         aigw_core::observe::set_traceparent_source(current_traceparent);
+        aigw_core::observe::set_tracestate_source(current_tracestate);
+        // Inhaltsaufzeichnung (Opt-in, E50); je Anfrage begrenzt durch den Payload-Modus.
+        aigw_core::observe::set_trace_content(cfg.trace_content());
         // Trace-ID im Request-Log (F100).
         aigw_core::observe::set_trace_id_source(current_trace_id);
         tracing::callsite::rebuild_interest_cache();
@@ -484,6 +505,27 @@ fn current_traceparent() -> Option<String> {
         .flatten()
 }
 
+/// `tracestate` des aktuellen Spans (Quelle für `aigw_core::observe::current_tracestate`).
+fn current_tracestate() -> Option<String> {
+    tracing::Span::current()
+        .with_subscriber(|(id, dispatch)| {
+            let registry = dispatch.downcast_ref::<Registry>()?;
+            let span = registry.span(id)?;
+            let ext = span.extensions();
+            let ctx = ext.get::<SpanCtx>()?;
+            ctx.propagate
+                .then(|| ctx.tracestate.as_deref().map(str::to_owned))
+                .flatten()
+        })
+        .flatten()
+}
+
+/// Gültiger W3C-`tracestate` (höchstens 512 Zeichen, druckbares ASCII ohne Steuerzeichen).
+fn valid_tracestate(s: &str) -> bool {
+    let s = s.trim_matches(' ');
+    !s.is_empty() && s.len() <= 512 && s.bytes().all(|b| (0x20..0x7f).contains(&b))
+}
+
 impl<S> Layer<S> for OtelLayer
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
@@ -497,10 +539,11 @@ where
         };
         let parent = span
             .parent()
-            .and_then(|p| p.extensions().get::<SpanCtx>().copied());
+            .and_then(|p| p.extensions().get::<SpanCtx>().cloned());
+        let mut tracestate = parent.as_ref().and_then(|p| p.tracestate.clone());
         let mut fields = Fields::default();
         let mut own_span_id = None;
-        let (trace_id, parent_span_id, sampled) = match parent {
+        let (trace_id, parent_span_id, sampled) = match &parent {
             Some(p) => {
                 if p.sampled {
                     attrs.record(&mut fields);
@@ -543,6 +586,12 @@ where
                             } else {
                                 tracer.sample(&tp.trace_id)
                             };
+                            // `tracestate` gehört zum übernommenen Kontext (W3C).
+                            tracestate = fields
+                                .tracestate
+                                .take()
+                                .filter(|t| valid_tracestate(t))
+                                .map(|t| Arc::from(t.trim_matches(' ')));
                             (tp.trace_id, Some(tp.parent_id), sampled)
                         }
                         None => {
@@ -559,6 +608,7 @@ where
             span_id: own_span_id.unwrap_or_else(new_span_id),
             sampled,
             propagate: tracer.propagate,
+            tracestate,
         });
         if sampled {
             ext.insert(Building {
@@ -608,7 +658,7 @@ where
         let Some(b) = ext.remove::<Building>() else {
             return;
         };
-        let Some(sc) = ext.get_mut::<SpanCtx>().map(|c| *c) else {
+        let Some(sc) = ext.get_mut::<SpanCtx>().map(|c| c.clone()) else {
             return;
         };
         let f = b.fields;
@@ -624,6 +674,8 @@ where
             events: b.events,
             status: f.status.unwrap_or_default(),
             status_message: f.status_message.unwrap_or_default(),
+            content: f.content,
+            content_full: f.content_full,
         };
         if tracer.tx.try_send(data).is_err() {
             tracer.metrics.spans_dropped.fetch_add(1, Ordering::Relaxed);
@@ -631,9 +683,26 @@ where
     }
 }
 
+/// Wandelt die Inhalts-Attribute um (Maskierung im Modus `masked`, AIGW-149).
+fn materialize_content(spans: &mut [SpanData], masker: &dyn PayloadMasker) {
+    for s in spans {
+        let full = s.content_full;
+        for (k, json) in std::mem::take(&mut s.content) {
+            s.attributes
+                .push(content_attr(&k, &json, (!full).then_some(masker)));
+        }
+    }
+}
+
 async fn export(client: &OtlpClient, origin: &Origin, buf: &mut Vec<SpanData>, m: &OtlpMetrics) {
     if buf.is_empty() {
         return;
+    }
+    if buf.iter().any(|s| !s.content.is_empty()) {
+        thread_local! {
+            static MASKER: PiiMasker = PiiMasker::new();
+        }
+        MASKER.with(|masker| materialize_content(buf, masker));
     }
     let body = encode_traces(origin, buf);
     let n = buf.len() as u64;
@@ -725,7 +794,11 @@ mod tests {
             span_id: [1, 2, 3, 4, 5, 6, 7, 8],
             sampled: false,
             propagate: true,
+            tracestate: None,
         };
+        assert!(valid_tracestate("rojo=00f067aa0ba902b7,congo=t61rcWkgMzE"));
+        assert!(!valid_tracestate("a=b\n"));
+        assert!(!valid_tracestate(&"x".repeat(513)));
         assert_eq!(
             ctx.traceparent(),
             "00-4bf92f3577b34da6a3ce929d0e0e4736-0102030405060708-00"

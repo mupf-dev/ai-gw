@@ -2514,7 +2514,7 @@ impl Default for MetricsConfig {
 /// OpenTelemetry-Export über OTLP/HTTP mit Protobuf (AIGW-45).
 ///
 /// `endpoint` ist die Basis-URL des Collectors (wie `OTEL_EXPORTER_OTLP_ENDPOINT`); die Pfade
-/// `/v1/traces` und `/v1/logs` werden angehängt. Leer = kein Export.
+/// `/v1/traces`, `/v1/logs` und `/v1/metrics` werden angehängt. Leer = kein Export.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OtlpConfig {
@@ -2532,6 +2532,12 @@ pub struct OtlpConfig {
     pub logs: OtlpLogsConfig,
     /// Wiederholung bei `429`/`502`/`503`/`504` und Verbindungsfehlern (F102).
     pub retry: OtlpRetryConfig,
+    /// GenAI- und MCP-Metriken als OTLP-Metriken (AIGW-149, zusätzlich zu Prometheus).
+    pub metrics: OtlpMetricsConfig,
+    /// Inhaltsaufzeichnung (Prompts, Antworten, Tool-Argumente und -Ergebnisse) in Traces und
+    /// Logs (AIGW-149, E50): nur per Opt-in, höchstens so weit, wie der Payload-Modus der
+    /// Anfrage (`observe.payload` bzw. `payloadMode`) Inhalte zulässt.
+    pub content: OtlpContent,
 }
 
 impl Default for OtlpConfig {
@@ -2544,6 +2550,8 @@ impl Default for OtlpConfig {
             traces: OtlpTracesConfig::default(),
             logs: OtlpLogsConfig::default(),
             retry: OtlpRetryConfig::default(),
+            metrics: OtlpMetricsConfig::default(),
+            content: OtlpContent::Off,
         }
     }
 }
@@ -2585,6 +2593,8 @@ impl fmt::Debug for OtlpConfig {
             .field("traces", &self.traces)
             .field("logs", &self.logs)
             .field("retry", &self.retry)
+            .field("metrics", &self.metrics)
+            .field("content", &self.content)
             .finish()
     }
 }
@@ -2604,6 +2614,87 @@ impl OtlpConfig {
     pub fn logs_active(&self) -> bool {
         self.has_endpoint() && self.logs.enabled
     }
+
+    /// GenAI-/MCP-Metriken werden als OTLP-Metriken exportiert (AIGW-149).
+    pub fn metrics_active(&self) -> bool {
+        self.has_endpoint() && self.metrics.enabled
+    }
+
+    /// Inhaltsaufzeichnung in Spans (`gen_ai.input.messages` …).
+    pub fn trace_content(&self) -> OtlpContent {
+        self.content
+    }
+
+    /// Inhaltsaufzeichnung im Body der OTLP-Logs: `content`, mindestens aber `full` (= Payload
+    /// wie im Request-Log gespeichert) mit dem älteren Schalter `logs.include_payload`.
+    pub fn log_content(&self) -> OtlpContent {
+        if self.logs.include_payload {
+            OtlpContent::Full
+        } else {
+            self.content
+        }
+    }
+}
+
+/// Inhaltsaufzeichnung in OpenTelemetry (AIGW-149, E50). Wirksam je Anfrage ist höchstens der
+/// Payload-Modus der Anfrage: `off`/`metadata` → nichts, `masked` → maskiert, `full` → wie
+/// konfiguriert.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OtlpContent {
+    /// Keine Inhalte (Standard).
+    #[default]
+    Off,
+    /// Inhalte maskiert (PII-Engine wie beim Payload-Logging, `masked`).
+    Masked,
+    /// Inhalte unmaskiert – enthält personenbezogene Daten und Geheimnisse aus Prompts.
+    Full,
+}
+
+impl OtlpContent {
+    /// Bezeichner wie in der Konfiguration.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Masked => "masked",
+            Self::Full => "full",
+        }
+    }
+
+    /// Wirksame Stufe für eine Anfrage mit Payload-Modus `payload` (das Strengere gewinnt).
+    pub fn cap(self, payload: PayloadMode) -> Self {
+        let max = match payload {
+            PayloadMode::Off | PayloadMode::Metadata => Self::Off,
+            PayloadMode::Masked => Self::Masked,
+            PayloadMode::Full => Self::Full,
+        };
+        self.min(max)
+    }
+}
+
+/// GenAI- und MCP-Metriken als OTLP-Metriken (AIGW-149): `gen_ai.server.*`,
+/// `gen_ai.client.inference.*`, `gen_ai.client.embeddings.*`, `mcp.server.operation.duration`
+/// nach den GenAI-Semantic-Conventions; kumulativ, periodisch an `{endpoint}/v1/metrics`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OtlpMetricsConfig {
+    /// Export aktiv (Standard: aus; Prometheus `/metrics` bleibt unabhängig davon).
+    pub enabled: bool,
+    /// Export-Intervall (Millisekunden).
+    pub interval_ms: u64,
+    /// Höchstzahl Attributkombinationen je Metrik; darüber landen Messwerte in einer
+    /// Sammelreihe mit `otel.metric.overflow = true`.
+    pub max_series: usize,
+}
+
+impl Default for OtlpMetricsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_ms: 60_000,
+            max_series: 2000,
+        }
+    }
 }
 
 /// Traces (Spans je Anfrage mit GenAI-Semantic-Conventions).
@@ -2619,7 +2710,9 @@ pub struct OtlpTracesConfig {
     pub parent_based: bool,
     /// Eingehenden W3C-`traceparent` übernehmen (sonst beginnt jede Anfrage einen neuen Trace).
     pub accept_traceparent: bool,
-    /// `traceparent` an den Upstream weitergeben.
+    /// `traceparent` (und einen eingehenden `tracestate`) an Upstreams weitergeben: an Anbieter
+    /// je nach Art bzw. `propagateTraceContext` (F98), an MCP-Upstreams als HTTP-Header und in
+    /// `params._meta` (AIGW-149).
     pub propagate: bool,
     /// Ein Trace je Agentenlauf (AIGW-139): Anfragen mit gültiger Laufkennung (`x-aigw-run`)
     /// gehören zum Trace mit der Trace-ID = `run_id` (32 Hex-Zeichen) unter dem Lauf-Span;
@@ -2655,7 +2748,8 @@ impl Default for OtlpTracesConfig {
 pub struct OtlpLogsConfig {
     /// Export aktiv (Standard: aus).
     pub enabled: bool,
-    /// Payload (sofern geloggt, also bereits maskiert) als Body mitsenden.
+    /// Veraltet (AIGW-149): wie `observe.otlp.content: full`, aber nur für Logs – der Payload
+    /// geht so mit, wie ihn das Request-Log speichert (Payload-Modus `masked` bzw. `full`).
     pub include_payload: bool,
 }
 

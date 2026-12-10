@@ -149,7 +149,7 @@ impl Runtime {
             events,
             budget_sync,
             audit_retention: crate::cli_audit::spawn_retention(&store, &config.audit),
-            observer: observe.log.observer(),
+            observer: observe.observer(),
             observe_metrics: Arc::clone(observe.log.metrics()),
             observe,
             store,

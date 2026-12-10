@@ -78,16 +78,98 @@ observe:
       propagate: true                        # traceparent an Anbieter weitergeben
     logs:
       enabled: false                         # Request-Log zusätzlich als OTLP-Logs
-      include_payload: false
+    metrics:
+      enabled: false                         # GenAI-/MCP-Metriken als OTLP (/v1/metrics)
+      interval_ms: 60000
+    content: "off"                           # off | masked | full – Prompts/Antworten (PII!)
 ```
 
 - Spans je Anfrage mit GenAI-Semantic-Conventions (Wurzel, Auth, Plugins, Routing, je
-  Upstream-Versuch); Export gebündelt und mit Wiederholung (`observe.otlp.retry`).
+  Upstream-Versuch; MCP: `tools/call <server>__<tool>` und Client-Span je Upstream-Aufruf);
+  Export gebündelt und mit Wiederholung (`observe.otlp.retry`). Details:
+  [Konzept 22](../konzept/22-opentelemetry.md).
+- **Metriken** (`observe.otlp.metrics.enabled`): `gen_ai.server.request.duration`,
+  `gen_ai.server.time_to_first_token`, `gen_ai.server.time_per_output_token`,
+  `gen_ai.client.inference.*` (Dauer, TTFT, Token je Operation, Token-Zähler),
+  `gen_ai.client.embeddings.*`, `mcp.server.operation.duration` – kumulativ, Prometheus bleibt
+  unabhängig davon.
+- **Kontext:** eingehender `traceparent`/`tracestate` wird übernommen und an Anbieter (nur
+  freigegebene, F98) sowie MCP-Upstreams (Header und `params._meta`) weitergegeben;
+  `traces.propagate: false` schaltet das ab.
+- **Inhalte** (`observe.otlp.content`): nur mit Rechtsgrundlage einschalten. Wirksam höchstens
+  im Rahmen des Payload-Modus der Anfrage (`observe.payload`, `payloadMode`/`payloadModeMax`);
+  `masked` maskiert mit der PII-Engine, erkennt aber keine Namen o. Ä. in Freitext.
+  `logs.include_payload` ist veraltet (= `full` nur für Logs).
 - Ein nicht erreichbarer Collector beeinträchtigt den Hot Path nicht (Puffer, verworfene
   Batches zählen in den Export-Fehlermetriken).
 - Docker Compose: Profil `otel` in [deploy/compose/](../../deploy/compose/docker-compose.yaml).
 - Link vom Log-Explorer der Admin-UI ins Tracing-System: `admin.ui.trace_url`
   (`{traceId}` wird ersetzt).
+
+### 3.1 Beispiel: Collector mit Jaeger bzw. Grafana (Tempo, Prometheus)
+
+SymphonAI sendet OTLP/HTTP an den Collector; der verteilt Traces, Metriken und Logs. Fehler und
+langsame Anfragen bleiben vollständig erhalten, der Rest wird im Collector heruntergesampelt
+(Tail-Sampling – das Gateway selbst sampelt nur am Kopf, `sampling_ratio`):
+
+```yaml
+# otel-collector.yaml
+receivers:
+  otlp:
+    protocols:
+      http: {endpoint: 0.0.0.0:4318}
+processors:
+  batch: {}
+  tail_sampling:
+    decision_wait: 10s
+    policies:
+      - {name: fehler, type: status_code, status_code: {status_codes: [ERROR]}}
+      - {name: langsam, type: latency, latency: {threshold_ms: 5000}}
+      - {name: rest, type: probabilistic, probabilistic: {sampling_percentage: 10}}
+  # Inhalte nur im Collector entfernen, falls SymphonAI mit content: full läuft, ein Backend
+  # sie aber nicht sehen soll:
+  attributes/no-content:
+    actions:
+      - {key: gen_ai.input.messages, action: delete}
+      - {key: gen_ai.output.messages, action: delete}
+      - {key: gen_ai.tool.call.arguments, action: delete}
+      - {key: gen_ai.tool.call.result, action: delete}
+exporters:
+  otlp/jaeger:   {endpoint: jaeger:4317, tls: {insecure: true}}         # Jaeger ≥ 1.35 nimmt OTLP an
+  otlphttp/tempo: {endpoint: http://tempo:4318}                          # Grafana Tempo
+  prometheusremotewrite: {endpoint: http://prometheus:9090/api/v1/write} # Prometheus/Mimir
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [tail_sampling, batch]
+      exporters: [otlp/jaeger, otlphttp/tempo]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [prometheusremotewrite]
+```
+
+```yaml
+# aigw.yaml
+observe:
+  otlp:
+    endpoint: http://otel-collector:4318
+    traces: {enabled: true, sampling_ratio: 1.0}
+    metrics: {enabled: true, interval_ms: 15000}
+```
+
+- **Jaeger:** Suche nach Service `aigw`, Operation `chat <modell>` bzw. `tools/call <server>__<tool>`;
+  Tags `gen_ai.request.model`, `gen_ai.provider.name`, `aigw.run_id`, `error.type`.
+- **Grafana:** Tempo als Datenquelle (TraceQL z. B.
+  `{span.gen_ai.operation.name="chat" && span.gen_ai.provider.name="openai" && duration > 5s}`),
+  Metriken aus Prometheus, z. B. P95 der Anfragedauer je Modell:
+  `histogram_quantile(0.95, sum by (le, gen_ai_request_model) (rate(gen_ai_server_request_duration_seconds_bucket[5m])))`
+  (Namen nach der Umsetzung im `prometheusremotewrite`-Exporter: Punkte → Unterstriche, Einheit
+  als Suffix) und Tokens je Anbieter:
+  `sum by (gen_ai_provider_name) (rate(gen_ai_client_inference_usage_input_tokens_total[5m]))`.
+- Der Link aus dem Log-Explorer (`admin.ui.trace_url`) zeigt auf Jaeger
+  (`http://jaeger:16686/trace/{traceId}`) bzw. Grafana Explore.
 
 ## 4. Logs
 

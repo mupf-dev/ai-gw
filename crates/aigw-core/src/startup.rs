@@ -94,6 +94,11 @@ pub const OVERRIDABLE: &[&str] = &[
     "observe.otlp.retry.max_backoff_ms",
     "server.roles",
     "tls.key_exchange",
+    // AIGW-149: OTLP-Metriken und Inhaltsaufzeichnung.
+    "observe.otlp.metrics.enabled",
+    "observe.otlp.metrics.interval_ms",
+    "observe.otlp.metrics.max_series",
+    "observe.otlp.content",
 ];
 
 /// Texte, Listen und Maps, die unredigiert gezeigt werden (Positivliste; `*` = ein Segment).
@@ -371,6 +376,12 @@ pub fn validate_overridable(c: &Config) -> std::result::Result<(), String> {
         return Err(
             "observe.otlp.traces: queue_capacity, batch_size und flush_interval_ms > 0".into(),
         );
+    }
+    if !(1000..=3_600_000).contains(&o.metrics.interval_ms) {
+        return Err("observe.otlp.metrics.interval_ms: 1000–3600000".into());
+    }
+    if o.metrics.max_series == 0 || o.metrics.max_series > 100_000 {
+        return Err("observe.otlp.metrics.max_series: 1–100000".into());
     }
     if c.egress.enabled
         && (c.egress.listen == c.server.data.listen || c.egress.listen == c.server.control.listen)
@@ -1214,5 +1225,54 @@ mcp:
             redact("tls.key_exchange", &json!("classic")).0,
             json!("classic")
         );
+    }
+
+    /// AIGW-149: OTLP-Metriken und Inhaltsaufzeichnung als Startup-Overrides.
+    #[test]
+    fn otlp_metrics_and_content_overrides() {
+        use crate::config::OtlpContent;
+        let base = Config::default();
+        let cfg = apply_overrides(
+            &base,
+            &BTreeMap::from([
+                ("observe.otlp.content".to_owned(), json!("masked")),
+                ("observe.otlp.metrics.enabled".to_owned(), json!(true)),
+                ("observe.otlp.metrics.interval_ms".to_owned(), json!(15_000)),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(cfg.observe.otlp.content, OtlpContent::Masked);
+        assert!(cfg.observe.otlp.metrics.enabled);
+        assert_eq!(cfg.observe.otlp.metrics.interval_ms, 15_000);
+        for (p, v) in [
+            ("observe.otlp.content", json!("alles")),
+            ("observe.otlp.metrics.interval_ms", json!(10)),
+            ("observe.otlp.metrics.max_series", json!(0)),
+        ] {
+            let err = apply_overrides(&base, &BTreeMap::from([(p.to_owned(), v)])).unwrap_err();
+            assert!(err.contains("observe.otlp") || err.contains("Typfehler"), "{err}");
+        }
+        // Inhaltsstufe: das Strengere aus content und Payload-Modus.
+        use crate::observe::PayloadMode;
+        assert_eq!(OtlpContent::Full.cap(PayloadMode::Masked), OtlpContent::Masked);
+        assert_eq!(OtlpContent::Masked.cap(PayloadMode::Full), OtlpContent::Masked);
+        assert_eq!(OtlpContent::Full.cap(PayloadMode::Metadata), OtlpContent::Off);
+        let mut c = base.observe.otlp.clone();
+        c.logs.include_payload = true;
+        assert_eq!(c.log_content(), OtlpContent::Full);
+        assert_eq!(c.trace_content(), OtlpContent::Off);
+        let fields = effective_fields(
+            &base,
+            &ConfigSources::default(),
+            &StartupReport::default(),
+            &BTreeMap::new(),
+        );
+        let f = fields
+            .iter()
+            .find(|f| f.path == "observe.otlp.content")
+            .unwrap();
+        assert_eq!(f.value, json!("off"));
+        assert!(!f.redacted);
+        assert!(f.overridable);
     }
 }

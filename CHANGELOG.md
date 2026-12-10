@@ -36,12 +36,37 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 - **Sichtbarkeit:** Metriken `aigw_tls_handshakes_total{direction,group}` und
   `aigw_tls_handshake_failures_total`, Log-Feld `tls_group` (debug), Admin-API
   `GET /admin/api/v1/tls` und Karte „TLS & Post-Quanten“ unter Einstellungen.
-
-### Geändert
-
 - Ausgehende TLS-Verbindungen bieten `X25519MLKEM768` jetzt **zuerst** an (bisher stand es ohne
   das rustls-Feature `prefer-post-quantum` hinten, der Handshake lief damit klassisch über
   `X25519`). Bei Middleboxes, die große ClientHellos verwerfen: `tls.key_exchange: classic`.
+- **OpenTelemetry nach den GenAI-Semantic-Conventions v0.1.0** (AIGW-149, Konzept 22, E50):
+  Wurzel-Span mit `gen_ai.request.{stream,temperature,top_p,top_k,frequency_penalty,presence_penalty,seed,choice.count,stop_sequences}`,
+  `gen_ai.response.{id,finish_reasons}` (strukturiert) und
+  `gen_ai.usage.{cache_read.input_tokens,cache_write.input_tokens,reasoning.output_tokens}`.
+- **MCP-Spans nach MCP-Semconv:** Server-Span `tools/call <server>__<tool>` mit `mcp.method.name`,
+  `mcp.session.id`, `mcp.protocol.version`, `jsonrpc.request.id`, `gen_ai.operation.name =
+  execute_tool`, `gen_ai.tool.name`, `rpc.status_code`; neuer Client-Span je Aufruf beim
+  Upstream-MCP-Server.
+- **Kontextweitergabe:** `tracestate` wird übernommen und mit `traceparent` weitergegeben;
+  MCP-Upstreams erhalten den Kontext zusätzlich in `params._meta` (SEP-414), eingehender Kontext
+  aus `params._meta` wird übernommen.
+- **OTLP-Metriken** (`observe.otlp.metrics.{enabled,interval_ms,max_series}`, Standard aus):
+  `gen_ai.server.*`, `gen_ai.client.inference.*`, `gen_ai.client.embeddings.*`,
+  `mcp.server.operation.duration` an `/v1/metrics`; Prometheus-Zähler
+  `aigw_otlp_metric_exports_total`, `signal="metrics"` in den OTLP-Fehler-/Wiederholungszählern.
+- **Inhaltsaufzeichnung per Opt-in** `observe.otlp.content: off|masked|full`:
+  `gen_ai.input.messages`, `gen_ai.output.messages`, `gen_ai.tool.definitions`,
+  `gen_ai.tool.call.{arguments,result}` als strukturierte Attribute bzw. Log-Body – je Anfrage
+  höchstens im Rahmen des Payload-Modus, `masked` mit der PII-Engine, nie Binärdaten.
+- Admin-UI: `observe.otlp.metrics.*` und `observe.otlp.content` (Auswahl mit PII-Hinweis) als
+  Startup-Overrides.
+- Betriebshandbuch: Beispiel OTel Collector mit Tail-Sampling, Jaeger und Grafana (Tempo,
+  Prometheus); Compose-Collector mit Metrik-Pipeline.
+- `gen_ai.provider.name` für Mistral ist jetzt `mistral` (Semconv v0.1.0); `gen_ai.system`
+  bleibt unverändert (`mistral_ai`).
+- MCP-Wurzel-Span heißt `tools/call <server>__<tool>` (vorher `mcp tools/call …`) und trägt
+  `gen_ai.operation.name = execute_tool` statt `chat`; OTLP-Logs von MCP-Aufrufen ebenso.
+- `observe.otlp.logs.include_payload` ist veraltet (wirkt wie `content: full`, nur für Logs).
 
 ## [0.10.0] – 2026-12-10
 

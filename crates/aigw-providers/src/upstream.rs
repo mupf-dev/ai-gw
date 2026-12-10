@@ -310,6 +310,7 @@ impl Upstream {
             server.port = Empty,
             http.response.status_code = Empty,
             error.type = Empty,
+            gen_ai.request.stream = stream,
             aigw.deployment = info.deployment.as_str(),
             aigw.stream = stream,
         );
@@ -339,6 +340,12 @@ impl Upstream {
             && let Ok(v) = http::HeaderValue::from_str(&tp)
         {
             req.headers_mut().insert("traceparent", v);
+            // AIGW-149: eingehenden `tracestate` unverändert mitgeben (W3C).
+            if let Some(ts) = aigw_core::observe::current_tracestate()
+                .and_then(|t| http::HeaderValue::from_str(&t).ok())
+            {
+                req.headers_mut().insert("tracestate", ts);
+            }
         }
         let span = tracing::Span::current();
         if !span.is_disabled() {

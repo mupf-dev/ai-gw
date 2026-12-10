@@ -123,3 +123,11 @@ Status: **entschieden und umgesetzt** (2026-12-10).
 | # | Thema | Entscheidung |
 |---|---|---|
 | E49 | Post-Quanten-Kryptografie (AIGW-148) | Schlüsselaustausch hybrid `X25519MLKEM768` (RFC 10024, ML-KEM nach FIPS 203) über rustls/aws-lc-rs, Standard `tls.key_exchange: hybrid-preferred` (klassischer Rückfall), wählbar `hybrid-only` (nur TLS 1.3) und `classic`; Startwert mit üblichem Vorrang (Umgebung > YAML > UI-Override > Standard), Steuerebene nur YAML/Umgebung (wie E34). Optional TLS am Listener (`server.*.tls`). Keine eigene Krypto: nur Auswahl und Reihenfolge der rustls-Gruppen. Signaturen (WebPKI, JWT, Sigstore) bleiben klassisch, bis IdPs/CAs/Sigstore ML-DSA anbieten; AES-256-GCM und SHA-256/HMAC bleiben. Sichtbarkeit über Metrik, Log und Admin-UI. Details: [21-post-quanten.md](21-post-quanten.md). |
+
+## OpenTelemetry (AIGW-149, [22-opentelemetry.md](22-opentelemetry.md))
+
+Status: **umgesetzt** (2026-12-10, Entwurf zur Durchsicht).
+
+| # | Thema | Entscheidung |
+|---|---|---|
+| E50 | GenAI-Semconv, OTLP-Metriken, Inhalte | Ausrichtung an den GenAI-Semantic-Conventions v0.1.0 (eigenes Repository `semantic-conventions-genai`); nur dort definierte Attribute und Metriken, `gen_ai.system` bleibt zusätzlich bis zu einem eigenen Breaking Change. Metriken optional als OTLP (`observe.otlp.metrics`, Standard aus) aus dem Request-Log-Ereignis, kumulativ, Kardinalität je Metrik begrenzt; Prometheus bleibt unverändert. Kontext: `traceparent` + `tracestate`, an MCP-Upstreams zusätzlich in `params._meta` (SEP-414), abschaltbar mit `traces.propagate`. **Inhalte nur per Opt-in** (`observe.otlp.content: off\|masked\|full`, Standard `off`) und je Anfrage höchstens im Rahmen des Payload-Modus (`payloadMode`/`payloadModeMax`) – eine Richtlinie für Request-Log und Telemetrie; Maskierung mit der PII-Engine im Export-Task, nie Binärdaten. `logs.include_payload` bleibt als veralteter Schalter (= `full` nur für Logs). |

@@ -663,13 +663,70 @@ pub fn gen_ai_system(provider: ProviderKind) -> &'static str {
 }
 
 /// Wert von `gen_ai.provider.name` (OpenTelemetry GenAI-Semantic-Conventions ab v1.37, löst
-/// `gen_ai.system` ab; beide werden gesetzt, F101). Anbieter ohne festgelegten Wert behalten
-/// ihren Bezeichner.
+/// `gen_ai.system` ab; beide werden gesetzt, F101). Stand GenAI-Semconv v0.1.0 (AIGW-149):
+/// Mistral heißt `mistral`, Ollama `ollama`. Anbieter ohne festgelegten Wert (vLLM,
+/// OpenAI-kompatibel, Mock) behalten ihren Bezeichner.
 pub fn gen_ai_provider_name(provider: ProviderKind) -> &'static str {
     match provider {
         ProviderKind::AzureOpenAi => "azure.ai.openai",
+        ProviderKind::Mistral => "mistral",
         other => gen_ai_system(other),
     }
+}
+
+/// Wert von `gen_ai.response.finish_reasons` (GenAI-Semconv: `stop`, `length`,
+/// `content_filter`, `tool_call`, `error`; sonst der Grund des Anbieters).
+pub fn gen_ai_finish_reason(reason: &crate::ir::StopReason) -> &str {
+    use crate::ir::StopReason;
+    match reason {
+        StopReason::EndTurn | StopReason::StopSequence => "stop",
+        StopReason::MaxTokens => "length",
+        StopReason::ToolUse => "tool_call",
+        StopReason::ContentFilter => "content_filter",
+        StopReason::Refusal => "refusal",
+        StopReason::PauseTurn => "pause_turn",
+        StopReason::Other(s) => s.as_str(),
+    }
+}
+
+/// Quelle des eingehenden `tracestate` für ausgehende Anfragen (gesetzt von `aigw-observe`).
+static TRACESTATE_SOURCE: OnceLock<fn() -> Option<String>> = OnceLock::new();
+
+/// Registriert die Quelle für [`current_tracestate`] (einmal je Prozess; `false`, wenn bereits
+/// gesetzt).
+pub fn set_tracestate_source(source: fn() -> Option<String>) -> bool {
+    TRACESTATE_SOURCE.set(source).is_ok()
+}
+
+/// W3C-`tracestate` zum [`current_traceparent`] (unverändert vom Client übernommen, AIGW-149);
+/// `None` ohne eingehenden `tracestate`, ohne aktiven Span oder ohne Weitergabe.
+pub fn current_tracestate() -> Option<String> {
+    TRACESTATE_SOURCE.get().and_then(|f| f())
+}
+
+/// Inhaltsaufzeichnung in Traces (`observe.otlp.content`, AIGW-149): 0 = aus, 1 = maskiert,
+/// 2 = vollständig. Gesetzt von `aigw-observe` beim Aktivieren der Traces.
+static TRACE_CONTENT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Setzt die Inhaltsaufzeichnung in Traces (prozessweit).
+pub fn set_trace_content(content: crate::config::OtlpContent) {
+    let v = match content {
+        crate::config::OtlpContent::Off => 0,
+        crate::config::OtlpContent::Masked => 1,
+        crate::config::OtlpContent::Full => 2,
+    };
+    TRACE_CONTENT.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Wirksame Inhaltsaufzeichnung in Traces für eine Anfrage mit Payload-Modus `payload` (E50:
+/// nie mehr, als das Request-Log speichern darf).
+pub fn trace_content(payload: PayloadMode) -> crate::config::OtlpContent {
+    let c = match TRACE_CONTENT.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => crate::config::OtlpContent::Off,
+        1 => crate::config::OtlpContent::Masked,
+        _ => crate::config::OtlpContent::Full,
+    };
+    c.cap(payload)
 }
 
 /// Beobachter, der alles verwirft (Standard ohne Request-Log).

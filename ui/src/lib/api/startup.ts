@@ -4,6 +4,7 @@
 // Startkonfiguration (AIGW-145): wirksame Werte mit Herkunft (redigiert) und Startup-Overrides – neustartpflichtige
 // Startwerte, in der UI geändert und beim nächsten Start übernommen. YAML/Umgebung haben Vorrang.
 import { api, unwrap, unwrapVersioned, type Schemas } from './client';
+import { OTLP_CONTENT } from '../startupHints';
 
 type S = Schemas;
 export type EffectiveConfig = S['EffectiveConfig'];
@@ -50,6 +51,7 @@ export const STARTUP_ENUMS: Record<string, string[]> = {
   'egress.sni': ['require', 'match', 'off'],
   'mcp.auth.claims_challenge': ['http-401', 'tool-error'],
   'tls.key_exchange': ['hybrid-preferred', 'hybrid-only', 'classic'],
+  'observe.otlp.content': [...OTLP_CONTENT],
 };
 /** Optionale Texte: leer = nicht gesetzt (`null`, z. B. Ursprung von admin.auth.oidc.redirect_url). */
 export const NULLABLE_STRING = new Set(['mcp.auth.public_base_url']);

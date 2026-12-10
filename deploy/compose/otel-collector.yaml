@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 #
 # Minimaler OpenTelemetry-Collector für docker-compose.yaml (Profil "otel"): nimmt OTLP/HTTP
-# von SymphonAI an und gibt Traces/Logs auf stdout aus. Für den Betrieb den Exporter durch das
+# von SymphonAI an und gibt Traces/Logs/Metriken auf stdout aus. Für den Betrieb den Exporter durch das
 # eigene Backend ersetzen (Tempo, Jaeger, Loki, …).
 receivers:
   otlp:
@@ -21,6 +21,11 @@ service:
       processors: [batch]
       exporters: [debug]
     logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [debug]
+    # OTLP-Metriken (observe.otlp.metrics.enabled, AIGW-149)
+    metrics:
       receivers: [otlp]
       processors: [batch]
       exporters: [debug]

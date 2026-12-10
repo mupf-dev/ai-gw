@@ -758,19 +758,24 @@ async fn tool_call(
         started,
         WireFormat::Mcp,
     );
-    let span = crate::trace::request_span(
+    let span = crate::trace::mcp_span(
         &rid.0,
-        WireFormat::Mcp,
         headers,
+        params.get("_meta"),
         caller.run.as_ref().map(|r| r.id()),
     );
     rec.set_span(span.clone());
     rec.set_key(&caller.auth);
+    rec.set_rpc_id(&id);
     if let Some(r) = &caller.run {
         rec.set_run(r.id());
     }
     rec.set_request_payload(headers, &body);
     drop(body);
+    // AIGW-149: Tool-Argumente nur mit Inhaltsaufzeichnung (E50).
+    if let Some(args) = params.get("arguments") {
+        rec.record_content("gen_ai.tool.call.arguments", || args.to_string());
+    }
 
     let Some(name) = params
         .get("name")
@@ -803,6 +808,7 @@ async fn tool_call(
             let (outcome, status, kind) = outcome_of(&e.error);
             rec.set_mcp(e.server.as_deref().unwrap_or(""), &e.tool, outcome);
             rec.set_mcp_outcome(outcome, status, Some(kind));
+            rec.set_rpc_error(e.error.code, &e.error.message);
             rec.finish(false);
             return json_body(StatusCode::OK, &Message::error(Some(id), e.error));
         }
@@ -1017,6 +1023,7 @@ async fn tool_call(
                     McpOutcome::Ok
                 };
                 rec.set_mcp_outcome(o, 200, None);
+                rec.record_content("gen_ai.tool.call.result", || result.to_string());
                 if rec.captures() {
                     rec.set_response_payload(Bytes::from(
                         serde_json::to_vec(&result).unwrap_or_default(),
@@ -1048,6 +1055,7 @@ async fn tool_call(
                     _ => (McpOutcome::UpstreamError, 502, ErrorKind::BadGateway),
                 };
                 rec.set_mcp_outcome(o, status, Some(kind));
+                rec.set_rpc_error(err.code, &err.message);
                 rec.finish(false);
                 Some(Message::error(Some(id), err))
             }

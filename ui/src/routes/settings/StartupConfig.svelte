@@ -8,6 +8,7 @@
   // Nur globale Admins (auch lesend).
   import { GROUP_LABEL, NULLABLE_BOOL, NULLABLE_STRING, ORIGIN_LABEL, ROLES, STARTUP_ENUMS, startupConfig, type EffectiveField, type OverrideField, type StartupOverridesView } from '../../lib/api/startup';
   import { showValue } from '../../lib/api/runtime';
+  import { startupHint } from '../../lib/startupHints';
   import AsyncState from '../../lib/admin/AsyncState.svelte';
   import { handleError, Loader } from '../../lib/admin/errors.svelte';
   import FormDialog from '../../lib/admin/FormDialog.svelte';
@@ -289,7 +290,7 @@
         {/each}
       </fieldset>
     {:else}
-      <Field label="Wert" class="sm:col-span-2" hint={k === 'list' || k === 'numbers' ? 'Ein Eintrag je Zeile' : k === 'nstring' ? 'Leer = nicht gesetzt (Standard)' : undefined}>
+      <Field label="Wert" class="sm:col-span-2" hint={startupHint(cur.path) ?? (k === 'list' || k === 'numbers' ? 'Ein Eintrag je Zeile' : k === 'nstring' ? 'Leer = nicht gesetzt (Standard)' : undefined)}>
         {#snippet children({ id, describedby })}
           {#if k === 'bool'}
             <Select {id} bind:value={text} items={[{ value: 'true', label: 'an' }, { value: 'false', label: 'aus' }]} {describedby} />

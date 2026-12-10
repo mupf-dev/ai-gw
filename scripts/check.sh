@@ -115,6 +115,9 @@ exporters:
   file/logs:
     path: /out/logs.json
     flush_interval: 100ms
+  file/metrics:
+    path: /out/metrics.json
+    flush_interval: 100ms
 service:
   telemetry:
     logs:
@@ -126,6 +129,9 @@ service:
     logs:
       receivers: [otlp]
       exporters: [file/logs]
+    metrics:
+      receivers: [otlp]
+      exporters: [file/metrics]
 YAML
   trap 'docker rm -f "${PG_NAME:-}" "${REDIS_NAME:-}" "$OTELCOL_NAME" >/dev/null 2>&1 || true; rm -rf "$OTELCOL_DIR"' EXIT
   docker run -d --rm --name "$OTELCOL_NAME" -p 127.0.0.1::4318 \

@@ -8,7 +8,8 @@
 //! dafür mit `AIGW_TEST_OTELCOL=docker` einen `otel/opentelemetry-collector-contrib`-Container
 //! in fester Version. Geprüft wird, was der Collector **dekodiert** hat (OTLP-JSON des
 //! file-Exporters) – unabhängig vom eigenen Protobuf-Encoder: Ressource, Span-Baum
-//! (Trace-/Parent-IDs, Art), GenAI-Attribute, Log-Einträge mit `event_name`.
+//! (Trace-/Parent-IDs, Art), GenAI-Attribute, Log-Einträge mit `event_name`, OTLP-Metriken
+//! (Histogramm und Zähler, AIGW-149; `metrics.json`).
 //!
 //! Single-Thread-Runtime, damit der Test-Subscriber (`set_default`, thread-lokal) auch für die
 //! Server-Tasks gilt.
@@ -37,7 +38,7 @@ use aigw_core::snapshot::DeploymentCtx;
 use aigw_core::types::ProviderKind;
 use aigw_core::wire::WireFormat;
 use aigw_observe::ObserveBuilder;
-use aigw_observe::otel::{OtlpLogExporter, OtlpMetrics, test_subscriber};
+use aigw_observe::otel::{GenAiMetrics, MetricsExporter, OtlpLogExporter, OtlpMetrics, test_subscriber};
 use aigw_providers::{Registry, Upstream, UpstreamClient};
 use aigw_proxy::{ProxyState, StaticRoutes};
 use axum::Router;
@@ -342,4 +343,70 @@ async fn logs_arrive_at_official_collector() {
     assert_eq!(s(&a, "gen_ai.request.model"), "claude");
     assert_eq!(s(&a, "gen_ai.usage.input_tokens"), "100");
     assert_eq!(s(&a, "aigw.latency_ms"), "321");
+}
+
+/// AIGW-149: GenAI-Metriken (Histogramm + Zähler) kommen beim Collector an.
+#[tokio::test]
+async fn metrics_arrive_at_official_collector() {
+    let Some((url, dir)) = collector() else {
+        eprintln!("AIGW_TEST_OTELCOL_URL/AIGW_TEST_OTELCOL_DIR nicht gesetzt – übersprungen");
+        return;
+    };
+    let mut cfg = otlp_cfg(&url);
+    cfg.metrics.enabled = true;
+    cfg.metrics.interval_ms = 100;
+    let counters = Arc::new(OtlpMetrics::default());
+    let genai = Arc::new(GenAiMetrics::new(100));
+    let mut r = RequestRecord::new(new_id().to_string(), WireFormat::OpenAiChat, 200);
+    r.model_alias = Some("otelcol-alias".into());
+    r.provider = Some(ProviderKind::OpenAi);
+    r.provider_model = Some("gpt-x".into());
+    r.duration = Duration::from_millis(1500);
+    r.usage = Usage {
+        input_tokens: 10,
+        output_tokens: 2,
+        ..Usage::default()
+    };
+    r.attempts = vec![aigw_core::observe::Attempt {
+        model_group: None,
+        deployment: "d".into(),
+        deployment_id: None,
+        error: None,
+        upstream_status: Some(200),
+        duration: Duration::from_millis(1400),
+    }];
+    genai.record(&r);
+    let exporter = MetricsExporter::start(&cfg, genai, Arc::clone(&counters)).unwrap();
+    assert!(exporter.shutdown(Duration::from_secs(5)).await);
+
+    let keys = ["resourceMetrics", "scopeMetrics", "metrics"];
+    let find = |items: &[(Value, Value)], name: &str| {
+        items
+            .iter()
+            .rev()
+            .find(|(res, m)| {
+                m["name"] == name && s(&attrs(res), "service.name") == "aigw-otelcol-test"
+            })
+            .map(|(_, m)| m.clone())
+    };
+    let items = wait_for(&dir, "metrics.json", keys, |items| {
+        find(items, "gen_ai.client.inference.usage.input_tokens").is_some()
+    })
+    .await;
+    let h = find(&items, "gen_ai.server.request.duration").expect("Histogramm");
+    assert_eq!(h["unit"], "s");
+    let dp = &h["histogram"]["dataPoints"][0];
+    assert_eq!(dp["count"], "1");
+    assert_eq!(dp["sum"], 1.5);
+    assert_eq!(dp["explicitBounds"].as_array().unwrap().len(), 12);
+    assert_eq!(dp["bucketCounts"].as_array().unwrap().len(), 13);
+    assert_eq!(dp["bucketCounts"][7], "1");
+    let a = attrs(dp);
+    assert_eq!(s(&a, "gen_ai.request.model"), "otelcol-alias");
+    assert_eq!(s(&a, "gen_ai.provider.name"), "openai");
+    assert_eq!(h["histogram"]["aggregationTemporality"], 2);
+    let c = find(&items, "gen_ai.client.inference.usage.input_tokens").expect("Zähler");
+    assert_eq!(c["sum"]["isMonotonic"], true);
+    assert_eq!(c["sum"]["dataPoints"][0]["asInt"], "10");
+    assert_eq!(s(&attrs(&c["sum"]["dataPoints"][0]), "gen_ai.token.modality"), "unknown");
 }

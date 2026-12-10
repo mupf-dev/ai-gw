@@ -72,7 +72,7 @@ Datenbank, Migration 0021):
 | `mcp.auth` (AIGW-160) | `claims_challenge` (Auswahl `http-401`/`tool-error`), `public_base_url` (leer = nicht gesetzt, ohne Zugangsdaten), `state_ttl_secs`, `token_cache_entries`, `refresh_skew_secs`, `max_refresh_per_minute` |
 | `egress` | `enabled`, `listen`, `ports`, `internal`, `allow_private`, `sni`, `max_connections`, `max_tunnels_per_key`, `handshake_timeout_secs`, `connect_timeout_secs`, `idle_timeout_secs`, `max_duration_secs`, `shutdown_grace_secs` |
 | `events` | `queue_capacity`, `concurrency`, `retry_initial_ms`, `retry_max_ms`, `dedup` |
-| `observe.otlp` | `endpoint` (ohne Zugangsdaten), `timeout_ms`, `service_name`, `traces.{enabled,sampling_ratio,parent_based,accept_traceparent,propagate,queue_capacity,batch_size,flush_interval_ms}`, `logs.{enabled,include_payload}`, `retry.*` |
+| `observe.otlp` | `endpoint` (ohne Zugangsdaten), `timeout_ms`, `service_name`, `traces.{enabled,sampling_ratio,parent_based,accept_traceparent,propagate,queue_capacity,batch_size,flush_interval_ms}`, `logs.{enabled,include_payload}`, `retry.*`, `metrics.{enabled,interval_ms,max_series}`, `content` (AIGW-149, mit PII-Hinweis) |
 | `server` | `roles` |
 | `tls` | `key_exchange` (gilt für Datenebene und ausgehende Verbindungen; der Listener der Steuerebene nimmt nur YAML/Umgebung, AIGW-148) |
 

@@ -37,6 +37,7 @@ use hyper::body::Incoming;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{broadcast, oneshot};
+use tracing::Instrument as _;
 
 use crate::auth::{AuthChoice, AuthRuntime, UpstreamAuth};
 use crate::httpc::HttpClient;
@@ -457,6 +458,52 @@ impl SseBody {
     }
 }
 
+/// Schreibt `traceparent`/`tracestate` des aktuellen Spans in `params._meta` (MCP-Semconv,
+/// SEP-414: Schlüssel ohne Präfix). Nur bei aktiver Weitergabe und Objekt-Parametern.
+fn inject_trace_meta(params: Option<Value>) -> Option<Value> {
+    let Some(tp) = aigw_core::observe::current_traceparent() else {
+        return params;
+    };
+    let mut params = params;
+    if let Some(Value::Object(p)) = params.as_mut() {
+        let meta = p
+            .entry("_meta")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        if let Value::Object(m) = meta {
+            m.insert("traceparent".into(), Value::String(tp));
+            match aigw_core::observe::current_tracestate() {
+                Some(ts) => {
+                    m.insert("tracestate".into(), Value::String(ts));
+                }
+                None => {
+                    m.remove("tracestate");
+                }
+            }
+        }
+    }
+    params
+}
+
+/// Fehler am Client-Span: JSON-RPC-Fehler mit Code (`rpc.status_code`), sonst die Art.
+fn record_client_error(span: &tracing::Span, e: &ClientError) {
+    if span.is_disabled() {
+        return;
+    }
+    let kind = match e {
+        ClientError::Rpc(r) => {
+            let code = r.code.to_string();
+            span.record("rpc.status_code", code.as_str())
+                .record("otel.status_message", r.message.as_str());
+            code
+        }
+        ClientError::Timeout => "timeout".to_owned(),
+        ClientError::Status(s, _) => s.to_string(),
+        _ => "_OTHER".to_owned(),
+    };
+    span.record("error.type", kind.as_str())
+        .record("otel.status_code", "error");
+}
+
 // ---------------------------------------------------------------------------------------------
 // Streamable HTTP
 // ---------------------------------------------------------------------------------------------
@@ -510,6 +557,11 @@ impl HttpConn {
             aigw_core::observe::current_traceparent().and_then(|t| HeaderValue::from_str(&t).ok())
         {
             h.insert("traceparent", tp);
+            if let Some(ts) = aigw_core::observe::current_tracestate()
+                .and_then(|t| HeaderValue::from_str(&t).ok())
+            {
+                h.insert("tracestate", ts);
+            }
         }
         Ok((req, generation))
     }
@@ -1214,6 +1266,9 @@ impl Upstream {
         sink: Option<&NoteSink>,
     ) -> Result<Value, ClientError> {
         let id = RequestId::Num(self.next_id.fetch_add(1, Ordering::Relaxed));
+        // AIGW-149: Client-Span nach MCP-Semconv; Kontext in `params._meta` (SEP-414).
+        let span = self.client_span(method, params.as_ref(), &id);
+        let params = span.in_scope(|| inject_trace_meta(params));
         let msg = Message::Request {
             id: id.clone(),
             method: method.to_owned(),
@@ -1230,7 +1285,10 @@ impl Upstream {
                 ConnKind::Duplex(d) => d.call(&id, &msg, sink).await,
             }
         };
-        let res = match tokio::time::timeout(self.timeout, fut).await {
+        let res = match tokio::time::timeout(self.timeout, fut)
+            .instrument(span.clone())
+            .await
+        {
             Ok(r) => {
                 guard.id = None;
                 r
@@ -1240,12 +1298,79 @@ impl Upstream {
                 Err(ClientError::Timeout)
             }
         };
-        if let Err(e) = &res
-            && e.is_broken()
-        {
-            self.shared.mark_dead();
+        if let Err(e) = &res {
+            record_client_error(&span, e);
+            if e.is_broken() {
+                self.shared.mark_dead();
+            }
         }
         res
+    }
+
+    /// Span eines Aufrufs beim Upstream (Art `client`, Name `{mcp.method.name} {Ziel}`);
+    /// `Span::none()`, wenn Tracing aus ist.
+    fn client_span(&self, method: &str, params: Option<&Value>, id: &RequestId) -> tracing::Span {
+        use tracing::field::Empty;
+        let field = |k: &str| params.and_then(|p| p.get(k)).and_then(Value::as_str);
+        let tool = (method == method::TOOLS_CALL)
+            .then(|| field("name"))
+            .flatten();
+        let prompt = (method == "prompts/get").then(|| field("name")).flatten();
+        let span = tracing::info_span!(
+            target: aigw_core::observe::TRACE_TARGET,
+            "mcp_client",
+            otel.name = Empty,
+            otel.kind = "client",
+            otel.status_code = Empty,
+            otel.status_message = Empty,
+            mcp.method.name = method,
+            mcp.protocol.version = Empty,
+            mcp.session.id = Empty,
+            jsonrpc.request.id = %id,
+            gen_ai.operation.name = tool.map(|_| "execute_tool"),
+            gen_ai.tool.name = tool,
+            gen_ai.prompt.name = prompt,
+            server.address = Empty,
+            server.port = Empty,
+            network.transport = Empty,
+            network.protocol.name = Empty,
+            rpc.status_code = Empty,
+            error.type = Empty,
+            aigw.mcp.server = self.shared.server.as_str(),
+        );
+        if span.is_disabled() {
+            return span;
+        }
+        span.record(
+            "otel.name",
+            match tool.or(prompt) {
+                Some(t) => format!("{method} {t}"),
+                None => method.to_owned(),
+            },
+        );
+        if !self.info.protocol_version.is_empty() {
+            span.record("mcp.protocol.version", self.info.protocol_version.as_str());
+        }
+        if let ConnKind::Http(h) = &self.kind {
+            span.record("network.transport", "tcp")
+                .record("network.protocol.name", "http");
+            if let Some(host) = h.url.host() {
+                span.record("server.address", host);
+            }
+            if let Some(port) = h.url.port_u16().or(match h.url.scheme_str() {
+                Some("https") => Some(443),
+                Some("http") => Some(80),
+                _ => None,
+            }) {
+                span.record("server.port", port);
+            }
+            if let Some(sid) = h.session.read().ok().and_then(|s| s.clone())
+                && let Ok(sid) = sid.to_str()
+            {
+                span.record("mcp.session.id", sid);
+            }
+        }
+        span
     }
 
     /// Vollständige Liste (alle Seiten), zwischengespeichert bis `list_changed` bzw. Ablauf.

@@ -8,12 +8,17 @@
 //!   startet mit [`TraceActivator::activate`].
 //! - **Logs:** [`OtlpLogExporter`] implementiert [`crate::LogExporter`] und sendet das
 //!   aufbereitete Request-Log als OTLP-Logs.
+//! - **Metriken** (AIGW-149): [`GenAiMetrics`] aggregiert GenAI- und MCP-Metriken nach den
+//!   Semantic Conventions aus dem Request-Log-Ereignis, [`MetricsExporter`] sendet sie
+//!   periodisch (kumulativ) an `/v1/metrics`.
 //!
 //! Begründung (eigene Umsetzung statt `opentelemetry`/`tracing-opentelemetry`/
 //! `opentelemetry-otlp`) und Wire-Format: `docs/konzept/07-beobachtung.md` §12.
 
+mod content;
 mod http;
 mod logs;
+mod metrics;
 mod proto;
 mod trace;
 
@@ -24,6 +29,7 @@ use aigw_core::config::OtlpConfig;
 
 pub use http::OtlpConfigError;
 pub use logs::OtlpLogExporter;
+pub use metrics::{GenAiMetrics, GenAiMetricsObserver, MetricsExporter};
 pub use trace::{OtelFilter, OtelLayer, TraceActivator, TraceExporter, layer, test_subscriber};
 
 use proto::{KeyValue, Origin};
@@ -38,6 +44,9 @@ pub struct OtlpMetrics {
     pub(crate) log_export_errors: AtomicU64,
     pub(crate) trace_export_retries: AtomicU64,
     pub(crate) log_export_retries: AtomicU64,
+    pub(crate) metric_exports: AtomicU64,
+    pub(crate) metric_export_errors: AtomicU64,
+    pub(crate) metric_export_retries: AtomicU64,
 }
 
 impl OtlpMetrics {
@@ -74,17 +83,25 @@ impl OtlpMetrics {
              # TYPE aigw_otlp_export_errors_total counter\n\
              aigw_otlp_export_errors_total{{signal=\"traces\"}} {}\n\
              aigw_otlp_export_errors_total{{signal=\"logs\"}} {}\n\
+             aigw_otlp_export_errors_total{{signal=\"metrics\"}} {}\n\
              # HELP aigw_otlp_export_retries_total Wiederholte OTLP-Exporte je Signal (429/5xx/Verbindung)\n\
              # TYPE aigw_otlp_export_retries_total counter\n\
              aigw_otlp_export_retries_total{{signal=\"traces\"}} {}\n\
-             aigw_otlp_export_retries_total{{signal=\"logs\"}} {}",
+             aigw_otlp_export_retries_total{{signal=\"logs\"}} {}\n\
+             aigw_otlp_export_retries_total{{signal=\"metrics\"}} {}\n\
+             # HELP aigw_otlp_metric_exports_total Erfolgreiche Exporte der OTLP-Metriken\n\
+             # TYPE aigw_otlp_metric_exports_total counter\n\
+             aigw_otlp_metric_exports_total {}",
             r(&self.spans_exported),
             r(&self.spans_dropped),
             r(&self.logs_exported),
             r(&self.trace_export_errors),
             r(&self.log_export_errors),
+            r(&self.metric_export_errors),
             r(&self.trace_export_retries),
             r(&self.log_export_retries),
+            r(&self.metric_export_retries),
+            r(&self.metric_exports),
         );
     }
 }

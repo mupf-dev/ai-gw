@@ -139,6 +139,29 @@ enum Attr {
     B(bool),
     I(i64),
     D(f64),
+    /// `array_value` (z. B. `gen_ai.response.finish_reasons`, AIGW-149).
+    A(Vec<Attr>),
+    /// `kvlist_value` (strukturierte Inhalte, AIGW-149).
+    K(HashMap<String, Attr>),
+}
+
+fn any_value(b: &[u8]) -> Attr {
+    let v = parse(b);
+    let (n, w) = v.first().cloned().unwrap();
+    match (n, w) {
+        (1, W::B(s)) => Attr::S(String::from_utf8(s).unwrap()),
+        (2, W::V(b)) => Attr::B(b != 0),
+        (3, W::V(i)) => Attr::I(i as i64),
+        (4, W::F64(d)) => Attr::D(f64::from_bits(d)),
+        (5, W::B(a)) => Attr::A(
+            bytes_of(&parse(&a), 1)
+                .iter()
+                .map(|x| any_value(x))
+                .collect(),
+        ),
+        (6, W::B(l)) => Attr::K(attrs(&parse(&l), 1)),
+        other => panic!("AnyValue {other:?}"),
+    }
 }
 
 fn attrs(m: &[(u32, W)], f: u32) -> HashMap<String, Attr> {
@@ -147,16 +170,7 @@ fn attrs(m: &[(u32, W)], f: u32) -> HashMap<String, Attr> {
         .map(|kv| {
             let kv = parse(&kv);
             let key = string(&kv, 1);
-            let v = parse(&one_bytes(&kv, 2).unwrap());
-            let (n, w) = v.first().cloned().unwrap();
-            let val = match (n, w) {
-                (1, W::B(s)) => Attr::S(String::from_utf8(s).unwrap()),
-                (2, W::V(b)) => Attr::B(b != 0),
-                (3, W::V(i)) => Attr::I(i as i64),
-                (4, W::F64(d)) => Attr::D(f64::from_bits(d)),
-                other => panic!("AnyValue {other:?}"),
-            };
-            (key, val)
+            (key, any_value(&one_bytes(&kv, 2).unwrap()))
         })
         .collect()
 }
@@ -556,6 +570,12 @@ async fn traces_through_proxy_with_genai_attributes_and_propagation() {
     assert_eq!(root.i("gen_ai.usage.input_tokens"), 11);
     assert_eq!(root.i("gen_ai.usage.output_tokens"), 2);
     assert_eq!(root.i("gen_ai.request.max_tokens"), 50);
+    // AIGW-149: strukturierte Endgründe und Antwort-ID.
+    assert_eq!(
+        root.attrs["gen_ai.response.finish_reasons"],
+        Attr::A(vec![Attr::S("stop".into())])
+    );
+    assert_eq!(root.s("gen_ai.response.id"), "c1");
     assert_eq!(root.i("http.response.status_code"), 200);
     assert_eq!(root.s("aigw.model_group"), "gruppe");
     assert_eq!(root.s("aigw.deployment"), "dep-ok");

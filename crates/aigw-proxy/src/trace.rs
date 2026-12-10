@@ -16,8 +16,20 @@ use axum::http::HeaderMap;
 use tracing::Span;
 use tracing::field::Empty;
 
-/// Eingehender W3C-Header.
+/// Eingehende W3C-Header.
 const TRACEPARENT: &str = "traceparent";
+const TRACESTATE: &str = "tracestate";
+
+/// Eingehender `traceparent` bzw. `tracestate` (höchstens 128 bzw. 512 Zeichen).
+fn trace_headers(headers: &HeaderMap) -> (Option<&str>, Option<&str>) {
+    let get = |name: &str, max: usize| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .filter(|v| v.len() <= max)
+    };
+    (get(TRACEPARENT, 128), get(TRACESTATE, 512))
+}
 
 fn ingress_name(f: WireFormat) -> &'static str {
     match f {
@@ -33,19 +45,10 @@ fn ingress_name(f: WireFormat) -> &'static str {
     }
 }
 
-/// Wurzel-Span einer Chat-Anfrage. `run`: Lauf mit gültig signierter Laufkennung – die
-/// Anfrage gehört dann zum Trace des Laufs (AIGW-139, `observe.otlp.traces.per_run`).
-pub(crate) fn request_span(
-    request_id: &str,
-    ingress: WireFormat,
-    headers: &HeaderMap,
-    run: Option<aigw_core::resource::Id>,
-) -> Span {
-    request_span_op(request_id, ingress, headers, "chat", run)
-}
-
 /// Wurzel-Span einer Anfrage mit GenAI-Operation `operation` (`chat`, `embeddings`,
-/// `image_generation`, `audio_transcription`, `audio_speech`; AIGW-21).
+/// `image_generation`, `audio_transcription`, `audio_speech`; AIGW-21). `run`: Lauf mit gültig
+/// signierter Laufkennung – die Anfrage gehört dann zum Trace des Laufs (AIGW-139,
+/// `observe.otlp.traces.per_run`).
 pub(crate) fn request_span_op(
     request_id: &str,
     ingress: WireFormat,
@@ -54,18 +57,17 @@ pub(crate) fn request_span_op(
     run: Option<aigw_core::resource::Id>,
 ) -> Span {
     let run = run.map(|r| r.simple().to_string());
-    let traceparent = headers
-        .get(TRACEPARENT)
-        .and_then(|v| v.to_str().ok())
-        .filter(|v| v.len() <= 128);
+    let (traceparent, tracestate) = trace_headers(headers);
     tracing::info_span!(
         target: TRACE_TARGET,
         "request",
         otel.name = operation,
         otel.kind = "server",
         otel.traceparent = traceparent,
+        otel.tracestate = tracestate,
         otel.run_id = run.as_deref(),
         otel.status_code = Empty,
+        otel.content = Empty,
         gen_ai.operation.name = operation,
         gen_ai.system = Empty,
         gen_ai.provider.name = Empty,
@@ -91,6 +93,88 @@ pub(crate) fn request_span_op(
         aigw.cache = Empty,
         aigw.guardrail_hits = Empty,
         aigw.run_id = Empty,
+        aigw.mcp.auth.method = Empty,
+        aigw.mcp.auth.identity = Empty,
+        aigw.mcp.auth.agent = Empty,
+        // AIGW-149: weitere GenAI-Attribute (Semconv v0.1.0) und Inhalte (Opt-in, E50).
+        gen_ai.request.stream = Empty,
+        gen_ai.request.temperature = Empty,
+        gen_ai.request.top_p = Empty,
+        gen_ai.request.top_k = Empty,
+        gen_ai.request.frequency_penalty = Empty,
+        gen_ai.request.presence_penalty = Empty,
+        gen_ai.request.seed = Empty,
+        gen_ai.request.choice.count = Empty,
+        gen_ai.request.stop_sequences = Empty,
+        gen_ai.response.id = Empty,
+        gen_ai.response.finish_reasons = Empty,
+        gen_ai.usage.cache_read.input_tokens = Empty,
+        gen_ai.usage.cache_write.input_tokens = Empty,
+        gen_ai.usage.reasoning.output_tokens = Empty,
+        gen_ai.input.messages = Empty,
+        gen_ai.output.messages = Empty,
+        gen_ai.tool.definitions = Empty,
+    )
+}
+
+/// Wurzel-Span eines MCP-Tool-Aufrufs am MCP-Endpunkt (AIGW-149, MCP-Semconv): Art `server`,
+/// Name `tools/call {gen_ai.tool.name}`, Kontext aus `traceparent`/`tracestate` (HTTP-Header
+/// bzw. – Vorrang – `params._meta`, SEP-414).
+pub(crate) fn mcp_span(
+    request_id: &str,
+    headers: &HeaderMap,
+    meta: Option<&serde_json::Value>,
+    run: Option<aigw_core::resource::Id>,
+) -> Span {
+    let run = run.map(|r| r.simple().to_string());
+    let (mut traceparent, mut tracestate) = trace_headers(headers);
+    let from_meta = |k: &str, max: usize| {
+        meta.and_then(|m| m.get(k))
+            .and_then(serde_json::Value::as_str)
+            .filter(|v| v.len() <= max)
+    };
+    if let Some(tp) = from_meta(TRACEPARENT, 128) {
+        traceparent = Some(tp);
+        tracestate = from_meta(TRACESTATE, 512);
+    }
+    let session = headers
+        .get(aigw_mcp::protocol::SESSION_HEADER)
+        .and_then(|v| v.to_str().ok());
+    let version = headers
+        .get(aigw_mcp::protocol::PROTOCOL_HEADER)
+        .and_then(|v| v.to_str().ok());
+    tracing::info_span!(
+        target: TRACE_TARGET,
+        "mcp",
+        otel.name = "tools/call",
+        otel.kind = "server",
+        otel.traceparent = traceparent,
+        otel.tracestate = tracestate,
+        otel.run_id = run.as_deref(),
+        otel.status_code = Empty,
+        otel.status_message = Empty,
+        otel.content = Empty,
+        mcp.method.name = "tools/call",
+        mcp.session.id = session,
+        mcp.protocol.version = version,
+        jsonrpc.request.id = Empty,
+        gen_ai.operation.name = "execute_tool",
+        gen_ai.tool.name = Empty,
+        gen_ai.tool.call.arguments = Empty,
+        gen_ai.tool.call.result = Empty,
+        network.transport = "tcp",
+        network.protocol.name = "http",
+        rpc.status_code = Empty,
+        http.response.status_code = Empty,
+        error.type = Empty,
+        aigw.request_id = request_id,
+        aigw.ingress = "mcp",
+        aigw.mcp.server = Empty,
+        aigw.mcp.outcome = Empty,
+        aigw.client_request_id = Empty,
+        aigw.run_id = Empty,
+        aigw.client_aborted = Empty,
+        aigw.guardrail_hits = Empty,
         aigw.mcp.auth.method = Empty,
         aigw.mcp.auth.identity = Empty,
         aigw.mcp.auth.agent = Empty,

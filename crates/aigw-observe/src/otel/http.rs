@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! HTTP-Client für OTLP/HTTP (Protobuf): `POST {endpoint}/v1/traces` bzw. `/v1/logs`.
+//! HTTP-Client für OTLP/HTTP (Protobuf): `POST {endpoint}/v1/traces`, `/v1/logs` bzw.
+//! `/v1/metrics`.
 //!
 //! Über den gemeinsamen Outbound-Baustein (`aigw-outbound`, AIGW-72): rustls/aws-lc-rs mit den
 //! Vertrauensankern aus `upstream.roots`/`upstream.ca_file`, keine Weiterleitungen, Zeit- und
@@ -48,6 +49,7 @@ pub enum OtlpConfigError {
 pub(crate) enum Signal {
     Traces,
     Logs,
+    Metrics,
 }
 
 impl Signal {
@@ -55,6 +57,7 @@ impl Signal {
         match self {
             Self::Traces => "/v1/traces",
             Self::Logs => "/v1/logs",
+            Self::Metrics => "/v1/metrics",
         }
     }
 }
@@ -94,6 +97,7 @@ pub(crate) struct OtlpClient {
     client: OutboundClient,
     traces_uri: Uri,
     logs_uri: Uri,
+    metrics_uri: Uri,
     headers: Vec<(HeaderName, HeaderValue)>,
     timeout: Duration,
     retry: Retry,
@@ -127,6 +131,7 @@ impl OtlpClient {
         };
         let traces_uri = uri(Signal::Traces.path())?;
         let logs_uri = uri(Signal::Logs.path())?;
+        let metrics_uri = uri(Signal::Metrics.path())?;
         let headers = cfg
             .headers
             .iter()
@@ -151,6 +156,7 @@ impl OtlpClient {
             client,
             traces_uri,
             logs_uri,
+            metrics_uri,
             headers,
             timeout: Duration::from_millis(cfg.timeout_ms.max(1)),
             retry: Retry::from(&cfg.retry),
@@ -186,6 +192,7 @@ impl OtlpClient {
             let counter = match signal {
                 Signal::Traces => &self.metrics.trace_export_retries,
                 Signal::Logs => &self.metrics.log_export_retries,
+                Signal::Metrics => &self.metrics.metric_export_retries,
             };
             counter.fetch_add(1, Ordering::Relaxed);
             tracing::debug!(error = %err, attempt, wait_ms = wait.as_millis() as u64, signal = signal.path(), "OTLP-Export wird wiederholt");
@@ -199,6 +206,7 @@ impl OtlpClient {
         let uri = match signal {
             Signal::Traces => self.traces_uri.clone(),
             Signal::Logs => self.logs_uri.clone(),
+            Signal::Metrics => self.metrics_uri.clone(),
         };
         let mut req = match Request::builder()
             .method(Method::POST)

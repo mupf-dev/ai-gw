@@ -57,6 +57,7 @@ pub mod roles;
 pub mod routes;
 pub mod routing;
 pub mod runs;
+mod semconv;
 mod stream;
 pub mod tools;
 mod trace;

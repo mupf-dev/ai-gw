@@ -261,8 +261,10 @@ observe:
       queue_capacity: 8192
       batch_size: 512
       flush_interval_ms: 1000
-    logs: {enabled: false, include_payload: false}
+    logs: {enabled: false, include_payload: false}   # include_payload veraltet → content
     retry: {max_attempts: 4, initial_backoff_ms: 500, max_backoff_ms: 5000}   # F102
+    metrics: {enabled: false, interval_ms: 60000, max_series: 2000}   # OTLP-Metriken, Kap. 22
+    content: "off"             # off | masked | full – Inhalte in Spans/Logs (E50), Kap. 22
 ```
 
 ENV wie üblich, z. B. `AIGW_OBSERVE__PAYLOAD=masked`, `AIGW_OBSERVE__RETENTION__PAYLOAD_DAYS=3`,
@@ -430,15 +432,18 @@ chat {model}               server   je Anfrage (aigw-proxy), bis zum letzten Byt
 ```
 
 Attribute des Wurzel-Spans (GenAI-Semantic-Conventions): `gen_ai.operation.name` (`chat`),
-`gen_ai.system` (`openai`, `anthropic`, `az.ai.openai`, `aws.bedrock`, `gcp.vertex_ai`,
+`gen_ai.system` (veraltet; `openai`, `anthropic`, `az.ai.openai`, `aws.bedrock`, `gcp.vertex_ai`,
 `mistral_ai`, sonst der Anbieter-Bezeichner) und zusätzlich der Nachfolger
-`gen_ai.provider.name` (F101; gleiche Werte, Azure als `azure.ai.openai`), `gen_ai.request.model`,
+`gen_ai.provider.name` (F101; gleiche Werte, Azure als `azure.ai.openai`, Mistral seit AIGW-149
+als `mistral`), `gen_ai.request.model`,
 `gen_ai.request.max_tokens`, `gen_ai.response.model`, `gen_ai.usage.input_tokens`,
 `gen_ai.usage.output_tokens`, `http.response.status_code`, `error.type`, dazu
 `aigw.request_id`, `aigw.ingress`, `aigw.model_group`, `aigw.deployment` (zuletzt
 verwendetes), `aigw.attempts`, `aigw.fallback`, `aigw.stream`, `aigw.ttft_ms`,
-`aigw.usage_estimated`, `aigw.client_aborted`. Keine Prompt- oder
-Antwortinhalte in Spans.
+`aigw.usage_estimated`, `aigw.client_aborted`. Seit AIGW-149 zusätzlich Parameter,
+`gen_ai.response.{id,finish_reasons}`, Cache-/Reasoning-Tokens sowie MCP-Spans nach MCP-Semconv;
+Prompt- und Antwortinhalte nur per Opt-in (`observe.otlp.content`, E50) – siehe
+[22-opentelemetry.md](22-opentelemetry.md).
 
 ### 12.3 Kontext und Sampling
 
@@ -482,7 +487,8 @@ Antwortinhalte in Spans.
 `LogRecord` je Anfrage aus dem aufbereiteten Request-Log-Batch, `event_name = aigw.request`,
 Schweregrad nach Status (`INFO` < 400, `WARN` 4xx, `ERROR` 5xx), Attribute wie §12.2 bzw.
 `aigw.*` (Latenz, TTFT, Cache, Key-/Team-/Org-ID, `client.address`). Body = maskierter
-Payload als JSON-Text nur mit `logs.include_payload: true`. Fehler zählen wie bei allen
+Payload als JSON-Text nur mit Inhaltsaufzeichnung (`observe.otlp.content`, veraltet
+`logs.include_payload: true`; AIGW-149, [22-opentelemetry.md](22-opentelemetry.md) §7). Fehler zählen wie bei allen
 Exportern in `aigw_log_export_errors_total` und zusätzlich in
 `aigw_otlp_export_errors_total{signal="logs"}`.
 

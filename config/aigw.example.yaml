@@ -110,6 +110,19 @@ observe:
     enabled: false
     path: aigw-requests.jsonl
     include_payload: false
+  # OpenTelemetry (docs/konzept/07-beobachtung.md §12, 22-opentelemetry.md); leer = kein Export
+  otlp:
+    endpoint: ""
+    traces:
+      enabled: false
+      # traceparent/tracestate an Anbieter (F98) und MCP-Upstreams (Header + params._meta)
+      propagate: true
+    # GenAI-/MCP-Metriken nach Semantic Conventions an {endpoint}/v1/metrics
+    metrics:
+      enabled: false
+      interval_ms: 60000
+    # off | masked | full – Prompts/Antworten in Spans und Logs (PII!), höchstens wie `payload`
+    content: "off"
 
 # GitOps (docs/konzept/09-gitops.md): `aigw config export|diff|apply|validate`.
 gitops:

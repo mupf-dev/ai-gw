@@ -4,6 +4,7 @@
 // Mock der Startkonfiguration (AIGW-145): wirksame Werte mit Herkunft (Geheimnisse redigiert) und Startup-Overrides
 // (aktuell ↔ beim nächsten Start, „durch Deployment festgelegt“, If-Match). Zustand nur im Speicher.
 import type { MockResult } from './runs';
+import { OTLP_CONTENT } from '../startupHints';
 
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -43,6 +44,9 @@ const BASE: [string, string, unknown, string, string?][] = [
   ['mcp.auth.refresh_skew_secs', 'mcp.auth', 120, 'yaml'],
   ['mcp.auth.max_refresh_per_minute', 'mcp.auth', 600, 'default'],
   ['tls.key_exchange', 'tls', 'hybrid-preferred', 'default'],
+  ['observe.otlp.metrics.enabled', 'observe.otlp', false, 'default'],
+  ['observe.otlp.metrics.interval_ms', 'observe.otlp', 60000, 'default'],
+  ['observe.otlp.content', 'observe.otlp', 'off', 'default'],
 ];
 
 let state: { values: Obj; rev: number } | null = null;
@@ -136,6 +140,7 @@ function effective(): Obj {
       f('mcp.auth.agent_blueprints', [{ client_id: '9d4e1b7a-2c6f-4a8e-b3d1-5f0a7c9e2b64', modes: [], agents: [] }], 'yaml'),
       f('mcp.auth.allow_dynamic_registration', false, 'default'),
       f('tls.key_exchange', 'hybrid-preferred', 'default'),
+      f('observe.otlp.content', 'off', 'default'),
     ],
     startup: view().startup,
   };
@@ -158,6 +163,7 @@ export function startupMock(method: string, parts: string[], text: string, heade
     if (!b) return problem(422, 'validation-failed', 'Ungültige Eingabe', `${p}: nicht per Admin-UI änderbar (nur YAML/Umgebung)`);
     if (b[3] !== 'default') return problem(409, 'conflict', 'Konflikt', `${p}: durch Deployment festgelegt – Configuration as Code hat Vorrang`);
     if (typeof b[2] === 'number' && (typeof v !== 'number' || v < 0)) return problem(422, 'validation-failed', 'Ungültige Eingabe', `${p}: Zahl erwartet`);
+    if (p === 'observe.otlp.content' && !(OTLP_CONTENT as readonly unknown[]).includes(v)) return problem(422, 'validation-failed', 'Ungültige Eingabe', 'observe.otlp.content: off, masked oder full');
     if (p === 'runs.sync_interval_ms' && ((v as number) < 100 || (v as number) > 60000)) return problem(422, 'validation-failed', 'Ungültige Eingabe', 'runs.sync_interval_ms: 100–60000');
     if (p === 'mcp.auth.state_ttl_secs' && ((v as number) < 60 || (v as number) > 3600)) return problem(422, 'validation-failed', 'Ungültige Eingabe', 'mcp.auth.state_ttl_secs: 60–3600');
     if (p === 'mcp.auth.public_base_url' && v !== null && !/^https?:\/\/[^/?#\s@]+/.test(String(v))) return problem(422, 'validation-failed', 'Ungültige Eingabe', 'mcp.auth.public_base_url: absolute URL der Steuerebene ohne Query/Fragment');

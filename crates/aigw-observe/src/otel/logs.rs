@@ -5,21 +5,25 @@
 //!
 //! Attribute nach GenAI- bzw. HTTP-Semantic-Conventions, wo es passende gibt
 //! (`gen_ai.request.model`, `gen_ai.system`, `gen_ai.provider.name`, `gen_ai.usage.*`, `http.response.status_code`,
-//! `error.type`, `client.address`), sonst unter `aigw.*`. Der Body ist der (bereits maskierte)
-//! Payload als JSON-Text, wenn `observe.otlp.logs.include_payload` gesetzt ist.
+//! `error.type`, `client.address`), sonst unter `aigw.*`. Der Body ist der Payload als JSON-Text
+//! nur mit Inhaltsaufzeichnung (`observe.otlp.content`, bzw. veraltet
+//! `observe.otlp.logs.include_payload`; AIGW-149, E50): höchstens so, wie ihn das Request-Log
+//! speichert; mit `content: masked` wird ein unmaskiert gespeicherter Payload maskiert.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use aigw_core::config::OtlpConfig;
+use aigw_core::config::{OtlpConfig, OtlpContent};
 use aigw_core::observe::{gen_ai_provider_name, gen_ai_system};
 use aigw_core::types::ProviderKind;
 
 use super::OtlpMetrics;
+use super::content::mask_json;
 use super::http::{OtlpClient, OtlpConfigError, Signal};
 use super::proto::{AnyValue, KeyValue, LogData, Origin, encode_logs};
 use super::trace::now_unix_nano;
 use crate::export::{ExportFuture, LogExporter};
+use crate::mask::{PayloadMasker, PiiMasker};
 use crate::process::LogEntry;
 
 /// Exporter für OTLP-Logs.
@@ -27,7 +31,8 @@ use crate::process::LogEntry;
 pub struct OtlpLogExporter {
     client: OtlpClient,
     origin: Origin,
-    include_payload: bool,
+    content: OtlpContent,
+    masker: Arc<dyn PayloadMasker>,
     metrics: Arc<OtlpMetrics>,
 }
 
@@ -37,7 +42,8 @@ impl OtlpLogExporter {
         Ok(Self {
             client: OtlpClient::new(cfg, Arc::clone(&metrics))?,
             origin: super::origin(cfg),
-            include_payload: cfg.logs.include_payload,
+            content: cfg.log_content(),
+            masker: Arc::new(PiiMasker::new()),
             metrics,
         })
     }
@@ -51,12 +57,45 @@ fn severity(status: i64) -> (i32, &'static str) {
     }
 }
 
-fn to_log(e: &LogEntry, include_payload: bool, observed: u64) -> LogData {
+/// Body aus dem Payload nach Inhaltsstufe (E50).
+fn body_of(e: &LogEntry, content: OtlpContent, masker: &dyn PayloadMasker) -> Option<AnyValue> {
+    let p = e.payload.as_ref()?;
+    match (content, p.mode.as_str()) {
+        (OtlpContent::Off, _) => None,
+        (OtlpContent::Masked, "full") => {
+            let mut v = p.payload.clone();
+            mask_json(&mut v, masker);
+            Some(AnyValue::Str(v.to_string()))
+        }
+        _ => Some(AnyValue::Str(p.payload.to_string())),
+    }
+}
+
+/// `gen_ai.operation.name` je Eingang (MCP-Tool-Aufrufe: `execute_tool`).
+fn operation(endpoint: &str) -> &'static str {
+    match endpoint {
+        "mcp" => "execute_tool",
+        "openai-embeddings" => "embeddings",
+        "openai-images" => "image_generation",
+        "openai-audio" => "audio",
+        _ => "chat",
+    }
+}
+
+fn to_log(
+    e: &LogEntry,
+    content: OtlpContent,
+    masker: &dyn PayloadMasker,
+    observed: u64,
+) -> LogData {
     let l = &e.log;
     let mut a = Vec::with_capacity(28);
     a.push(KeyValue::str("aigw.request_id", l.id.clone()));
     a.push(KeyValue::str("aigw.endpoint", l.endpoint.clone()));
-    a.push(KeyValue::str("gen_ai.operation.name", "chat"));
+    a.push(KeyValue::str(
+        "gen_ai.operation.name",
+        operation(&l.endpoint),
+    ));
     let opt = |a: &mut Vec<KeyValue>, k: &str, v: &Option<String>| {
         if let Some(v) = v {
             a.push(KeyValue::str(k, v.clone()));
@@ -124,10 +163,7 @@ fn to_log(e: &LogEntry, include_payload: bool, observed: u64) -> LogData {
         observed_unix_nano: observed,
         severity_number,
         severity_text,
-        body: include_payload
-            .then_some(e.payload.as_ref())
-            .flatten()
-            .map(|p| AnyValue::Str(p.payload.to_string())),
+        body: body_of(e, content, masker),
         attributes: a,
         event_name: "aigw.request",
         trace_id: l.trace_id.as_deref().and_then(super::trace::unhex::<16>),
@@ -147,7 +183,7 @@ impl LogExporter for OtlpLogExporter {
             let observed = now_unix_nano();
             let logs: Vec<LogData> = batch
                 .iter()
-                .map(|e| to_log(e, self.include_payload, observed))
+                .map(|e| to_log(e, self.content, self.masker.as_ref(), observed))
                 .collect();
             let body = encode_logs(&self.origin, &logs);
             match self.client.post(Signal::Logs, body).await {

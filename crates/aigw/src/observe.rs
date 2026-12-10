@@ -2,14 +2,19 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 //! Beobachtung starten: Request-Log (AIGW-43), Prometheus-Metriken (AIGW-44), OTLP-Traces und
-//! -Logs (AIGW-45); `/metrics` der Steuerebene.
+//! -Logs (AIGW-45), OTLP-Metriken nach den GenAI-Semantic-Conventions (AIGW-149); `/metrics`
+//! der Steuerebene.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use aigw_core::Config;
+use aigw_core::observe::RequestObserver;
 use aigw_core::snapshot::SnapshotHandle;
-use aigw_observe::otel::{OtlpLogExporter, OtlpMetrics, TraceActivator, TraceExporter};
+use aigw_observe::otel::{
+    GenAiMetrics, GenAiMetricsObserver, MetricsExporter, OtlpLogExporter, OtlpMetrics,
+    TraceActivator, TraceExporter,
+};
 use aigw_observe::{GatewayMetrics, ObserveBuilder, ObserveHandle, ObserveMetrics};
 use aigw_store::{ReloadMetrics, Store};
 use axum::Router;
@@ -23,17 +28,32 @@ pub(crate) struct Observe {
     pub(crate) log: ObserveHandle,
     pub(crate) otlp_metrics: Arc<OtlpMetrics>,
     pub(crate) traces: Option<TraceExporter>,
+    /// OTLP-Metriken (AIGW-149): Aggregation und Export.
+    pub(crate) genai: Option<(Arc<GenAiMetrics>, MetricsExporter)>,
 }
 
 impl Observe {
-    /// Exportiert gepufferte Spans und leert das Request-Log.
+    /// Beobachter für den Proxy: OTLP-Metriken (falls aktiv), Gateway-Metriken, Request-Log.
+    pub(crate) fn observer(&self) -> Arc<dyn RequestObserver> {
+        let next = self.log.observer();
+        match &self.genai {
+            Some((m, _)) => Arc::new(GenAiMetricsObserver::new(Arc::clone(m), next)),
+            None => next,
+        }
+    }
+
+    /// Exportiert gepufferte Spans und Metriken und leert das Request-Log.
     pub(crate) async fn shutdown(self) -> bool {
         let traces_ok = match self.traces {
             Some(t) => t.shutdown(Duration::from_secs(5)).await,
             None => true,
         };
         let log_ok = self.log.shutdown().await;
-        traces_ok && log_ok
+        let metrics_ok = match self.genai {
+            Some((_, e)) => e.shutdown(Duration::from_secs(5)).await,
+            None => true,
+        };
+        traces_ok && log_ok && metrics_ok
     }
 }
 
@@ -57,6 +77,13 @@ pub(crate) fn start(
     } else {
         None
     };
+    let genai = if otlp.metrics_active() {
+        let m = Arc::new(GenAiMetrics::new(otlp.metrics.max_series));
+        let e = MetricsExporter::start(otlp, Arc::clone(&m), Arc::clone(&otlp_metrics))?;
+        Some((m, e))
+    } else {
+        None
+    };
     let log = builder.start();
     tracing::info!(
         payload = config.observe.payload.as_str(),
@@ -65,6 +92,8 @@ pub(crate) fn start(
         metrics = config.observe.metrics.enabled,
         otlp_traces = otlp.traces_active(),
         otlp_logs = otlp.logs_active(),
+        otlp_metrics = otlp.metrics_active(),
+        otlp_content = otlp.content.as_str(),
         otlp_endpoint = %otlp.endpoint,
         sampling_ratio = otlp.traces.sampling_ratio.get(),
         "Beobachtung gestartet"
@@ -73,6 +102,7 @@ pub(crate) fn start(
         log,
         otlp_metrics,
         traces,
+        genai,
     })
 }
 

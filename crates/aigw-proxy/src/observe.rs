@@ -148,6 +148,10 @@ pub(crate) struct Recorder {
     guardrails: Option<GuardrailHits>,
     /// Modellaufrufe von Plugins (AIGW-89/S-13), geteilt mit der Plugin-Kette.
     plugin_calls: Option<PluginCalls>,
+    /// Endgründe (`gen_ai.response.finish_reasons`, AIGW-149).
+    finish_reasons: Vec<String>,
+    /// Gestreamte Ausgabe für `gen_ai.output.messages` (nur mit Inhaltsaufzeichnung, E50).
+    stream_out: Option<Box<crate::semconv::StreamOutput>>,
 }
 
 impl Recorder {
@@ -178,6 +182,74 @@ impl Recorder {
             cache_hit: false,
             guardrails: None,
             plugin_calls: None,
+            finish_reasons: Vec::new(),
+            stream_out: None,
+        }
+    }
+
+    /// Inhaltsaufzeichnung für diese Anfrage (AIGW-149, E50): `observe.otlp.content`,
+    /// begrenzt durch den Payload-Modus; setzt `otel.content` am Span. `false` ohne Tracing.
+    pub(crate) fn content_enabled(&self) -> bool {
+        if self.span.is_disabled() {
+            return false;
+        }
+        match aigw_core::observe::trace_content(self.payload_mode()) {
+            aigw_core::config::OtlpContent::Off => false,
+            c => {
+                self.span.record("otel.content", c.as_str());
+                true
+            }
+        }
+    }
+
+    /// Strukturiertes Span-Attribut (JSON-Text, z. B. MCP-Tool-Argumente) – nur mit
+    /// Inhaltsaufzeichnung.
+    pub(crate) fn record_content(&self, key: &'static str, value: impl FnOnce() -> String) {
+        if self.content_enabled() {
+            self.span.record(key, value());
+        }
+    }
+
+    /// Kennung der JSON-RPC-Anfrage (`jsonrpc.request.id`) am MCP-Span.
+    pub(crate) fn set_rpc_id(&self, id: &impl std::fmt::Display) {
+        if !self.span.is_disabled() {
+            self.span.record("jsonrpc.request.id", id.to_string());
+        }
+    }
+
+    /// JSON-RPC-Fehler am MCP-Span (`rpc.status_code`, `error.type` = Code, Status ERROR).
+    pub(crate) fn set_rpc_error(&self, code: i64, message: &str) {
+        if !self.span.is_disabled() {
+            let c = code.to_string();
+            self.span
+                .record("rpc.status_code", c.as_str())
+                .record("error.type", c.as_str())
+                .record("otel.status_code", "error")
+                .record("otel.status_message", message);
+        }
+    }
+
+    /// Antwort-Kennzahlen am Span: Modell, ID, Endgründe, ggf. Ausgabe-Inhalt.
+    fn record_response(&mut self, resp: &ChatResponse) {
+        if self.span.is_disabled() {
+            return;
+        }
+        self.span
+            .record("gen_ai.response.model", resp.model.as_str());
+        if !resp.id.is_empty() {
+            self.span.record("gen_ai.response.id", resp.id.as_str());
+        }
+        self.finish_reasons = resp
+            .choices
+            .iter()
+            .filter_map(|c| c.stop_reason.as_ref())
+            .map(|r| aigw_core::observe::gen_ai_finish_reason(r).to_owned())
+            .collect();
+        if self.content_enabled() {
+            self.span.record(
+                "gen_ai.output.messages",
+                crate::semconv::output_messages(resp),
+            );
         }
     }
 
@@ -307,12 +379,50 @@ impl Recorder {
             r.stream = req.is_stream();
         }
         if !self.span.is_disabled() {
-            self.span
-                .record("otel.name", format!("chat {}", req.model))
+            let s = &self.span;
+            s.record("otel.name", format!("chat {}", req.model))
                 .record("gen_ai.request.model", req.model.as_str())
+                .record("gen_ai.request.stream", req.is_stream())
                 .record("aigw.stream", req.is_stream());
             if let Some(m) = req.max_tokens {
-                self.span.record("gen_ai.request.max_tokens", m);
+                s.record("gen_ai.request.max_tokens", m);
+            }
+            // AIGW-149: Parameter nach GenAI-Semconv (nur gesetzte Werte).
+            let p = &req.sampling;
+            if let Some(v) = p.temperature {
+                s.record("gen_ai.request.temperature", v);
+            }
+            if let Some(v) = p.top_p {
+                s.record("gen_ai.request.top_p", v);
+            }
+            if let Some(v) = p.top_k {
+                s.record("gen_ai.request.top_k", v);
+            }
+            if let Some(v) = p.frequency_penalty {
+                s.record("gen_ai.request.frequency_penalty", v);
+            }
+            if let Some(v) = p.presence_penalty {
+                s.record("gen_ai.request.presence_penalty", v);
+            }
+            if let Some(v) = p.seed {
+                s.record("gen_ai.request.seed", v);
+            }
+            if let Some(n) = req.n.filter(|n| *n != 1) {
+                s.record("gen_ai.request.choice.count", n);
+            }
+            if !req.stop.is_empty()
+                && let Ok(j) = serde_json::to_string(&req.stop)
+            {
+                s.record("gen_ai.request.stop_sequences", j);
+            }
+            if self.content_enabled() {
+                s.record("gen_ai.input.messages", crate::semconv::input_messages(req));
+                if let Some(t) = crate::semconv::tool_definitions(req) {
+                    s.record("gen_ai.tool.definitions", t);
+                }
+                if req.is_stream() {
+                    self.stream_out = Some(Box::default());
+                }
             }
         }
     }
@@ -329,6 +439,7 @@ impl Recorder {
         if !self.span.is_disabled() {
             self.span
                 .record("gen_ai.request.model", model)
+                .record("gen_ai.request.stream", stream)
                 .record("aigw.stream", stream);
         }
     }
@@ -374,8 +485,7 @@ impl Recorder {
 
     /// Nicht gestreamte Antwort: Usage übernehmen bzw. aus dem Antworttext schätzen.
     pub(crate) fn set_response(&mut self, resp: &ChatResponse) {
-        self.span
-            .record("gen_ai.response.model", resp.model.as_str());
+        self.record_response(resp);
         if self.cache_hit {
             return;
         }
@@ -397,8 +507,7 @@ impl Recorder {
     /// die Usage, die das Plugin selbst angibt (sonst 0) – die Token-Reservierung der Limits
     /// wird damit im Abschluss vollständig freigegeben, Kosten fallen keine an.
     pub(crate) fn set_plugin_response(&mut self, resp: &ChatResponse) {
-        self.span
-            .record("gen_ai.response.model", resp.model.as_str());
+        self.record_response(resp);
         self.usage = Some(resp.usage.clone().unwrap_or_default());
         self.usage_final = true;
     }
@@ -415,8 +524,7 @@ impl Recorder {
     /// Token-Reservierung der Limits wird im Abschluss vollständig freigegeben. Gezählt wird
     /// die Anfrage (Request-Limits, Log, Rollup `cache_hits`).
     pub(crate) fn set_cache_hit(&mut self, model_group: &str, resp: &ChatResponse) {
-        self.span
-            .record("gen_ai.response.model", resp.model.as_str());
+        self.record_response(resp);
         self.cache_hit = true;
         self.usage = Some(Usage::default());
         self.usage_final = true;
@@ -453,13 +561,14 @@ impl Recorder {
             }));
         }
         if !self.span.is_disabled() {
-            self.span.record(
-                "otel.name",
-                format!(
-                    "mcp tools/call {server}{}{tool}",
-                    aigw_core::mcp::NAMESPACE_SEP
-                ),
-            );
+            // MCP-Semconv: `{mcp.method.name} {gen_ai.tool.name}` (Name im Namensraum).
+            let name = format!("{server}{}{tool}", aigw_core::mcp::NAMESPACE_SEP);
+            self.span
+                .record("otel.name", format!("tools/call {name}"))
+                .record("gen_ai.tool.name", name.as_str());
+            if !server.is_empty() {
+                self.span.record("aigw.mcp.server", server);
+            }
         }
     }
 
@@ -496,6 +605,15 @@ impl Recorder {
                 m.outcome = outcome;
             }
         }
+        if !self.span.is_disabled() {
+            self.span.record("aigw.mcp.outcome", outcome.as_str());
+            // MCP-Semconv: `CallToolResult.isError` → `error.type = _OTHER`.
+            if outcome == aigw_core::observe::McpOutcome::ToolError {
+                self.span
+                    .record("error.type", "_OTHER")
+                    .record("otel.status_code", "error");
+            }
+        }
     }
 
     /// Fehler vor dem ersten Byte.
@@ -519,26 +637,42 @@ impl Recorder {
                 if let Some(t) = self.streamed_text.as_mut() {
                     t.push_str(text);
                 }
+                if let Some(o) = self.stream_out.as_mut() {
+                    o.text(text);
+                }
             }
             StreamEvent::ReasoningDelta { text, .. } => {
                 self.first_token();
                 self.output_bytes += text.len();
                 push_capped(&mut self.output_text, text);
+                if let Some(o) = self.stream_out.as_mut() {
+                    o.reasoning(text);
+                }
             }
             StreamEvent::ToolCallStart(t) => {
                 self.first_token();
                 self.output_bytes += t.name.len();
                 push_capped(&mut self.output_text, &t.name);
+                if let Some(o) = self.stream_out.as_mut() {
+                    o.tool_start(&t.id, &t.name);
+                }
             }
             StreamEvent::ToolCallDelta { arguments, .. } => {
                 self.first_token();
                 self.output_bytes += arguments.len();
                 push_capped(&mut self.output_text, arguments);
+                if let Some(o) = self.stream_out.as_mut() {
+                    o.tool_args(arguments);
+                }
             }
             StreamEvent::RedactedReasoning { .. } | StreamEvent::ReasoningSignature { .. } => {
                 self.first_token();
             }
-            StreamEvent::Stop { .. } => self.stopped = true,
+            StreamEvent::Stop { reason, .. } => {
+                self.stopped = true;
+                self.finish_reasons
+                    .push(aigw_core::observe::gen_ai_finish_reason(reason).to_owned());
+            }
             StreamEvent::Usage(_) if self.cache_hit => {}
             StreamEvent::Usage(u) => {
                 self.usage = Some(u.clone());
@@ -549,8 +683,11 @@ impl Recorder {
                     r.error_kind = Some(e.kind);
                 }
             }
-            StreamEvent::Start { model, .. } => {
+            StreamEvent::Start { model, id, .. } => {
                 self.span.record("gen_ai.response.model", model.as_str());
+                if !id.is_empty() {
+                    self.span.record("gen_ai.response.id", id.as_str());
+                }
             }
             StreamEvent::Choice { .. } => {}
         }
@@ -643,6 +780,43 @@ impl Recorder {
                 .record("gen_ai.usage.output_tokens", r.usage.output_tokens)
                 .record("aigw.usage_estimated", r.usage_estimated)
                 .record("aigw.client_aborted", r.client_aborted);
+            // AIGW-149: Cache- und Reasoning-Tokens (sind in input/output enthalten).
+            for (k, v) in [
+                (
+                    "gen_ai.usage.cache_read.input_tokens",
+                    r.usage.cache_read_tokens,
+                ),
+                (
+                    "gen_ai.usage.cache_write.input_tokens",
+                    r.usage.cache_write_tokens,
+                ),
+                (
+                    "gen_ai.usage.reasoning.output_tokens",
+                    r.usage.reasoning_tokens,
+                ),
+            ] {
+                if let Some(v) = v.filter(|v| *v > 0) {
+                    s.record(k, v);
+                }
+            }
+            // Endgründe; fehlt einer: `interrupted` bei Abbruch durch den Client, `error` bei
+            // Fehlern (Semconv).
+            let mut reasons = std::mem::take(&mut self.finish_reasons);
+            if reasons.is_empty() && r.mcp.is_none() && r.provider.is_some() {
+                if r.client_aborted {
+                    reasons.push("interrupted".to_owned());
+                } else if r.is_error() {
+                    reasons.push("error".to_owned());
+                }
+            }
+            if !reasons.is_empty()
+                && let Ok(j) = serde_json::to_string(&reasons)
+            {
+                s.record("gen_ai.response.finish_reasons", j);
+            }
+            if let Some(o) = self.stream_out.take() {
+                s.record("gen_ai.output.messages", o.to_json());
+            }
             if let Some(k) = r.error_kind {
                 s.record("error.type", error_type(k));
             }
