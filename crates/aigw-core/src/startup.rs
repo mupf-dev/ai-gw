@@ -1250,13 +1250,25 @@ mcp:
             ("observe.otlp.metrics.max_series", json!(0)),
         ] {
             let err = apply_overrides(&base, &BTreeMap::from([(p.to_owned(), v)])).unwrap_err();
-            assert!(err.contains("observe.otlp") || err.contains("Typfehler"), "{err}");
+            assert!(
+                err.contains("observe.otlp") || err.contains("Typfehler"),
+                "{err}"
+            );
         }
         // Inhaltsstufe: das Strengere aus content und Payload-Modus.
         use crate::observe::PayloadMode;
-        assert_eq!(OtlpContent::Full.cap(PayloadMode::Masked), OtlpContent::Masked);
-        assert_eq!(OtlpContent::Masked.cap(PayloadMode::Full), OtlpContent::Masked);
-        assert_eq!(OtlpContent::Full.cap(PayloadMode::Metadata), OtlpContent::Off);
+        assert_eq!(
+            OtlpContent::Full.cap(PayloadMode::Masked),
+            OtlpContent::Masked
+        );
+        assert_eq!(
+            OtlpContent::Masked.cap(PayloadMode::Full),
+            OtlpContent::Masked
+        );
+        assert_eq!(
+            OtlpContent::Full.cap(PayloadMode::Metadata),
+            OtlpContent::Off
+        );
         let mut c = base.observe.otlp.clone();
         c.logs.include_payload = true;
         assert_eq!(c.log_content(), OtlpContent::Full);

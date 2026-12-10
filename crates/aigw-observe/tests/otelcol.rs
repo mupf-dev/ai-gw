@@ -38,7 +38,9 @@ use aigw_core::snapshot::DeploymentCtx;
 use aigw_core::types::ProviderKind;
 use aigw_core::wire::WireFormat;
 use aigw_observe::ObserveBuilder;
-use aigw_observe::otel::{GenAiMetrics, MetricsExporter, OtlpLogExporter, OtlpMetrics, test_subscriber};
+use aigw_observe::otel::{
+    GenAiMetrics, MetricsExporter, OtlpLogExporter, OtlpMetrics, test_subscriber,
+};
 use aigw_providers::{Registry, Upstream, UpstreamClient};
 use aigw_proxy::{ProxyState, StaticRoutes};
 use axum::Router;
@@ -408,5 +410,8 @@ async fn metrics_arrive_at_official_collector() {
     let c = find(&items, "gen_ai.client.inference.usage.input_tokens").expect("Zähler");
     assert_eq!(c["sum"]["isMonotonic"], true);
     assert_eq!(c["sum"]["dataPoints"][0]["asInt"], "10");
-    assert_eq!(s(&attrs(&c["sum"]["dataPoints"][0]), "gen_ai.token.modality"), "unknown");
+    assert_eq!(
+        s(&attrs(&c["sum"]["dataPoints"][0]), "gen_ai.token.modality"),
+        "unknown"
+    );
 }
