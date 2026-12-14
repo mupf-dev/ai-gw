@@ -378,6 +378,10 @@ async fn audio_text_inner(
     let body = p.body(headers, body, limit)?;
     let req = audio::decode_transcription_request(content_type(headers), &body, task)?;
     p.rec.set_target(&req.model, false, 0);
+    if task == AudioTask::Translate {
+        // Bei OpenAI abgekündigt (Abschaltung 2027-02-26, AIGW-168).
+        p.info_mut().upstream_endpoint = Some("/v1/audio/translations");
+    }
     // Audio hat keinen Token-Bedarf vor der Antwort; Anfrage-Limits greifen trotzdem.
     let route = p
         .route(

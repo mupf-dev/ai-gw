@@ -47,6 +47,15 @@ pub fn decode_request(body: &[u8]) -> Result<ChatRequest, ApiError> {
     request_from_wire(wire)
 }
 
+/// Parst den Body von `POST /v1/messages/count_tokens` (AIGW-172): wie `/v1/messages`, aber
+/// ohne `max_tokens` und ohne `stream`.
+pub fn decode_count_tokens_request(body: &[u8]) -> Result<ChatRequest, ApiError> {
+    let mut wire: MessagesRequest = serde_json::from_slice(body)?;
+    wire.max_tokens.get_or_insert(1);
+    wire.stream = None;
+    request_from_wire(wire)
+}
+
 /// Übersetzt eine geparste Anfrage in die IR.
 pub fn request_from_wire(w: MessagesRequest) -> Result<ChatRequest, ApiError> {
     let mut extra = w.extra;

@@ -126,6 +126,61 @@ pub(crate) async fn messages(
     .await
 }
 
+/// Antwort-Header von `count_tokens`: `estimate` (Tokenizer des Gateways).
+pub const TOKEN_COUNT_HEADER: &str = "x-aigw-token-count";
+
+/// `POST /v1/messages/count_tokens` (AIGW-172): Anzahl der Eingabe-Tokens einer
+/// Messages-Anfrage. Anmeldung, Modellfreigabe und Route wie `/v1/messages`; gezählt wird mit
+/// dem Tokenizer der Modellgruppe (F46), ohne Aufruf beim Anbieter, ohne Limits und ohne
+/// Kosten. Die Anfrage erscheint im Request-Log.
+pub(crate) async fn messages_count_tokens(
+    State(st): St,
+    Extension(rid): Extension<RequestId>,
+    Extension(started): Extension<RequestStart>,
+    headers: HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let mut p = Pipeline::new(
+        &st,
+        &rid,
+        started,
+        WireFormat::AnthropicMessages,
+        &headers,
+        "count_tokens",
+    )
+    .with_error_format(ErrorFormat::Anthropic);
+    let span = p.span.clone();
+    match count_tokens_inner(&mut p, &headers, body)
+        .instrument(span)
+        .await
+    {
+        Ok(out) => {
+            let mut res = p.reply("application/json", out);
+            res.headers_mut()
+                .insert(TOKEN_COUNT_HEADER, HeaderValue::from_static("estimate"));
+            res
+        }
+        Err(e) => p.fail(e),
+    }
+}
+
+async fn count_tokens_inner(
+    p: &mut Pipeline<'_>,
+    headers: &HeaderMap,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Vec<u8>, UpstreamError> {
+    let auth = p.authenticate(headers)?;
+    let limit = p.state().config.max_body_bytes;
+    let body = p.body(headers, body, limit)?;
+    let req = anthropic::decode_count_tokens_request(&body)?;
+    drop(body);
+    validate(&req)?;
+    p.rec.set_request(&req);
+    let (_, group) = p.resolve_route(&auth, &req.model, Capability::Chat)?;
+    let input = p.state().limits.estimate(&req, group.as_ref()).input;
+    Ok(format!("{{\"input_tokens\":{input}}}").into_bytes())
+}
+
 fn ingress(format: ErrorFormat) -> WireFormat {
     match format {
         ErrorFormat::OpenAi => WireFormat::OpenAiChat,
@@ -164,6 +219,10 @@ pub(crate) struct RouteInfo {
     /// Reasoning nicht an OpenAI-Clients ausgeben (`settings.exposeReasoning: false` bzw.
     /// Key-Metadatum, F10).
     pub(crate) hide_reasoning: bool,
+    /// Endpunkt des Anbieters, falls er selbst abgekündigt sein kann (AIGW-168).
+    pub(crate) upstream_endpoint: Option<&'static str>,
+    /// Abkündigung des Anbieter-Modells bzw. -Endpunkts (AIGW-168) samt Modellname.
+    pub(crate) deprecation: Option<(&'static aigw_core::deprecations::Deprecation, String)>,
 }
 
 impl RouteInfo {
@@ -237,6 +296,10 @@ impl RouteInfo {
             if self.model.is_none() {
                 self.model = Some(d.provider_model.to_owned());
             }
+            self.deprecation = d.provider.and_then(|p| {
+                aigw_core::deprecations::lookup(p, d.provider_model, self.upstream_endpoint)
+                    .map(|e| (e, d.provider_model.to_owned()))
+            });
         }
         self.attempts = routed.attempts.len();
         self.fallback.clone_from(&routed.fallback);

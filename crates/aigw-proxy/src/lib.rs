@@ -8,6 +8,7 @@
 //! - `POST /v1/messages` – Anthropic Messages (JSON oder SSE)
 //! - `GET /v1/models` – Modellliste (Anthropic-Format, wenn `anthropic-version` gesetzt ist)
 //! - `POST /v1/responses` – OpenAI Responses API (zustandslos, über die Chat-IR; AIGW-21)
+//! - `POST /v1/messages/count_tokens` (Anthropic-Format, Schätzung mit dem Tokenizer, AIGW-172)
 //! - `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/audio/transcriptions`,
 //!   `POST /v1/audio/translations`, `POST /v1/audio/speech` (AIGW-21)
 //! - `GET /healthz` – Liveness
@@ -40,6 +41,7 @@
 pub mod auth;
 pub mod cache;
 mod choices;
+mod deprecation;
 mod endpoints;
 mod error;
 mod guard_host;
@@ -74,6 +76,7 @@ pub use auth::{
     AllowAll, ApiKey, AuthContext, Authenticator, KeySource, PrepareFuture, SnapshotAuthenticator,
     extract_api_key,
 };
+pub use deprecation::UPSTREAM_DEPRECATED_HEADER;
 pub use error::ErrorFormat;
 pub use limits::{Limiter, RedisBudgets, TokenEstimate};
 pub use provider::{BoxFuture, ChatProvider, Describe, EventStream};
@@ -118,6 +121,8 @@ pub struct ProxyConfig {
     /// Maximale Größe eines Audio-Uploads (`/v1/audio/transcriptions|translations`) in Bytes
     /// (`server.data.max_audio_bytes`, Standard 25 MiB; höchstens `max_body_bytes`).
     pub max_audio_bytes: usize,
+    /// Abkündigungs-Header (`server.data.deprecation_headers`, AIGW-168).
+    pub deprecation_headers: bool,
 }
 
 impl Default for ProxyConfig {
@@ -126,6 +131,7 @@ impl Default for ProxyConfig {
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
             routing_headers: true,
             max_audio_bytes: DEFAULT_MAX_AUDIO_BYTES,
+            deprecation_headers: true,
         }
     }
 }
@@ -136,6 +142,7 @@ impl From<&aigw_core::config::DataListenerConfig> for ProxyConfig {
             max_body_bytes: c.max_body_bytes,
             routing_headers: c.routing_headers,
             max_audio_bytes: c.max_audio_bytes,
+            deprecation_headers: c.deprecation_headers,
         }
     }
 }
@@ -210,6 +217,10 @@ pub fn router(state: ProxyState) -> Router {
         .route(
             "/v1/messages",
             post(handlers::messages).fallback(handlers::method_not_allowed),
+        )
+        .route(
+            "/v1/messages/count_tokens",
+            post(handlers::messages_count_tokens).fallback(handlers::method_not_allowed),
         )
         .route(
             "/v1/models",

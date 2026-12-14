@@ -374,7 +374,7 @@ async fn errors_use_ingress_format() {
     let r = send(addr, Method::POST, "/v1/embeddingz", &[], "").await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     assert_eq!(r.json()["error"]["code"], "not_found");
-    let r = send(addr, Method::POST, "/v1/messages/count_tokens", &[], "").await;
+    let r = send(addr, Method::POST, "/v1/messages/batches", &[], "").await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     assert_eq!(r.json()["error"]["type"], "not_found_error");
     let r = send(addr, Method::GET, "/v1/chat/completions", &[], "").await;

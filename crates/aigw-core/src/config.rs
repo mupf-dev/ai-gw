@@ -765,6 +765,9 @@ pub struct DataListenerConfig {
     /// Maximale Größe eines Audio-Uploads (`/v1/audio/transcriptions|translations`) in Bytes
     /// (Standard 25 MiB wie bei OpenAI; wirksam höchstens `max_body_bytes`).
     pub max_audio_bytes: usize,
+    /// Antwort-Header `Deprecation`/`Sunset`/`Link` und `x-aigw-upstream-deprecated`, wenn das
+    /// Anbieter-Modell oder der Endpunkt abgekündigt ist (AIGW-168, Standard `true`).
+    pub deprecation_headers: bool,
     /// Höchstzahl gleichzeitiger Verbindungen (Standard 10 000, `0` = unbegrenzt); weitere
     /// Verbindungen bekommen sofort `503` und werden geschlossen (S-32). Gilt bei gemeinsamer
     /// Adresse für den gemeinsamen Listener.
@@ -781,6 +784,7 @@ impl Default for DataListenerConfig {
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
             routing_headers: true,
             max_audio_bytes: DEFAULT_MAX_AUDIO_BYTES,
+            deprecation_headers: true,
             max_connections: 10_000,
             tls: crate::tls::ListenerTls::default(),
         }

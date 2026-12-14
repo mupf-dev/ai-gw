@@ -15,10 +15,19 @@
 # Gemini steht unter `vertex` (Gemini-API-Listenpreise; Vertex AI kann abweichen).
 # Claude in Azure AI Foundry wird zu Anthropic-Listenpreisen abgerechnet (Marketplace) und nutzt
 # daher die Einträge unter `anthropic`.
-version: "2026-11-14"
+# Angekündigte Preisänderungen stehen als zweiter Eintrag desselben Modells mit validFrom; ein
+# Vorschlag nimmt den Eintrag, der heute gilt, und weist auf den nächsten hin.
+# cacheWrite: OpenAI = 30-Minuten-Schreibpreis, Anthropic = 5-Minuten-Schreibpreis.
+version: "2026-12-14"
 currency: USD
 models:
   # openai – https://openai.com/api/pricing/
+  - provider: openai
+    model: gpt-6.3-astra
+    perMillionTokens: {input: "8", cachedInput: "0.4", cacheWrite: "10", output: "40"}
+  - provider: openai
+    model: gpt-6.2-sol
+    perMillionTokens: {input: "2", cachedInput: "0.1", cacheWrite: "2.5", output: "10"}
   - provider: openai
     model: gpt-6-sol
     perMillionTokens: {input: "2", cachedInput: "0.2", cacheWrite: "2.5", output: "10"}
@@ -125,10 +134,26 @@ models:
     model: text-embedding-ada-002
     perMillionTokens: {input: "0.1"}
 
-  # anthropic – https://www.anthropic.com/pricing#api
+  # anthropic – https://platform.claude.com/docs/en/about-claude/pricing
+  # (Haiku 5.5: Anfragen über 100 000 Tokens kosten das Fünffache – hier der Basispreis)
   - provider: anthropic
     model: claude-fable-5-2
     perMillionTokens: {input: "8", cachedInput: "0.2", cacheWrite: "10", output: "40"}
+  - provider: anthropic
+    model: claude-mythos-5-2
+    perMillionTokens: {input: "8", cachedInput: "0.2", cacheWrite: "10", output: "40"}
+  - provider: anthropic
+    model: claude-fable-5-1
+    perMillionTokens: {input: "10", cachedInput: "0.25", cacheWrite: "12.5", output: "50"}
+  - provider: anthropic
+    model: claude-mythos-5-1
+    perMillionTokens: {input: "10", cachedInput: "0.25", cacheWrite: "12.5", output: "50"}
+  - provider: anthropic
+    model: claude-fable-5
+    perMillionTokens: {input: "10", cachedInput: "1", cacheWrite: "12.5", output: "50"}
+  - provider: anthropic
+    model: claude-mythos-5
+    perMillionTokens: {input: "10", cachedInput: "1", cacheWrite: "12.5", output: "50"}
   - provider: anthropic
     model: claude-opus-5-5
     perMillionTokens: {input: "4", cachedInput: "0.2", cacheWrite: "5", output: "20"}
@@ -217,16 +242,46 @@ models:
   # vertex – https://ai.google.dev/gemini-api/docs/pricing
   - provider: vertex
     model: gemini-4-argon
-    perMillionTokens: {input: "2", cachedInput: "0.1", output: "10"}
+    perMillionTokens: {input: "4", cachedInput: "0.2", output: "20"}
+  - provider: vertex
+    model: gemini-4-argon
+    validFrom: "2027-01-12"
+    perMillionTokens: {input: "4", cachedInput: "0.2", cacheWrite: "5", output: "20"}
   - provider: vertex
     model: gemini-4-carbon
-    perMillionTokens: {input: "2", cachedInput: "0.1", output: "10"}
+    perMillionTokens: {input: "4", cachedInput: "0.2", output: "20"}
+  - provider: vertex
+    model: gemini-4-carbon
+    validFrom: "2027-01-12"
+    perMillionTokens: {input: "4", cachedInput: "0.2", cacheWrite: "5", output: "20"}
+  - provider: vertex
+    model: gemini-4-neon
+    perMillionTokens: {input: "3", cachedInput: "0.15", output: "15"}
+  - provider: vertex
+    model: gemini-4-neon
+    validFrom: "2027-01-12"
+    perMillionTokens: {input: "3", cachedInput: "0.15", cacheWrite: "3.75", output: "15"}
   - provider: vertex
     model: gemini-4-hydrogen
     perMillionTokens: {input: "1.5", cachedInput: "0.075", output: "7.5"}
   - provider: vertex
+    model: gemini-4-hydrogen
+    validFrom: "2027-01-12"
+    perMillionTokens: {input: "1.5", cachedInput: "0.075", cacheWrite: "1.875", output: "7.5"}
+  - provider: vertex
     model: gemini-3.8-flash
     perMillionTokens: {input: "0.75", cachedInput: "0.075", output: "3.75"}
+  - provider: vertex
+    model: gemini-3.8-flash
+    validFrom: "2027-01-01"
+    perMillionTokens: {input: "1.5", cachedInput: "0.15", output: "7.5"}
+  - provider: vertex
+    model: gemini-3.6-flash
+    perMillionTokens: {input: "0.75", cachedInput: "0.075", output: "3.75"}
+  - provider: vertex
+    model: gemini-3.6-flash
+    validFrom: "2027-01-01"
+    perMillionTokens: {input: "1.5", cachedInput: "0.15", output: "7.5"}
   - provider: vertex
     model: gemini-3.5-flash
     perMillionTokens: {input: "1.5", cachedInput: "0.15", output: "9"}
@@ -236,6 +291,9 @@ models:
   - provider: vertex
     model: gemini-3.1-pro-preview
     perMillionTokens: {input: "2", cachedInput: "0.2", output: "12"}
+  - provider: vertex
+    model: gemini-3-flash-preview
+    perMillionTokens: {input: "0.5", cachedInput: "0.05", output: "3"}
   - provider: vertex
     model: gemini-3.1-flash-lite
     perMillionTokens: {input: "0.25", cachedInput: "0.025", output: "1.5"}
@@ -250,4 +308,5 @@ models:
     perMillionTokens: {input: "0.1", cachedInput: "0.01", output: "0.4"}
   - provider: vertex
     model: gemini-embedding-001
+    aliases: [gemini-embedding]
     perMillionTokens: {input: "0.15"}

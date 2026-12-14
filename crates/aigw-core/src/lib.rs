@@ -9,6 +9,7 @@
 
 pub mod approvals;
 pub mod config;
+pub mod deprecations;
 pub mod egress;
 pub mod error;
 pub mod ir;

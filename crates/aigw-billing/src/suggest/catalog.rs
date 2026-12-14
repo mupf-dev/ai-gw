@@ -87,7 +87,8 @@ pub struct Catalog {
     /// Stand.
     pub version: String,
     entries: Vec<CatalogEntry>,
-    index: HashMap<(ProviderKind, String), usize>,
+    /// Einträge je Name; mehrere bei Preisänderungen (`validFrom`).
+    index: HashMap<(ProviderKind, String), Vec<usize>>,
 }
 
 /// Wie ein Katalogeintrag gefunden wurde.
@@ -192,10 +193,14 @@ impl Catalog {
         let mut index = HashMap::new();
         for (i, e) in entries.iter().enumerate() {
             for name in std::iter::once(&e.model).chain(&e.aliases) {
-                // Erster Eintrag gewinnt (bei LiteLLM: Anbieterpräfix und ohne kollidieren).
-                index
+                // Je Name alle Einträge; gleiches `validFrom` → erster gewinnt (bei LiteLLM:
+                // Anbieterpräfix und ohne kollidieren).
+                let v: &mut Vec<usize> = index
                     .entry((e.provider, name.to_ascii_lowercase()))
-                    .or_insert(i);
+                    .or_default();
+                if !v.iter().any(|&j| entries[j].valid_from == e.valid_from) {
+                    v.push(i);
+                }
             }
         }
         Self {
@@ -203,6 +208,23 @@ impl Catalog {
             entries,
             index,
         }
+    }
+
+    /// Nächste angekündigte Preisänderung nach `at` (Eintrag mit `validFrom` > `at`).
+    pub fn upcoming(
+        &self,
+        provider: ProviderKind,
+        model: &str,
+        at: OffsetDateTime,
+    ) -> Option<&CatalogEntry> {
+        let (current, _) = self.lookup_at(provider, model, at)?;
+        let name = current.model.to_ascii_lowercase();
+        self.index
+            .get(&(provider, name))?
+            .iter()
+            .filter_map(|i| self.entries.get(*i))
+            .filter(|e| e.valid_from_at().is_some_and(|f| f > at))
+            .min_by_key(|e| e.valid_from_at())
     }
 
     /// Anzahl Modelle.
@@ -215,17 +237,33 @@ impl Catalog {
         self.entries.is_empty()
     }
 
-    /// Eintrag für `model` des Anbieters `provider`.
+    /// Eintrag für `model` des Anbieters `provider`, der heute gilt.
     pub fn lookup(
         &self,
         provider: ProviderKind,
         model: &str,
     ) -> Option<(&CatalogEntry, CatalogMatch)> {
+        self.lookup_at(provider, model, OffsetDateTime::now_utc())
+    }
+
+    /// Eintrag für `model` des Anbieters `provider`, der zum Zeitpunkt `at` gilt: der mit dem
+    /// spätesten `validFrom` ≤ `at` (ohne `validFrom`: immer gültig); liegen alle in der Zukunft,
+    /// der früheste.
+    pub fn lookup_at(
+        &self,
+        provider: ProviderKind,
+        model: &str,
+        at: OffsetDateTime,
+    ) -> Option<(&CatalogEntry, CatalogMatch)> {
         let m = model.trim().to_ascii_lowercase();
         let get = |name: &str| {
-            self.index
-                .get(&(provider, name.to_owned()))
-                .and_then(|i| self.entries.get(*i))
+            let ids = self.index.get(&(provider, name.to_owned()))?;
+            let from = |e: &CatalogEntry| e.valid_from_at().unwrap_or(OffsetDateTime::UNIX_EPOCH);
+            let all = ids.iter().filter_map(|i| self.entries.get(*i));
+            all.clone()
+                .filter(|e| from(e) <= at)
+                .max_by_key(|e| from(e))
+                .or_else(|| all.min_by_key(|e| from(e)))
         };
         if let Some(e) = get(&m) {
             return Some((e, CatalogMatch::Exact));
@@ -284,6 +322,47 @@ mod tests {
                 .is_some()
         );
         assert!(c.lookup(ProviderKind::OpenAi, "kein-modell").is_none());
+    }
+
+    #[test]
+    fn price_changes_by_valid_from() {
+        // Gemini 3.8 Flash: neuer Preis ab 2027-01-01 (AIGW-174).
+        let c = Catalog::builtin().unwrap();
+        let at = |s: &str| {
+            let e = CatalogEntry {
+                valid_from: Some(s.to_owned()),
+                ..c.lookup(ProviderKind::Vertex, "gemini-3.8-flash").unwrap().0.clone()
+            };
+            e.valid_from_at().unwrap()
+        };
+        let input = |when: &str| {
+            let (e, _) = c
+                .lookup_at(ProviderKind::Vertex, "gemini-3.8-flash", at(when))
+                .unwrap();
+            e.per_million_tokens.input.unwrap()
+        };
+        assert_eq!(input("2026-12-14"), scaled_amount("0.75", 6).unwrap());
+        assert_eq!(input("2027-01-01"), scaled_amount("1.5", 6).unwrap());
+        let next = c
+            .upcoming(ProviderKind::Vertex, "gemini-3.8-flash", at("2026-12-14"))
+            .unwrap();
+        assert_eq!(next.valid_from.as_deref(), Some("2027-01-01"));
+        assert!(
+            c.upcoming(ProviderKind::Vertex, "gemini-3.8-flash", at("2027-02-01"))
+                .is_none()
+        );
+        // Gemini 4: Cache-Schreibpreis erst ab 2027-01-12.
+        let (e, _) = c
+            .lookup_at(ProviderKind::Vertex, "gemini-4-carbon", at("2026-12-14"))
+            .unwrap();
+        assert!(e.per_million_tokens.cache_write.is_none());
+        let (e, _) = c
+            .lookup_at(ProviderKind::Vertex, "gemini-4-carbon", at("2027-01-12"))
+            .unwrap();
+        assert_eq!(
+            e.per_million_tokens.cache_write,
+            scaled_amount("5", 6)
+        );
     }
 
     #[test]

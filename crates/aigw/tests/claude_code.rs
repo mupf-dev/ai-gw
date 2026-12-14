@@ -628,6 +628,31 @@ egress:
     .await;
     assert!(r.json.to_string().contains("Hallo"), "{}", r.json);
 
+    // Claude Code zählt Tokens vorab (AIGW-172): Schätzung des Gateways, ohne max_tokens.
+    let count = json!({"model": "claude-mock",
+                       "messages": [{"role": "user", "content": "Hallo Welt, wie geht es?"}]});
+    let r = http
+        .json(
+            "POST",
+            &format!("{base_s}/v1/messages/count_tokens"),
+            run_h,
+            &count,
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.json);
+    assert!(r.json["input_tokens"].as_u64().unwrap() > 0, "{}", r.json);
+    let unknown = json!({"model": "gibt-es-nicht", "messages": [{"role": "user", "content": "x"}]});
+    let r = http
+        .json(
+            "POST",
+            &format!("{base_s}/v1/messages/count_tokens"),
+            run_h,
+            &unknown,
+        )
+        .await;
+    assert!(matches!(r.status, 403 | 404), "{} {}", r.status, r.json);
+    assert_eq!(r.json["type"], "error", "Anthropic-Fehlerformat: {}", r.json);
+
     let mut mcp = Mcp::connect(http, &base, &headers).await;
     // Ressourcen gelten nach dem Hot Reload; tools/list zeigt die freigegebenen Werkzeuge.
     let end = Instant::now() + Duration::from_secs(20);

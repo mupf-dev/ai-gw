@@ -14,7 +14,7 @@ mod convert;
 pub mod stream;
 
 pub use convert::{
-    DEFAULT_MAX_TOKENS, decode_error, decode_request, decode_response, encode_error, encode_models,
+    DEFAULT_MAX_TOKENS, decode_count_tokens_request, decode_error, decode_request, decode_response, encode_error, encode_models,
     encode_request, encode_response, error_status, error_type, request_from_wire, request_to_wire,
     response_from_wire, response_to_wire,
 };

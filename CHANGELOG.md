@@ -25,6 +25,23 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 - Deployment-Formular und -Detail: Abschnitt **„Modellregeln“** für Anthropic, Bedrock und Gemini.
 - Microsoft-Foundry-Scope `https://ai.azure.com/.default` für Workload/Managed Identity erlaubt
   (AIGW-171, E54).
+- **`POST /v1/messages/count_tokens`** (AIGW-172): Anthropic-kompatibles Zählen der
+  Eingabe-Tokens (Claude Code und die Anthropic-SDKs rufen den Endpunkt auf; bisher `404`).
+  Anmeldung, Modellfreigabe und Route wie `/v1/messages`, `max_tokens` ist nicht nötig. Gezählt
+  wird mit dem Tokenizer der Modellgruppe (F46) ohne Aufruf beim Anbieter, ohne Limits und ohne
+  Kosten; Antwort `{"input_tokens": n}` mit Header `x-aigw-token-count: estimate`. Die Anfrage
+  steht im Request-Log.
+- **Abkündigungen der Anbieter sichtbar** (AIGW-168): Trifft eine Anfrage ein beim Anbieter
+  abgekündigtes Modell oder einen abgekündigten Endpunkt, trägt die Antwort `Deprecation`
+  (RFC 9745), `Sunset` (RFC 8594), `Link; rel="deprecation"` und `x-aigw-upstream-deprecated`
+  (Ziel, Abschaltdatum, Ersatz); das Log warnt einmal je Ziel. Gepflegte Tabelle mit Quelle:
+  OpenAI `/v1/audio/translations` sowie `whisper-1`, `gpt-4o(-mini)-transcribe(-diarize)`
+  (Abschaltung 2027-02-26, Ersatz `gpt-transcribe`), `tts-1`, `tts-1-hd`, `gpt-4o-mini-tts`
+  (2027-01-06, Ersatz nur über die Realtime-API), Anthropic `claude-opus-4-5-20251101`
+  (2027-01-22). Abschaltbar mit `server.data.deprecation_headers: false`.
+- **Preiskatalog mit angekündigten Preisänderungen** (AIGW-174): Einträge mit `validFrom` in der
+  Zukunft gelten erst ab diesem Tag; der Preisvorschlag nimmt den heute gültigen Preis und weist
+  auf die nächste Änderung hin.
 
 ### Geändert
 
@@ -35,6 +52,13 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   Modelle und reicht `xhigh` an Gemini 4 durch (bisher → `high`); `minimal` nur, wo unterstützt.
   Gemini 2.x auf Vertex AI behält `thinkingBudget`. Einstellungen `thinkingStyle: auto|level|budget`,
   `dropSampling`.
+- **Preiskatalog 2026-12-14** (AIGW-174, Preisseiten der Anbieter): neu OpenAI `gpt-6.3-astra`,
+  `gpt-6.2-sol`; Anthropic `claude-mythos-5-2`, `claude-fable-5-1`, `claude-mythos-5-1`,
+  `claude-fable-5`, `claude-mythos-5`; Gemini `gemini-4-neon`, `gemini-3.6-flash`,
+  `gemini-3-flash-preview`, Alias `gemini-embedding`. Korrigiert: `gemini-4-argon` und
+  `gemini-4-carbon` kosten 4 $/20 $ (bisher 2 $/10 $). Angekündigt: Gemini 3.8/3.6 Flash ab
+  2027-01-01 doppelt so teuer, Gemini 4 ab 2027-01-12 mit Cache-Schreibpreis (1,25 × Eingabe).
+  Bestehende `Price`-Ressourcen ändern sich nicht – Vorschläge unter „Preise“ übernehmen.
 
 ## [0.12.0] – 2026-12-14
 

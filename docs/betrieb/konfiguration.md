@@ -177,6 +177,10 @@ anschließendem Snapshot-Aufbau. Wer ein Feld umbenennt, merkt es dort.
   Deployment: `budget.amount` > 0 (ohne Budget das Feld weglassen), `warnAtPercent` 1–100
   (`422` bzw. Validierungsfehler beim Apply; `?force=true` hebt das nicht auf).
 - **Request-Body:** `server.data.max_body_bytes` (32 MiB), Audio `max_audio_bytes` (25 MiB).
+- **Abkündigungen der Anbieter:** `server.data.deprecation_headers` (Standard `true`) setzt
+  `Deprecation`/`Sunset`/`Link` und `x-aigw-upstream-deprecated`, wenn das Anbieter-Modell oder der
+  Endpunkt abgekündigt ist (z. B. OpenAI `whisper-1`, `tts-1`, `/v1/audio/translations`); das Log
+  warnt einmal je Ziel (AIGW-168).
 - **Mock-Anbieter:** `admin.allow_mock: true` ist Standard (Demos, Smoke-Tests). Für
   Produktion `false`, ebenso `admin.ui.mock: false`.
 

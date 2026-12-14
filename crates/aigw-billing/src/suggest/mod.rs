@@ -656,13 +656,22 @@ impl Suggester {
                     ProviderKind::AzureOpenAi => ProviderKind::OpenAi,
                     p => p,
                 };
-                if let Some((e, how)) = catalog.lookup(provider, plan.catalog_model) {
+                if let Some((e, how)) = catalog.lookup_at(provider, plan.catalog_model, now) {
                     out.source = Some(PriceSuggestionSource::Catalog);
                     out.matched = Some(format!("{}/{}", provider.as_str(), e.model));
                     if how == CatalogMatch::Base {
                         out.notes.push(format!(
                             "Katalogpreis des Basismodells {} (ohne Versionsanhang)",
                             e.model
+                        ));
+                    }
+                    if let Some(next) =
+                        catalog.upcoming(provider, plan.catalog_model, now)
+                    {
+                        out.notes.push(format!(
+                            "Angekündigte Preisänderung ab {} laut Katalog – dann erneut \
+                             übernehmen",
+                            next.valid_from.as_deref().unwrap_or_default()
                         ));
                     }
                     if provider != spec.provider {

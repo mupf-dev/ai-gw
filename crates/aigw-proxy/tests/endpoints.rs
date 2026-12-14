@@ -233,6 +233,42 @@ async fn embeddings_via_mock() {
 }
 
 #[tokio::test]
+async fn count_tokens_via_mock() {
+    // AIGW-172: Anthropic-Format ohne max_tokens, Schätzung mit dem Tokenizer, im Request-Log
+    // ohne Verbrauch und Kosten.
+    let (gw, capture) = mock_gateway().await;
+    let r = post(
+        gw,
+        "/v1/messages/count_tokens",
+        json!({"model": "mock", "system": "Sei knapp.",
+               "messages": [{"role": "user", "content": "Hallo Welt, wie geht es dir heute?"}]}),
+    )
+    .await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.header("x-aigw-token-count"), "estimate");
+    let n = r.json()["input_tokens"].as_u64().unwrap();
+    assert!(n > 5, "{n}");
+    let rec = capture.nth(1).await;
+    assert_eq!(rec.ingress, WireFormat::AnthropicMessages);
+    assert_eq!(rec.status, 200);
+    assert_eq!(rec.usage.input_tokens, 0);
+    assert!(rec.cost.is_none_or(|c| c == aigw_core::resource::Amount::ZERO), "{:?}", rec.cost);
+
+    // Längere Anfrage → mehr Tokens; Fehler im Anthropic-Format.
+    let r2 = post(
+        gw,
+        "/v1/messages/count_tokens",
+        json!({"model": "mock", "system": "Sei knapp.",
+               "messages": [{"role": "user", "content": "Hallo Welt, wie geht es dir heute? ".repeat(20)}]}),
+    )
+    .await;
+    assert!(r2.json()["input_tokens"].as_u64().unwrap() > n);
+    let r = post(gw, "/v1/messages/count_tokens", json!({"messages": []})).await;
+    assert_eq!(r.status, 400);
+    assert_eq!(r.json()["type"], "error");
+}
+
+#[tokio::test]
 async fn images_via_mock() {
     let (gw, capture) = mock_gateway().await;
     let r = post(
@@ -869,6 +905,17 @@ async fn env() -> Env {
         ),
     );
     add(
+        "openai-whisper",
+        deployment(
+            "openai-whisper",
+            ProviderKind::OpenAi,
+            &v1,
+            "whisper-1",
+            &[("apiKey", "sk-up")],
+            fast.clone(),
+        ),
+    );
+    add(
         "openai-fail",
         deployment(
             "openai-fail",
@@ -1173,6 +1220,51 @@ async fn openai_images_and_audio() {
     .await;
     assert_eq!(r.status, 400);
     assert_eq!(r.json()["error"]["code"], "unsupported_capability");
+}
+
+#[tokio::test]
+async fn deprecated_upstream_models_and_endpoints_are_flagged() {
+    // AIGW-168: abgekündigtes Modell (whisper-1) und Endpunkt (/v1/audio/translations) bei
+    // OpenAI → Deprecation/Sunset/Link und x-aigw-upstream-deprecated.
+    let e = env().await;
+    let r = post_form(
+        e.gw,
+        "/v1/audio/transcriptions",
+        audio_form("openai-whisper", None, b"x"),
+    )
+    .await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.header("deprecation"), "@1787702400");
+    assert_eq!(r.header("sunset"), "Fri, 26 Feb 2027 00:00:00 GMT");
+    assert!(r.header("link").contains("rel=\"deprecation\""));
+    let info = r.header("x-aigw-upstream-deprecated");
+    assert!(info.starts_with("model whisper-1; sunset=2027-02-26"), "{info}");
+    assert!(info.contains("gpt-transcribe"), "{info}");
+
+    let r = post_form(
+        e.gw,
+        "/v1/audio/translations",
+        audio_form("openai", Some("text"), b"x"),
+    )
+    .await;
+    assert_eq!(r.status, 200);
+    assert!(
+        r.header("x-aigw-upstream-deprecated")
+            .starts_with("endpoint /v1/audio/translations; sunset=2027-02-26"),
+        "{}",
+        r.header("x-aigw-upstream-deprecated")
+    );
+
+    // Transkription mit aktuellem Modell bzw. Übersetzung über einen anderen Anbieter: nichts.
+    for (path, model) in [
+        ("/v1/audio/transcriptions", "openai"),
+        ("/v1/audio/translations", "compat"),
+    ] {
+        let r = post_form(e.gw, path, audio_form(model, Some("text"), b"x")).await;
+        assert_eq!(r.status, 200);
+        assert_eq!(r.header("deprecation"), "", "{path} {model}");
+        assert_eq!(r.header("x-aigw-upstream-deprecated"), "", "{path} {model}");
+    }
 }
 
 #[tokio::test]

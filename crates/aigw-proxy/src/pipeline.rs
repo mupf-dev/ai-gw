@@ -203,15 +203,14 @@ impl<'a> Pipeline<'a> {
         Ok(body)
     }
 
-    /// Modellfreigabe des Keys, Route der Modellgruppe und deren Fähigkeit, danach Limits und
-    /// Budgets (eine Reservierung je Anfrage mit dem geschätzten Bedarf `est`).
-    pub(crate) async fn route(
+    /// Modellfreigabe des Keys, Route der Modellgruppe und deren Fähigkeit – ohne Limits
+    /// (auch für `count_tokens`, AIGW-172).
+    pub(crate) fn resolve_route(
         &mut self,
         auth: &AuthContext,
         model: &str,
         cap: Capability,
-        est: TokenEstimate,
-    ) -> Result<Arc<GroupRoute>, UpstreamError> {
+    ) -> Result<(Arc<GroupRoute>, Option<Arc<ModelGroupCtx>>), UpstreamError> {
         if model.trim().is_empty() {
             return Err(UpstreamError::from(
                 ApiError::invalid_request("model darf nicht leer sein").with_param("model"),
@@ -241,6 +240,19 @@ impl<'a> Pipeline<'a> {
             return Err(UpstreamError::from(route.unsupported_error(cap)));
         }
         drop(route_span);
+        Ok((route, group))
+    }
+
+    /// Modellfreigabe des Keys, Route der Modellgruppe und deren Fähigkeit, danach Limits und
+    /// Budgets (eine Reservierung je Anfrage mit dem geschätzten Bedarf `est`).
+    pub(crate) async fn route(
+        &mut self,
+        auth: &AuthContext,
+        model: &str,
+        cap: Capability,
+        est: TokenEstimate,
+    ) -> Result<Arc<GroupRoute>, UpstreamError> {
+        let (route, group) = self.resolve_route(auth, model, cap)?;
         // Limits und Budgets (Architektur §3, Schritt 4; AIGW-30/31), abgeschlossen im
         // Recorder (Kosten, Budget, Abgleich mit der Usage).
         match self
@@ -430,6 +442,11 @@ fn apply_headers(st: &ProxyState, info: &RouteInfo, format: ErrorFormat, res: &m
     }
     if let Some(h) = &info.ratelimit {
         h.apply(format, res.headers_mut(), SystemTime::now());
+    }
+    if st.config.deprecation_headers
+        && let Some((d, model)) = &info.deprecation
+    {
+        crate::deprecation::apply(d, model, res.headers_mut());
     }
     info.apply_plugins(res);
 }
