@@ -7,6 +7,8 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+## [0.13.0] – 2026-12-14
+
 ### Hinzugefügt
 
 - **Modell-Fähigkeiten in der Modellliste** (AIGW-179, Konzept 10 §11, E57): `GET /v1/models`
@@ -977,7 +979,8 @@ Vorabständen):
 
 - GitOps-Manifeste: höchstens 1 024 YAML-Dokumente je Datei.
 
-[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.13.0
 [0.12.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.12.0
 [0.11.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.11.0
 [0.10.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.10.0
