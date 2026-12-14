@@ -722,6 +722,75 @@ pub struct ModelGroupSpec {
     #[serde(default, skip_serializing_if = "JsonObject::is_empty")]
     #[schema(value_type = Object)]
     pub settings: JsonObject,
+    /// Fähigkeiten für die Modellliste (`GET /v1/models`, `GET /model_group/info`; AIGW-179).
+    /// Nur Angaben für Clients – das Gateway prüft Anfragen nicht dagegen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_info: Option<ModelGroupInfo>,
+}
+
+/// Fähigkeiten einer Modellgruppe für Clients (AIGW-179). Alle Felder optional; was fehlt,
+/// leitet das Gateway – wo sicher möglich – aus den Deployments ab oder lässt es weg.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelGroupInfo {
+    /// Anzeigename (Anthropic-Format `display_name`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    /// Unterstützt Reasoning/Thinking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<bool>,
+    /// Erlaubte Reasoning-Stufen (`reasoning_effort`); leer = nicht angegeben.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning_efforts: Vec<ReasoningEffortLevel>,
+    /// Nimmt Bilder als Eingabe an.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vision: Option<bool>,
+    /// Unterstützt Tool-/Function-Calling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<bool>,
+    /// Kontextfenster (Eingabe-Tokens).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_input_tokens: Option<u64>,
+    /// Höchstzahl der Ausgabe-Tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
+}
+
+/// Reasoning-Stufe (`reasoning_effort`) für [`ModelGroupInfo::reasoning_efforts`].
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, ToSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningEffortLevel {
+    /// Kein Reasoning.
+    None,
+    /// Minimal.
+    Minimal,
+    /// Niedrig.
+    Low,
+    /// Mittel.
+    Medium,
+    /// Hoch.
+    High,
+    /// Sehr hoch.
+    Xhigh,
+    /// Maximal.
+    Max,
+}
+
+impl ReasoningEffortLevel {
+    /// Bezeichner.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Minimal => "minimal",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Xhigh => "xhigh",
+            Self::Max => "max",
+        }
+    }
 }
 
 /// Eingabeform von [`ModelGroupSpec`] (vor der Übernahme von `settings.capabilities`).
@@ -740,6 +809,8 @@ struct RawModelGroupSpec {
     limits: Vec<LimitSpec>,
     #[serde(default)]
     settings: JsonObject,
+    #[serde(default)]
+    model_info: Option<ModelGroupInfo>,
 }
 
 impl TryFrom<RawModelGroupSpec> for ModelGroupSpec {
@@ -753,6 +824,7 @@ impl TryFrom<RawModelGroupSpec> for ModelGroupSpec {
             fallbacks: r.fallbacks,
             limits: r.limits,
             settings: r.settings,
+            model_info: r.model_info,
         };
         spec.lift_legacy_capabilities()?;
         Ok(spec)

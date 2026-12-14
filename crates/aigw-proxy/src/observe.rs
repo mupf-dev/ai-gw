@@ -155,6 +155,8 @@ pub(crate) struct Recorder {
     stream_out: Option<Box<crate::semconv::StreamOutput>>,
     /// Hinweise an die Anwendung (AIGW-177), geteilt mit der Pipeline.
     notices: Notices,
+    /// Kosten nach [`Self::finish`] (für `x-aigw-cost`, AIGW-180).
+    final_cost: Option<aigw_core::resource::Amount>,
 }
 
 impl Recorder {
@@ -188,6 +190,7 @@ impl Recorder {
             finish_reasons: Vec::new(),
             stream_out: None,
             notices: Notices::new(),
+            final_cost: None,
         }
     }
 
@@ -396,6 +399,15 @@ impl Recorder {
         if let Some(r) = self.rec() {
             r.model_alias = Some(req.model.clone());
             r.stream = req.is_stream();
+            // AIGW-181: Tags aus `metadata.tags` (Anthropic/OpenAI) bzw. `tags` (LiteLLM).
+            if let Some(t) = req
+                .metadata
+                .as_ref()
+                .and_then(|m| m.get("tags"))
+                .or_else(|| req.extra.get("tags"))
+            {
+                r.tags = aigw_core::observe::clean_tags(t);
+            }
         }
         if !self.span.is_disabled() {
             let s = &self.span;
@@ -731,6 +743,11 @@ impl Recorder {
     }
 
     /// Schließt ab und übergibt den Datensatz (nur beim ersten Aufruf).
+    /// Kosten der Anfrage nach [`Self::finish`] (`None` = kein Preis bekannt bzw. noch offen).
+    pub(crate) fn final_cost(&self) -> Option<aigw_core::resource::Amount> {
+        self.final_cost
+    }
+
     pub(crate) fn finish(&mut self, client_aborted: bool) {
         let Some(mut r) = self.record.take() else {
             return;
@@ -795,6 +812,7 @@ impl Recorder {
                 self.span.record("aigw.notices", codes.join(","));
             }
         }
+        self.final_cost = r.cost;
         if let Some(h) = self.guardrails.take() {
             r.guardrails = h.take();
             if !r.guardrails.is_empty() && !self.span.is_disabled() {

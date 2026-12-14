@@ -293,6 +293,11 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         "run_auto",
         include_str!("../migrations/sqlite/0026_run_auto.sql"),
     ),
+    (
+        27,
+        "model_info",
+        include_str!("../migrations/sqlite/0027_model_info.sql"),
+    ),
 ];
 
 /// Migrationssatz für Postgres (`migrations/postgres/`), gleiche Versionen wie SQLite.
@@ -426,6 +431,11 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         26,
         "run_auto",
         include_str!("../migrations/postgres/0026_run_auto.sql"),
+    ),
+    (
+        27,
+        "model_info",
+        include_str!("../migrations/postgres/0027_model_info.sql"),
     ),
 ];
 

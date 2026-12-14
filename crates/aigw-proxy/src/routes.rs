@@ -79,6 +79,7 @@ impl StaticRoutes {
                 display_name: None,
                 created: 0,
                 owned_by: aigw_core::NAME.to_owned(),
+                caps: aigw_core::ir::ModelCaps::default(),
             });
         }
         self.routes.insert(model, route);

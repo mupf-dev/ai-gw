@@ -25,6 +25,12 @@ server:
     # Header Deprecation/Sunset/Link + x-aigw-upstream-deprecated, wenn das Anbieter-Modell
     # oder der Endpunkt abgekündigt ist (AIGW-168), dazu eine Warnung je Ziel im Log
     deprecation_headers: true
+    # Header x-aigw-cost / x-aigw-cost-currency mit den Kosten der Anfrage (AIGW-180; nicht
+    # bei Streams – dort stehen die Kosten im Request-Log)
+    cost_headers: true
+    # LiteLLM-Kompatibilität (AIGW-179/181): GET /model_group/info, /health/liveliness,
+    # /health/readiness und – mit cost_headers und Währung USD – x-litellm-response-cost
+    litellm_compat: true
     # Höchstzahl gleichzeitiger Verbindungen (0 = unbegrenzt); weitere → sofort 503 (S-32)
     max_connections: 10000
   control:

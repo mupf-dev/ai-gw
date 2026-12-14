@@ -164,6 +164,7 @@ impl Processor {
                     acting_agent: a.acting_agent.clone(),
                 }
             }),
+            tags: r.tags.clone(),
         }
     }
 

@@ -41,6 +41,7 @@ use crate::provider::Capability;
 use crate::request_id::{RequestId, RequestStart};
 use crate::routing::GroupRoute;
 use crate::routing::exec::{self, Operation, Outcome};
+use crate::{COST_CURRENCY_HEADER, COST_HEADER, LITELLM_COST_HEADER};
 
 /// Zustand einer Anfrage auf dem Weg durch die Pipeline.
 pub(crate) struct Pipeline<'a> {
@@ -416,6 +417,7 @@ impl<'a> Pipeline<'a> {
             .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
         self.headers(&mut res);
         crate::notices::apply_headers(cfg, &notices, res.headers_mut());
+        cost_headers(self.st, self.rec.final_cost(), &mut res);
         res
     }
 
@@ -457,6 +459,29 @@ impl<'a> Pipeline<'a> {
     }
 }
 
+/// Kosten-Header einer vollständigen Antwort (`server.data.cost_headers`, AIGW-180). Ohne
+/// bekannten Preis fehlen sie; `x-litellm-response-cost` nur bei Währung `USD`.
+pub(crate) fn cost_headers(
+    st: &ProxyState,
+    cost: Option<aigw_core::resource::Amount>,
+    res: &mut Response,
+) {
+    let (true, Some(cost)) = (st.config.cost_headers, cost) else {
+        return;
+    };
+    let Ok(v) = HeaderValue::from_str(&cost.to_string()) else {
+        return;
+    };
+    let h = res.headers_mut();
+    if st.config.litellm_compat && st.config.currency == "USD" {
+        h.insert(LITELLM_COST_HEADER, v.clone());
+    }
+    h.insert(COST_HEADER, v);
+    if let Ok(c) = HeaderValue::from_str(&st.config.currency) {
+        h.insert(COST_CURRENCY_HEADER, c);
+    }
+}
+
 /// Routing-Header (falls eingeschaltet) und Rate-Limit-Header.
 fn apply_headers(st: &ProxyState, info: &RouteInfo, format: ErrorFormat, res: &mut Response) {
     if st.config.routing_headers {
@@ -493,4 +518,43 @@ pub(crate) fn ok_with(content_type: &str, body: Body) -> Response {
         HeaderValue::from_static("nosniff"),
     );
     res
+}
+
+#[cfg(test)]
+mod cost_header_tests {
+    use aigw_core::resource::Amount;
+    use axum::body::Body;
+    use axum::response::Response;
+
+    use super::*;
+
+    fn res() -> Response {
+        Response::new(Body::empty())
+    }
+
+    #[test]
+    fn cost_headers_by_config() {
+        let mut st = ProxyState::mock();
+        let mut r = res();
+        cost_headers(&st, Some(Amount::from_nanos(1_234_500)), &mut r);
+        assert_eq!(r.headers()[COST_HEADER], "0.0012345");
+        assert_eq!(r.headers()[COST_CURRENCY_HEADER], "USD");
+        assert_eq!(r.headers()[LITELLM_COST_HEADER], "0.0012345");
+
+        // Andere Währung: kein LiteLLM-Header (der erwartet USD).
+        st.config.currency = "EUR".into();
+        let mut r = res();
+        cost_headers(&st, Some(Amount::from_nanos(1)), &mut r);
+        assert_eq!(r.headers()[COST_CURRENCY_HEADER], "EUR");
+        assert!(r.headers().get(LITELLM_COST_HEADER).is_none());
+
+        // Ohne Preis bzw. abgeschaltet: nichts.
+        let mut r = res();
+        cost_headers(&st, None, &mut r);
+        assert!(r.headers().is_empty());
+        st.config.cost_headers = false;
+        let mut r = res();
+        cost_headers(&st, Some(Amount::from_nanos(5)), &mut r);
+        assert!(r.headers().is_empty());
+    }
 }

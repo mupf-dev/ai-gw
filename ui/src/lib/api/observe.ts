@@ -103,6 +103,8 @@ export interface RequestLogQuery extends Query {
   traceId?: string;
   parentRequestId?: string;
   runId?: string;
+  /** Tag des Clients (`metadata.tags`, AIGW-181). */
+  tag?: string;
 }
 
 export const requestLogs = (q: RequestLogQuery, limit = 50, cursor?: string) => listPage<RequestLogItem>('/admin/api/v1/request-logs', q, limit, cursor);

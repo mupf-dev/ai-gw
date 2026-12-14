@@ -3621,6 +3621,142 @@
         ]
       }
     },
+    "/admin/api/v1/costs/tags": {
+      "get": {
+        "tags": [
+          "costs"
+        ],
+        "summary": "Kosten je Tag (`metadata.tags` der Anfragen, AIGW-181), z. B. je Projekt. Quelle ist das\nRequest-Log – Daten gibt es nur innerhalb von dessen Aufbewahrung (`observe.retention`).",
+        "operationId": "tags",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "description": "Beginn (RFC 3339; Standard: `to` − 30 Tage).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "Ende (RFC 3339, exklusive; Standard: jetzt).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "modelGroup",
+            "in": "query",
+            "description": "Modellgruppen.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "team",
+            "in": "query",
+            "description": "Teams (Name oder ID).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "query",
+            "description": "API-Keys (Name oder ID).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "organization",
+            "in": "query",
+            "description": "Organisationen (Name oder ID).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Anzahl (1–500, Standard 50); absteigend nach Kosten.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kosten je Tag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagCosts"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ungültige Parameter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nicht angemeldet",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Filter außerhalb des Geltungsbereichs",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unbekannter Name in einem Filter",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ]
+      }
+    },
     "/admin/api/v1/deployments": {
       "get": {
         "tags": [
@@ -11337,6 +11473,15 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Nur Anfragen mit diesem Tag (`metadata.tags` des Clients, AIGW-181).",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           },
           {
@@ -22733,6 +22878,66 @@
           }
         }
       },
+      "ModelGroupInfo": {
+        "type": "object",
+        "description": "Fähigkeiten einer Modellgruppe für Clients (AIGW-179). Alle Felder optional; was fehlt,\nleitet das Gateway – wo sicher möglich – aus den Deployments ab oder lässt es weg.",
+        "properties": {
+          "displayName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Anzeigename (Anthropic-Format `display_name`)."
+          },
+          "maxInputTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Kontextfenster (Eingabe-Tokens).",
+            "minimum": 0
+          },
+          "maxOutputTokens": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Höchstzahl der Ausgabe-Tokens.",
+            "minimum": 0
+          },
+          "reasoning": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Unterstützt Reasoning/Thinking."
+          },
+          "reasoningEfforts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReasoningEffortLevel"
+            },
+            "description": "Erlaubte Reasoning-Stufen (`reasoning_effort`); leer = nicht angegeben."
+          },
+          "tools": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Unterstützt Tool-/Function-Calling."
+          },
+          "vision": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Nimmt Bilder als Eingabe an."
+          }
+        },
+        "additionalProperties": false
+      },
       "ModelGroupInput": {
         "type": "object",
         "required": [
@@ -22804,6 +23009,17 @@
               "$ref": "#/components/schemas/LimitSpec"
             },
             "description": "Globale Limits der Modellgruppe."
+          },
+          "modelInfo": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ModelGroupInfo",
+                "description": "Fähigkeiten für die Modellliste (`GET /v1/models`, `GET /model_group/info`; AIGW-179).\nNur Angaben für Clients – das Gateway prüft Anfragen nicht dagegen."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "routing": {
             "$ref": "#/components/schemas/RoutingStrategy",
@@ -24808,6 +25024,19 @@
           }
         }
       },
+      "ReasoningEffortLevel": {
+        "type": "string",
+        "description": "Reasoning-Stufe (`reasoning_effort`) für [`ModelGroupInfo::reasoning_efforts`].",
+        "enum": [
+          "none",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
       "RequestLogDetail": {
         "allOf": [
           {
@@ -25081,6 +25310,13 @@
           "stream": {
             "type": "boolean",
             "description": "Streaming."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags des Clients (`metadata.tags`, AIGW-181)."
           },
           "team": {
             "type": [
@@ -26690,6 +26926,73 @@
             "type": "integer",
             "description": "Zu ändern.",
             "minimum": 0
+          }
+        }
+      },
+      "TagCostRow": {
+        "type": "object",
+        "description": "Kosten eines Tags.",
+        "required": [
+          "tag",
+          "requests",
+          "cost",
+          "inputTokens",
+          "outputTokens"
+        ],
+        "properties": {
+          "cost": {
+            "$ref": "#/components/schemas/Amount",
+            "description": "Kosten."
+          },
+          "inputTokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Eingabe-Tokens."
+          },
+          "outputTokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Ausgabe-Tokens."
+          },
+          "requests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Anfragen."
+          },
+          "tag": {
+            "type": "string",
+            "description": "Tag (`metadata.tags` des Clients)."
+          }
+        }
+      },
+      "TagCosts": {
+        "type": "object",
+        "description": "Kosten je Tag.",
+        "required": [
+          "from",
+          "to",
+          "currency",
+          "items"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "description": "Abrechnungswährung."
+          },
+          "from": {
+            "type": "string",
+            "description": "Beginn (RFC 3339)."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagCostRow"
+            },
+            "description": "Tags, absteigend nach Kosten. Eine Anfrage mit mehreren Tags zählt bei jedem."
+          },
+          "to": {
+            "type": "string",
+            "description": "Ende (RFC 3339, exklusive)."
           }
         }
       },

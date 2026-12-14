@@ -82,6 +82,8 @@
     }
   }
   const triggers = (on: string[] | undefined) => (on?.length ? on.map((t) => FALLBACK_TRIGGERS.find((x) => x.value === t)?.label ?? t).join(', ') : 'jeder Fehler');
+  // Fähigkeiten für Clients (AIGW-179): leer = automatisch bzw. nicht angegeben.
+  const yn = (v: boolean | null | undefined) => (v === true ? 'ja' : v === false ? 'nein' : 'automatisch');
 </script>
 
 <AsyncState loader={data}>
@@ -127,6 +129,20 @@
           <div><dt class="text-sm text-fg-muted">Deployments</dt><dd class="num font-medium">{deps.filter((d) => d.spec.enabled !== false).length} aktiv / {deps.length}</dd></div>
           <div><dt class="text-sm text-fg-muted">Limits</dt><dd class="font-medium">{group.spec.limits?.length ? `${group.spec.limits.length} Limit(s)` : 'keine'}</dd></div>
         </dl>
+        {#if group.spec.modelInfo}
+          {@const mi = group.spec.modelInfo}
+          <div class="mt-4" data-testid="model-info-view">
+            <h3 class="label-caps mb-1.5 text-fg-subtle">Fähigkeiten für Clients</h3>
+            <dl class="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
+              {#if mi.displayName}<div><dt class="text-fg-muted">Anzeigename</dt><dd>{mi.displayName}</dd></div>{/if}
+              <div><dt class="text-fg-muted">Reasoning</dt><dd>{yn(mi.reasoning)}{#if mi.reasoningEfforts?.length} ({mi.reasoningEfforts.join(', ')}){/if}</dd></div>
+              <div><dt class="text-fg-muted">Bilder</dt><dd>{yn(mi.vision)}</dd></div>
+              <div><dt class="text-fg-muted">Tools</dt><dd>{yn(mi.tools)}</dd></div>
+              {#if mi.maxInputTokens}<div><dt class="text-fg-muted">Kontextfenster</dt><dd class="num">{mi.maxInputTokens.toLocaleString('de-DE')}</dd></div>{/if}
+              {#if mi.maxOutputTokens}<div><dt class="text-fg-muted">Max. Ausgabe</dt><dd class="num">{mi.maxOutputTokens.toLocaleString('de-DE')}</dd></div>{/if}
+            </dl>
+          </div>
+        {/if}
         <div class="mt-4">
           <h3 class="label-caps mb-1.5 text-fg-subtle">Fallback-Kette</h3>
           {#if group.spec.fallbacks?.length}

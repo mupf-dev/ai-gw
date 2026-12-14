@@ -71,6 +71,10 @@
             <dt class="text-fg-muted">Kosten</dt><dd class="num text-sm">{amount(r.cost)}</dd>
             <dt class="text-fg-muted">Latenz</dt><dd class="num text-sm">{ms(r.latencyMs)}{r.ttftMs != null ? ` · erstes Token ${ms(r.ttftMs)}` : ''}</dd>
             <dt class="text-fg-muted">Cache</dt><dd class="font-mono text-sm">{r.cache ?? 'none'}</dd>
+            {#if r.tags?.length}
+              <dt class="text-fg-muted">Tags</dt>
+              <dd class="flex flex-wrap gap-1" data-testid="request-tags">{#each r.tags as t (t)}<a class="rounded-sm" href={href(`/logs?tag=${encodeURIComponent(t)}`)}><Badge mono>{t}</Badge></a>{/each}</dd>
+            {/if}
             {#if r.clientRequestId}<dt class="text-fg-muted">Client-ID</dt><dd class="font-mono text-sm break-all">{r.clientRequestId}</dd>{/if}
             {#if r.traceId}
               {@const link = traceLink(r.traceId)}

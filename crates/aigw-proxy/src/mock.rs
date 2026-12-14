@@ -146,6 +146,10 @@ pub fn mock_routes() -> StaticRoutes {
             display_name: Some(format!("Mock ({id})")),
             created: 1_763_000_000,
             owned_by: "ai-gw".to_owned(),
+            caps: aigw_core::ir::ModelCaps {
+                mode: Some("chat".to_owned()),
+                ..aigw_core::ir::ModelCaps::default()
+            },
         });
     }
     routes

@@ -182,6 +182,30 @@ anschließendem Snapshot-Aufbau. Wer ein Feld umbenennt, merkt es dort.
   `Deprecation`/`Sunset`/`Link` und `x-aigw-upstream-deprecated`, wenn das Anbieter-Modell oder der
   Endpunkt abgekündigt ist (z. B. OpenAI `whisper-1`, `tts-1`, `/v1/audio/translations`); das Log
   warnt einmal je Ziel (AIGW-168).
+- **Kosten je Antwort:** `server.data.cost_headers` (Standard `true`) setzt bei vollständigen
+  Antworten `x-aigw-cost` (Dezimalbetrag) und `x-aigw-cost-currency` (`billing.currency`), sofern
+  ein Preis bekannt ist (AIGW-180). Bei Streams sind die Header schon gesendet, bevor die
+  Kosten feststehen – dort stehen sie im Request-Log (`GET /admin/api/v1/request-logs`) und in der
+  Kostenanalyse.
+- **LiteLLM-Kompatibilität:** `server.data.litellm_compat` (Standard `true`) bietet
+  `GET /model_group/info` (Fähigkeiten der Modellgruppen, Anmeldung wie `/v1/models`),
+  `GET /health/liveliness` und `GET /health/readiness` (wie `/healthz`) und – mit
+  `cost_headers` und Währung `USD` – `x-litellm-response-cost` (AIGW-179/180/181). Beide Schalter
+  sind auch per Umgebungsvariable (`AIGW_SERVER__DATA__COST_HEADERS`,
+  `AIGW_SERVER__DATA__LITELLM_COMPAT`) und als Startwert in der Admin-UI änderbar.
+- **Fähigkeiten der Modellgruppen** (`spec.modelInfo`, AIGW-179): `displayName`, `reasoning`,
+  `reasoningEfforts` (`none|minimal|low|medium|high|xhigh|max`), `vision`, `tools`,
+  `maxInputTokens`, `maxOutputTokens` – alles optional, pflegbar per YAML/GitOps und im Formular
+  der Modellgruppe. `GET /v1/models` (OpenAI- und Anthropic-Format) und `/model_group/info` geben
+  sie als `mode`, `supports_reasoning`, `supported_reasoning_efforts`, `supports_vision`,
+  `supports_function_calling`, `max_input_tokens`, `max_output_tokens` aus. Ohne Angabe leitet
+  das Gateway nur Sicheres ab: `mode` aus `capabilities`; bei Claude ab Generation 4 (alle
+  aktiven Deployments) Reasoning, Bilder und Tools. Reasoning-Stufen und Token-Grenzen werden
+  nie geraten.
+- **Tags je Anfrage** (AIGW-181): `metadata.tags` (Anthropic/OpenAI) bzw. `tags` (LiteLLM-Stil)
+  als Liste oder kommagetrennt; höchstens 16 Tags zu je 64 Zeichen. Sie stehen im Request-Log
+  (Filter `?tag=`), und `GET /admin/api/v1/costs/tags` summiert Kosten und Anfragen je Tag (aus
+  dem Request-Log, also innerhalb von `observe.retention`).
 - **Mock-Anbieter:** `admin.allow_mock: true` ist Standard (Demos, Smoke-Tests). Für
   Produktion `false`, ebenso `admin.ui.mock: false`.
 

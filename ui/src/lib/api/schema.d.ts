@@ -471,6 +471,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/costs/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Kosten je Tag (`metadata.tags` der Anfragen, AIGW-181), z. B. je Projekt. Quelle ist das
+         *     Request-Log – Daten gibt es nur innerhalb von dessen Aufbewahrung (`observe.retention`).
+         */
+        get: operations["tags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/deployments": {
         parameters: {
             query?: never;
@@ -4298,6 +4318,32 @@ export interface components {
             /** @description Spezifikation. */
             spec: components["schemas"]["ModelGroupSpec"];
         };
+        /**
+         * @description Fähigkeiten einer Modellgruppe für Clients (AIGW-179). Alle Felder optional; was fehlt,
+         *     leitet das Gateway – wo sicher möglich – aus den Deployments ab oder lässt es weg.
+         */
+        ModelGroupInfo: {
+            /** @description Anzeigename (Anthropic-Format `display_name`). */
+            displayName?: string | null;
+            /**
+             * Format: int64
+             * @description Kontextfenster (Eingabe-Tokens).
+             */
+            maxInputTokens?: number | null;
+            /**
+             * Format: int64
+             * @description Höchstzahl der Ausgabe-Tokens.
+             */
+            maxOutputTokens?: number | null;
+            /** @description Unterstützt Reasoning/Thinking. */
+            reasoning?: boolean | null;
+            /** @description Erlaubte Reasoning-Stufen (`reasoning_effort`); leer = nicht angegeben. */
+            reasoningEfforts?: components["schemas"]["ReasoningEffortLevel"][];
+            /** @description Unterstützt Tool-/Function-Calling. */
+            tools?: boolean | null;
+            /** @description Nimmt Bilder als Eingabe an. */
+            vision?: boolean | null;
+        };
         ModelGroupInput: {
             /** @description Metadaten (`name`, `labels`; vom Server gepflegte Felder werden ignoriert). */
             metadata: components["schemas"]["ObjectMeta"];
@@ -4325,6 +4371,7 @@ export interface components {
             fallbacks?: components["schemas"]["Fallback"][];
             /** @description Globale Limits der Modellgruppe. */
             limits?: components["schemas"]["LimitSpec"][];
+            modelInfo?: components["schemas"]["ModelGroupInfo"] | null;
             /** @description Routing-Strategie. */
             routing?: components["schemas"]["RoutingStrategy"];
             /** @description Weitere Einstellungen (Timeouts, Retries …), Schema folgt mit dem Routing (AIGW-…). */
@@ -5078,6 +5125,11 @@ export interface components {
             /** @description Laufzeitzustand verfügbar (sonst alle aktiven Deployments `unknown`). */
             runtime: boolean;
         };
+        /**
+         * @description Reasoning-Stufe (`reasoning_effort`) für [`ModelGroupInfo::reasoning_efforts`].
+         * @enum {string}
+         */
+        ReasoningEffortLevel: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
         /** @description Einzelanfrage. */
         RequestLogDetail: components["schemas"]["RequestLogItem"] & {
             /** @description Upstream-Versuche in Reihenfolge (leer bei älteren Einträgen bzw. ohne Upstream). */
@@ -5181,6 +5233,8 @@ export interface components {
             status: number;
             /** @description Streaming. */
             stream: boolean;
+            /** @description Tags des Clients (`metadata.tags`, AIGW-181). */
+            tags?: string[];
             /** @description Team-Name. */
             team?: string | null;
             /** @description Team-ID. */
@@ -5812,6 +5866,39 @@ export interface components {
             unchanged: number;
             /** @description Zu ändern. */
             update: number;
+        };
+        /** @description Kosten eines Tags. */
+        TagCostRow: {
+            /** @description Kosten. */
+            cost: components["schemas"]["Amount"];
+            /**
+             * Format: int64
+             * @description Eingabe-Tokens.
+             */
+            inputTokens: number;
+            /**
+             * Format: int64
+             * @description Ausgabe-Tokens.
+             */
+            outputTokens: number;
+            /**
+             * Format: int64
+             * @description Anfragen.
+             */
+            requests: number;
+            /** @description Tag (`metadata.tags` des Clients). */
+            tag: string;
+        };
+        /** @description Kosten je Tag. */
+        TagCosts: {
+            /** @description Abrechnungswährung. */
+            currency: string;
+            /** @description Beginn (RFC 3339). */
+            from: string;
+            /** @description Tags, absteigend nach Kosten. Eine Anfrage mit mehreren Tags zählt bei jedem. */
+            items: components["schemas"]["TagCostRow"][];
+            /** @description Ende (RFC 3339, exklusive). */
+            to: string;
         };
         Team: {
             /**
@@ -8706,6 +8793,77 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CostSummary"];
+                };
+            };
+            /** @description Ungültige Parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Nicht angemeldet */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Filter außerhalb des Geltungsbereichs */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unbekannter Name in einem Filter */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    tags: {
+        parameters: {
+            query?: {
+                /** @description Beginn (RFC 3339; Standard: `to` − 30 Tage). */
+                from?: string;
+                /** @description Ende (RFC 3339, exklusive; Standard: jetzt). */
+                to?: string;
+                /** @description Modellgruppen. */
+                modelGroup?: string;
+                /** @description Teams (Name oder ID). */
+                team?: string;
+                /** @description API-Keys (Name oder ID). */
+                key?: string;
+                /** @description Organisationen (Name oder ID). */
+                organization?: string;
+                /** @description Anzahl (1–500, Standard 50); absteigend nach Kosten. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Kosten je Tag */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagCosts"];
                 };
             };
             /** @description Ungültige Parameter */
@@ -13915,6 +14073,8 @@ export interface operations {
                 traceId?: string;
                 /** @description Nur Streams (`true`) bzw. keine Streams (`false`). */
                 stream?: boolean;
+                /** @description Nur Anfragen mit diesem Tag (`metadata.tags` des Clients, AIGW-181). */
+                tag?: string;
                 /**
                  * @description Cache: `hit`, `miss`, `none`, `hit-exact`, `hit-semantic`, `bypass`,
                  *     `cache-embedding` (Embedding-Aufrufe des semantischen Caches, F191).

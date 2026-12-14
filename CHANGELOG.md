@@ -9,6 +9,25 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ### Hinzugefügt
 
+- **Modell-Fähigkeiten in der Modellliste** (AIGW-179, Konzept 10 §11, E57): `GET /v1/models`
+  (OpenAI- und Anthropic-Format) trägt `mode`, `supports_reasoning`,
+  `supported_reasoning_efforts`, `supports_vision`, `supports_function_calling`,
+  `max_input_tokens`, `max_output_tokens` – aus dem neuen optionalen Feld `spec.modelInfo` der
+  Modellgruppe (YAML/GitOps, Formular und Detailansicht der Modellgruppe), sonst sicher abgeleitet
+  (Claude ab Generation 4: Reasoning, Bilder, Tools) oder weggelassen. `displayName` erscheint als
+  Anthropic-`display_name`.
+- **LiteLLM-Kompatibilität** (AIGW-179/181, `server.data.litellm_compat`, Standard an):
+  `GET /model_group/info` (Fähigkeiten und Anbieter je Modellgruppe im LiteLLM-Format),
+  `GET /health/liveliness` und `GET /health/readiness`.
+- **Kosten je Antwort** (AIGW-180, `server.data.cost_headers`, Standard an): `x-aigw-cost` und
+  `x-aigw-cost-currency` bei vollständigen Antworten, mit `litellm_compat` und Währung `USD` auch
+  `x-litellm-response-cost`. Streams: Kosten im Request-Log.
+- **Tags je Anfrage** (AIGW-181): `metadata.tags` bzw. `tags` (≤ 16 × ≤ 64 Zeichen) im Request-Log,
+  Filter `tag` im Log-Explorer (Admin-API und UI, Tags in der Detailansicht) und
+  `GET /admin/api/v1/costs/tags` (Kosten und Anfragen je Tag). Keine Migration (Spalte
+  `request_log.metadata`).
+- **Rezept „KI-Desktop (MAID) über SymphonAI“** (`docs/betrieb/rezept-maid.md`, AIGW-184).
+
 - **Bedrock: strukturierte Ausgabe** (AIGW-170): `response_format: json_schema` →
   `outputConfig.textFormat` (Schema als String), Tool-`strict` → `toolSpec.strict`; Fähigkeit
   `json_schema` für Bedrock-Deployments. `json_object` bleibt ein Verlust (Converse kennt ihn nicht).
@@ -59,6 +78,8 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ### Geändert
 
+- Rezept Claude Code: `count_tokens` ist eine Schätzung mit dem Tokenizer der Modellgruppe
+  (AIGW-184; zuvor stand dort fälschlich eine volle Unterstützung).
 - **Gemini nach der Umleitung von 2.5** (AIGW-166, Konzept 06 §3e, E53): Die Gemini API leitet
   `gemini-2.5-pro`/`gemini-2.5-flash` seit 01.12.2026 auf 3.8 Flash bzw. 3.5 Flash-Lite um. Für die
   Gemini API und Gemini 3+ sendet der Adapter jetzt immer `thinkingLevel` (bisher `thinkingBudget`

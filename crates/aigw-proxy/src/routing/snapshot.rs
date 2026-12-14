@@ -394,13 +394,16 @@ impl SnapshotRoutes {
                 .metadata
                 .created_at
                 .map_or(0, OffsetDateTime::unix_timestamp);
+            let caps = crate::model_caps::caps_for(g);
+            let display_name = crate::model_caps::display_name(g);
             for n in std::iter::once(name).chain(g.group.spec.aliases.iter()) {
                 table.by_name.insert(n.clone(), Arc::clone(&route));
                 table.models.push(ModelInfo {
                     id: n.clone(),
-                    display_name: None,
+                    display_name: display_name.clone(),
                     created,
                     owned_by: aigw_core::NAME.to_owned(),
+                    caps: caps.clone(),
                 });
             }
             table.groups.push(route);

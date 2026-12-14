@@ -172,17 +172,38 @@ impl AuthContext {
             .filter(|(name, g)| **name == g.group.metadata.name && key.allows_model(g))
             .map(|(name, g)| ModelInfo {
                 id: name.clone(),
-                display_name: None,
+                display_name: crate::model_caps::display_name(g),
                 created: g
                     .group
                     .metadata
                     .created_at
                     .map_or(0, OffsetDateTime::unix_timestamp),
                 owned_by: "ai-gw".to_owned(),
+                caps: crate::model_caps::caps_for(g),
             })
             .collect();
         out.sort_by(|a, b| a.id.cmp(&b.id));
         Some(out)
+    }
+
+    /// Für `GET /model_group/info` (AIGW-179): wie [`Self::visible_models`], dazu die Anbieter
+    /// der aktiven Deployments je Gruppe.
+    pub fn visible_groups(&self) -> Option<Vec<(ModelInfo, Vec<&'static str>)>> {
+        let snap = self.snapshot.as_ref()?;
+        let models = self.visible_models()?;
+        Some(
+            models
+                .into_iter()
+                .map(|m| {
+                    let providers = snap
+                        .model_groups
+                        .get(&m.id)
+                        .map(|g| crate::model_caps::providers(g))
+                        .unwrap_or_default();
+                    (m, providers)
+                })
+                .collect(),
+        )
     }
 }
 

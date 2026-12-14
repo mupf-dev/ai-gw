@@ -33,7 +33,19 @@
     { value: 'audio-transcription', label: 'Transkription' },
     { value: 'audio-speech', label: 'Sprachausgabe' },
   ];
-  const blank = () => ({ name: '', aliases: '', routing: 'weighted' as S['RoutingStrategy'], fallbacks: [] as S['Fallback'][], capabilities: ['chat'] as S['ModelCapability'][], settings: {} as Record<string, unknown> });
+  // Fähigkeiten für Clients (AIGW-179, `modelInfo`): leer/„automatisch“ = Gateway leitet ab bzw. lässt weg.
+  const EFFORTS: S['ReasoningEffortLevel'][] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+  const TRI = [
+    { value: 'auto', label: 'Automatisch', hint: 'Vom Gateway abgeleitet (z. B. Claude ab Generation 4) oder nicht angegeben' },
+    { value: 'true', label: 'Ja' },
+    { value: 'false', label: 'Nein' },
+  ];
+  const blankInfo = () => ({ displayName: '', reasoning: 'auto', vision: 'auto', tools: 'auto', efforts: [] as S['ReasoningEffortLevel'][], maxIn: '', maxOut: '' });
+  const blank = () => ({ name: '', aliases: '', routing: 'weighted' as S['RoutingStrategy'], fallbacks: [] as S['Fallback'][], capabilities: ['chat'] as S['ModelCapability'][], settings: {} as Record<string, unknown>, info: blankInfo() });
+  const tri = (v: boolean | null | undefined) => (v === true ? 'true' : v === false ? 'false' : 'auto');
+  const fromTri = (v: string) => (v === 'true' ? true : v === 'false' ? false : undefined);
+  const TOKEN_MAX = 100_000_000;
+  const tokenErr = (v: string) => v.trim() !== '' && !(/^\d+$/.test(v.trim()) && +v > 0 && +v <= TOKEN_MAX);
   let settingsInvalid = $state(false);
   let form = $state(blank());
   let loaded = $state<ModelGroup | null>(null);
@@ -72,6 +84,15 @@
         fallbacks: (s.fallbacks ?? []).map((f) => ({ modelGroup: f.modelGroup, on: [...(f.on ?? [])] })),
         capabilities: s.capabilities?.length ? [...s.capabilities] : ['chat'],
         settings: { ...((s.settings ?? {}) as Record<string, unknown>) },
+        info: {
+          displayName: s.modelInfo?.displayName ?? '',
+          reasoning: tri(s.modelInfo?.reasoning),
+          vision: tri(s.modelInfo?.vision),
+          tools: tri(s.modelInfo?.tools),
+          efforts: [...(s.modelInfo?.reasoningEfforts ?? [])],
+          maxIn: s.modelInfo?.maxInputTokens != null ? String(s.modelInfo.maxInputTokens) : '',
+          maxOut: s.modelInfo?.maxOutputTokens != null ? String(s.modelInfo.maxOutputTokens) : '',
+        },
       };
     } catch (e) {
       handleError(e, { action: 'Modellgruppe laden' });
@@ -92,10 +113,26 @@
     if (settingsInvalid) e.settings = 'Einstellungen prüfen (ungültige Zahl bzw. kein gültiges JSON).';
     if (form.fallbacks.some((f) => !f.modelGroup)) e.fallbacks = 'Jeder Fallback braucht eine Ziel-Gruppe.';
     if (!form.capabilities.length) e.capabilities = 'Mindestens eine Fähigkeit wählen.';
+    const inf = form.info;
+    if (inf.displayName.length > 128) e.displayName = 'Höchstens 128 Zeichen.';
+    if (tokenErr(inf.maxIn)) e.maxIn = 'Ganze Zahl zwischen 1 und 100 000 000.';
+    if (tokenErr(inf.maxOut)) e.maxOut = 'Ganze Zahl zwischen 1 und 100 000 000.';
+    if (inf.reasoning === 'false' && inf.efforts.length) e.efforts = 'Reasoning-Stufen nur mit Reasoning.';
     errors = e;
     formError = null;
     if (Object.keys(e).length) return;
     const name = editName ?? form.name;
+    const info: S['ModelGroupInfo'] = {};
+    if (inf.displayName.trim()) info.displayName = inf.displayName.trim();
+    const r = fromTri(inf.reasoning);
+    const v = fromTri(inf.vision);
+    const t = fromTri(inf.tools);
+    if (r !== undefined) info.reasoning = r;
+    if (v !== undefined) info.vision = v;
+    if (t !== undefined) info.tools = t;
+    if (inf.efforts.length) info.reasoningEfforts = EFFORTS.filter((x) => inf.efforts.includes(x));
+    if (inf.maxIn.trim()) info.maxInputTokens = +inf.maxIn;
+    if (inf.maxOut.trim()) info.maxOutputTokens = +inf.maxOut;
     const spec: S['ModelGroupSpec'] = {
       ...(loaded?.spec ?? {}),
       aliases,
@@ -104,6 +141,7 @@
       // Nur Chat = Standard (Feld weglassen).
       capabilities: form.capabilities.length === 1 && form.capabilities[0] === 'chat' ? [] : CAPABILITIES.map((c) => c.value).filter((c) => form.capabilities.includes(c)),
       settings: (settings ?? {}) as S['ModelGroupSpec']['settings'],
+      modelInfo: Object.keys(info).length ? info : undefined,
     };
     busy = true;
     try {
@@ -170,6 +208,52 @@
           {/each}
         </div>
         {#if errors.capabilities}<p class="flex items-center gap-1 text-xs text-danger-fg"><Icon name="alert" size={12} />{errors.capabilities}</p>{/if}
+      </fieldset>
+
+      <fieldset class="grid gap-3 sm:col-span-2 sm:grid-cols-3" data-testid="model-info">
+        <legend class="mb-1.5 text-sm font-medium text-fg">Fähigkeiten für Clients <span class="text-xs font-normal text-fg-subtle">(GET /v1/models und /model_group/info; leer = automatisch bzw. nicht angegeben)</span></legend>
+        <Field label="Anzeigename" optional error={errors.displayName} class="sm:col-span-3">
+          {#snippet children({ id, describedby, invalid })}
+            <Input {id} bind:value={form.info.displayName} aria-describedby={describedby} aria-invalid={invalid || undefined} placeholder="Claude Sonnet" autocomplete="off" />
+          {/snippet}
+        </Field>
+        <Field label="Reasoning">
+          {#snippet children({ id })}<Select {id} bind:value={form.info.reasoning} items={TRI} />{/snippet}
+        </Field>
+        <Field label="Bilder (Vision)">
+          {#snippet children({ id })}<Select {id} bind:value={form.info.vision} items={TRI} />{/snippet}
+        </Field>
+        <Field label="Tools">
+          {#snippet children({ id })}<Select {id} bind:value={form.info.tools} items={TRI} />{/snippet}
+        </Field>
+        <div class="flex flex-col gap-1.5 sm:col-span-3">
+          <span class="text-sm font-medium text-fg">Reasoning-Stufen <span class="text-xs font-normal text-fg-subtle">(keine = nicht angegeben)</span></span>
+          <div class="flex flex-wrap gap-x-4 gap-y-1.5" role="group" aria-label="Reasoning-Stufen">
+            {#each EFFORTS as ef (ef)}
+              <label class="flex items-center gap-1.5 text-sm">
+                <Checkbox.Root
+                  checked={form.info.efforts.includes(ef)}
+                  onCheckedChange={(c) => (form.info.efforts = c ? [...form.info.efforts, ef] : form.info.efforts.filter((x) => x !== ef))}
+                  class={checkbox}
+                >
+                  {#snippet children({ checked })}{#if checked}<Icon name="check" size={12} />{/if}{/snippet}
+                </Checkbox.Root>
+                {ef}
+              </label>
+            {/each}
+          </div>
+          {#if errors.efforts}<p class="flex items-center gap-1 text-xs text-danger-fg"><Icon name="alert" size={12} />{errors.efforts}</p>{/if}
+        </div>
+        <Field label="Kontextfenster (Eingabe-Tokens)" optional error={errors.maxIn}>
+          {#snippet children({ id, describedby, invalid })}
+            <Input {id} bind:value={form.info.maxIn} inputmode="numeric" aria-describedby={describedby} aria-invalid={invalid || undefined} placeholder="200000" autocomplete="off" />
+          {/snippet}
+        </Field>
+        <Field label="Max. Ausgabe-Tokens" optional error={errors.maxOut}>
+          {#snippet children({ id, describedby, invalid })}
+            <Input {id} bind:value={form.info.maxOut} inputmode="numeric" aria-describedby={describedby} aria-invalid={invalid || undefined} placeholder="64000" autocomplete="off" />
+          {/snippet}
+        </Field>
       </fieldset>
 
       <fieldset class="flex flex-col gap-2 sm:col-span-2" data-testid="fallbacks">

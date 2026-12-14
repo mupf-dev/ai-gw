@@ -465,6 +465,8 @@ pub(crate) struct LogListQuery {
     trace_id: Option<String>,
     /// Nur Streams (`true`) bzw. keine Streams (`false`).
     stream: Option<bool>,
+    /// Nur Anfragen mit diesem Tag (`metadata.tags` des Clients, AIGW-181).
+    tag: Option<String>,
     /// Cache: `hit`, `miss`, `none`, `hit-exact`, `hit-semantic`, `bypass`,
     /// `cache-embedding` (Embedding-Aufrufe des semantischen Caches, F191).
     cache: Option<String>,
@@ -741,6 +743,9 @@ pub struct RequestLogItem {
     /// den wirksamen Nutzer sehen nur `admin` und `auditor`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mcp_auth: Option<aigw_store::observe::McpAuthRow>,
+    /// Tags des Clients (`metadata.tags`, AIGW-181).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// Anzahl Upstream-Versuche (Retries, Fallbacks).
     pub attempt_count: usize,
     /// Payload gespeichert (lesbar nur mit `admin`/`auditor`).
@@ -1752,6 +1757,7 @@ pub(crate) fn item(
             }
             a
         }),
+        tags: row.tags,
     }
 }
 
@@ -1868,6 +1874,7 @@ pub(crate) async fn list_request_logs(
             parent_request_id: q.parent_request_id,
             trace_id: q.trace_id,
             stream: q.stream,
+            tag: q.tag,
             cache,
             before,
             limit: limit + 1,

@@ -484,6 +484,65 @@ async fn models_in_both_formats() {
     assert_eq!(v["first_id"], "mock");
 }
 
+/// AIGW-179/181: Fähigkeiten in der Modellliste, `/model_group/info`, Health-Aliasse und der
+/// Schalter `server.data.litellm_compat`.
+#[tokio::test]
+async fn litellm_compat_endpoints() {
+    let addr = start(ProxyState::mock()).await;
+    let r = send(addr, Method::GET, "/v1/models", &[], "").await;
+    assert_eq!(r.json()["data"][0]["mode"], "chat");
+    assert!(
+        r.json()["data"][0].get("supports_vision").is_none(),
+        "Unbekanntes fehlt"
+    );
+    let r = send(addr, Method::GET, "/model_group/info", &[], "").await;
+    assert_eq!(r.status, StatusCode::OK);
+    let v = r.json();
+    let mock = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["model_group"] == "mock")
+        .expect("mock fehlt");
+    assert_eq!(mock["mode"], "chat");
+    assert_eq!(mock["display_name"], "Mock (mock)");
+    assert!(mock["providers"].is_array());
+    for p in ["/health/liveliness", "/health/readiness"] {
+        let r = send(addr, Method::GET, p, &[], "").await;
+        assert_eq!(r.status, StatusCode::OK, "{p}");
+    }
+    let r = send(addr, Method::POST, "/model_group/info", &[], "").await;
+    assert_eq!(r.status, StatusCode::METHOD_NOT_ALLOWED);
+
+    let off = start(ProxyState {
+        config: ProxyConfig {
+            litellm_compat: false,
+            ..ProxyConfig::default()
+        },
+        ..ProxyState::mock()
+    })
+    .await;
+    for p in ["/model_group/info", "/health/liveliness"] {
+        let r = send(off, Method::GET, p, &[], "").await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{p}");
+    }
+}
+
+/// AIGW-180: ohne bekannten Preis (Mock) keine Kosten-Header.
+#[tokio::test]
+async fn no_cost_headers_without_price() {
+    let addr = start(ProxyState::mock()).await;
+    let r = post_json(
+        addr,
+        "/v1/chat/completions",
+        json!({"model": "mock", "messages": [{"role": "user", "content": "hi"}]}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.headers.get("x-aigw-cost").is_none());
+    assert!(r.headers.get("x-litellm-response-cost").is_none());
+}
+
 #[derive(Debug)]
 struct RequireKey;
 

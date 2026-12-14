@@ -1172,6 +1172,7 @@ pub fn encode_models(models: &[ModelInfo]) -> ModelList {
                 object: "model".to_owned(),
                 created: m.created,
                 owned_by: m.owned_by.clone(),
+                caps: m.caps.clone(),
             })
             .collect(),
     }

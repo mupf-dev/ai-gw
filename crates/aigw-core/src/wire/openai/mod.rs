@@ -363,6 +363,9 @@ pub struct Model {
     pub created: i64,
     /// Eigentümer.
     pub owned_by: String,
+    /// Fähigkeiten (AIGW-179, Zusatzfelder; nur bekannte Werte).
+    #[serde(default, flatten)]
+    pub caps: crate::ir::ModelCaps,
 }
 
 /// Fehlerantwort `{"error":{…}}`.

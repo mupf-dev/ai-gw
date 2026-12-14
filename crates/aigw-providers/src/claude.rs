@@ -108,6 +108,14 @@ fn small_number(t: &str) -> Option<u32> {
         .flatten()
 }
 
+/// Ist `model` ein Claude-Modell der Generation ≥ 4 (Schema `claude-<familie>-<version>`,
+/// z. B. `claude-sonnet-4-5`, `claude-opus-5-5`, Fable/Mythos)? Diese Modelle können alle
+/// Bilder lesen, Tools aufrufen und denken (Extended/Adaptive Thinking) – Grundlage der
+/// Fähigkeiten in der Modellliste (AIGW-179). Ältere Namen (`claude-3-5-sonnet-…`) → `false`.
+pub fn is_current_generation(model: &str) -> bool {
+    parse(model).is_some_and(|(_, v)| v >= 40)
+}
+
 /// Regeln für ein Modell; `None` für unbekannte bzw. ältere Modelle ohne Einschränkungen.
 pub fn rules_for(model: &str) -> Option<ClaudeRules> {
     let (family, v) = parse(model)?;
@@ -330,6 +338,27 @@ mod tests {
         assert_eq!(parse("gpt-5"), None);
         assert_eq!(rules_for("claude-sonnet-4-5"), None);
         assert_eq!(rules_for("claude-haiku-4-5"), None);
+    }
+
+    #[test]
+    fn current_generation() {
+        for m in [
+            "claude-sonnet-4-5",
+            "claude-haiku-4-5-20251001",
+            "claude-opus-5-5",
+            "anthropic.claude-fable-5-2-v1:0",
+            "claude-mythos-preview",
+        ] {
+            assert!(is_current_generation(m), "{m}");
+        }
+        for m in [
+            "claude-3-5-sonnet-20241022",
+            "claude-3-haiku",
+            "gpt-5",
+            "claude-sonnet-3",
+        ] {
+            assert!(!is_current_generation(m), "{m}");
+        }
     }
 
     #[test]

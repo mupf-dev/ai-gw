@@ -604,6 +604,7 @@ async fn run(store: Store) {
             upstream_status: Some(429),
             duration_ms: 12,
         }],
+        tags: vec!["projekt-a".into(), "team x".into()],
         ..RequestLogRow::default()
     };
     let payload = PayloadRow {
@@ -766,6 +767,43 @@ async fn run(store: Store) {
         .await
         .unwrap();
     assert_eq!(children.len(), 1, "F191: Filter auf parent_request_id");
+    // AIGW-181: Tags im Request-Log (Spalte metadata), Filter und Kosten je Tag.
+    let tagged = store
+        .list_request_logs(&LogQuery {
+            tag: Some("team x".into()),
+            limit: 10,
+            ..LogQuery::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(tagged.len(), 1);
+    assert_eq!(tagged[0].row.tags, vec!["projekt-a", "team x"]);
+    let none = store
+        .list_request_logs(&LogQuery {
+            tag: Some("projekt".into()),
+            limit: 10,
+            ..LogQuery::default()
+        })
+        .await
+        .unwrap();
+    assert!(none.is_empty(), "nur exakte Treffer");
+    let by_tag = store
+        .tag_costs(t0, t0 + HOUR_MS, &KeyFilter::default(), 10)
+        .await
+        .unwrap();
+    assert_eq!(by_tag.len(), 2);
+    assert!(
+        by_tag
+            .iter()
+            .all(|t| t.requests == 1 && t.cost == 2_500_000)
+    );
+    assert!(
+        store
+            .tag_costs(t0 + HOUR_MS, t0 + 2 * HOUR_MS, &KeyFilter::default(), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let tomorrow = time::OffsetDateTime::now_utc().unix_timestamp() * 1000 + 24 * HOUR_MS;
     assert_eq!(store.purge_observe_batches(tomorrow).await.unwrap(), 1);
     assert_eq!(store.purge_request_logs(t0 + HOUR_MS).await.unwrap(), 1);

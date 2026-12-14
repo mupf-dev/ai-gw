@@ -106,6 +106,9 @@ pub const OVERRIDABLE: &[&str] = &[
     "observe.notices.headers",
     "observe.notices.detail",
     "observe.notices.body",
+    // AIGW-180/181: Kosten-Header und LiteLLM-Kompatibilität der Datenebene.
+    "server.data.cost_headers",
+    "server.data.litellm_compat",
 ];
 
 /// Texte, Listen und Maps, die unredigiert gezeigt werden (Positivliste; `*` = ein Segment).

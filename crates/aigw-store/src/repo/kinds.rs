@@ -300,6 +300,7 @@ impl Resource for ModelGroupSpec {
             ("fallbacks", Col::json(&self.fallbacks)?),
             ("limits", Col::json(&self.limits)?),
             ("settings", Col::json(&self.settings)?),
+            ("model_info", Col::opt_json(self.model_info.as_ref())?),
         ])
     }
 
@@ -311,6 +312,7 @@ impl Resource for ModelGroupSpec {
             fallbacks: row.json("fallbacks")?,
             limits: row.json("limits")?,
             settings: row.json("settings")?,
+            model_info: row.opt_json("model_info")?,
         };
         // Vor F123 gespeicherte Gruppen (falls die Migration den Wert nicht übernehmen
         // konnte): ungültige Werte bleiben in `settings` und werden vom Routing gemeldet.

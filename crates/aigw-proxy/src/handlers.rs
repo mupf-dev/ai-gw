@@ -703,6 +703,57 @@ pub(crate) async fn models(
     }
 }
 
+/// `GET /model_group/info` (AIGW-179, `server.data.litellm_compat`): Fähigkeiten der für den
+/// Key freigegebenen Modellgruppen im Format von LiteLLM (`{"data": [{"model_group": …}]}`).
+/// Unbekannte Fähigkeiten fehlen (statt geraten zu werden).
+pub(crate) async fn model_group_info(
+    State(st): St,
+    Extension(rid): Extension<RequestId>,
+    headers: HeaderMap,
+) -> Response {
+    let format = ErrorFormat::OpenAi;
+    let auth = match st.auth.authenticate(extract_api_key(&headers).as_ref()) {
+        Ok(a) => a,
+        Err(e) => return format.response(&e, Some(&rid.0)),
+    };
+    let groups = auth.visible_groups().unwrap_or_else(|| {
+        st.routes
+            .models()
+            .into_iter()
+            .map(|m| (m, Vec::new()))
+            .collect()
+    });
+    let data: Vec<serde_json::Value> = groups
+        .into_iter()
+        .map(|(m, providers)| {
+            let mut o = match serde_json::to_value(&m.caps) {
+                Ok(serde_json::Value::Object(o)) => o,
+                _ => serde_json::Map::new(),
+            };
+            o.insert("model_group".into(), m.id.into());
+            o.insert(
+                "providers".into(),
+                providers
+                    .into_iter()
+                    .map(serde_json::Value::from)
+                    .collect::<Vec<_>>()
+                    .into(),
+            );
+            if let Some(n) = m.display_name {
+                o.insert("display_name".into(), n.into());
+            }
+            serde_json::Value::Object(o)
+        })
+        .collect();
+    match serde_json::to_vec(&serde_json::json!({ "data": data })) {
+        Ok(b) => json_response(StatusCode::OK, b),
+        Err(e) => format.response(
+            &ApiError::new(ErrorKind::Internal, e.to_string()),
+            Some(&rid.0),
+        ),
+    }
+}
+
 /// Unbekannter Pfad unter `/v1/`.
 pub(crate) async fn not_found(
     Extension(rid): Extension<RequestId>,
@@ -724,7 +775,7 @@ pub(crate) async fn method_not_allowed(
     headers: HeaderMap,
 ) -> Response {
     let format = ErrorFormat::detect(uri.path(), &headers);
-    let allow = if uri.path() == "/v1/models" {
+    let allow = if matches!(uri.path(), "/v1/models" | "/model_group/info") {
         "GET, HEAD"
     } else {
         "POST"

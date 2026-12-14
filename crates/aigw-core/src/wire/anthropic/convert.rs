@@ -1052,6 +1052,7 @@ pub fn encode_models(models: &[ModelInfo]) -> ModelList {
             id: m.id.clone(),
             display_name: m.display_name.clone().unwrap_or_else(|| m.id.clone()),
             created_at: rfc3339(m.created),
+            caps: m.caps.clone(),
         })
         .collect();
     ModelList {

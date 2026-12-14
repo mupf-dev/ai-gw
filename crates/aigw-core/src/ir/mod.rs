@@ -656,7 +656,7 @@ impl Usage {
 }
 
 /// Modellinformation für `GET /v1/models`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelInfo {
     /// Öffentlicher Modellname.
     pub id: String,
@@ -667,4 +667,42 @@ pub struct ModelInfo {
     pub created: i64,
     /// Eigentümer (OpenAI `owned_by`).
     pub owned_by: String,
+    /// Fähigkeiten (AIGW-179); nur bekannte Werte.
+    #[serde(default, flatten)]
+    pub caps: ModelCaps,
+}
+
+/// Fähigkeiten eines Modells für Clients (AIGW-179), Feldnamen wie LiteLLMs
+/// `/model_group/info` – dasselbe Vokabular in `GET /v1/models` (OpenAI- und
+/// Anthropic-Format) und `GET /model_group/info`. Unbekanntes fehlt (kein Raten).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCaps {
+    /// Art: `chat`, `embedding`, `image_generation`, `audio_transcription`, `audio_speech`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// Tool-/Function-Calling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_function_calling: Option<bool>,
+    /// Bilder als Eingabe.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_vision: Option<bool>,
+    /// Reasoning/Thinking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_reasoning: Option<bool>,
+    /// Erlaubte `reasoning_effort`-Stufen (leer = nicht bekannt).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supported_reasoning_efforts: Vec<String>,
+    /// Kontextfenster (Eingabe-Tokens).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_input_tokens: Option<u64>,
+    /// Höchstzahl der Ausgabe-Tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
+}
+
+impl ModelCaps {
+    /// `true`, wenn nichts bekannt ist.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }

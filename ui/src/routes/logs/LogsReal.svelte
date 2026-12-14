@@ -23,7 +23,7 @@
   import RequestDetail from './RequestDetail.svelte';
 
   const p = new URLSearchParams(route.search);
-  const TEXT = ['modelGroup', 'key', 'deployment', 'requestId', 'traceId', 'parentRequestId', 'clientRequestId', 'errorClass', 'runId'] as const;
+  const TEXT = ['modelGroup', 'key', 'deployment', 'requestId', 'traceId', 'parentRequestId', 'clientRequestId', 'errorClass', 'runId', 'tag'] as const;
   let f = $state({
     status: p.get('status') ?? '',
     cache: p.get('cache') ?? '',
@@ -82,6 +82,7 @@
     { value: 'key', label: 'Key' },
     { value: 'errorClass', label: 'Fehlerklasse' },
     { value: 'runId', label: 'Lauf' },
+    { value: 'tag', label: 'Tag' },
   ];
 
   const columns: Column<RequestLogItem>[] = [

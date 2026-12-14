@@ -115,6 +115,10 @@ function seed(): Record<Kind, Map<string, Entry>> {
         fallbacks: g.fallbacks.map((f) => ({ modelGroup: f, on: ['rate-limit', 'unavailable'] })),
         limits: [],
         settings: { retry: { maxAttempts: 2 } },
+        // AIGW-179: Fähigkeiten für Clients (GET /v1/models, /model_group/info).
+        ...(g.alias === 'claude-sonnet'
+          ? { modelInfo: { displayName: 'Claude Sonnet', reasoningEfforts: ['low', 'medium', 'high'] as S['ReasoningEffortLevel'][], maxInputTokens: 200000, maxOutputTokens: 64000 } }
+          : {}),
       },
     });
     for (const d of g.deployments) {

@@ -410,6 +410,39 @@ pub struct RequestRecord {
     /// Aufschlüsselung der Kosten der Hauptanfrage nach Token-Art (AIGW-117, ohne
     /// Plugin-Anteil); alle Teile 0, wenn kein Preis bekannt ist.
     pub cost_breakdown: CostBreakdown,
+    /// Tags des Clients (`metadata.tags` bzw. `tags`, AIGW-181) – Zuordnung in Request-Log
+    /// und Kostenauswertung (z. B. Projekte). Bereinigt mit [`clean_tags`].
+    pub tags: Vec<String>,
+}
+
+/// Höchstzahl der Tags je Anfrage (AIGW-181).
+pub const MAX_TAGS: usize = 16;
+/// Höchstlänge eines Tags in Bytes.
+pub const MAX_TAG_LEN: usize = 64;
+
+/// Tags aus einem JSON-Wert (Liste von Zeichenketten oder kommagetrennte Zeichenkette):
+/// getrimmt, ohne Steuerzeichen, leere und zu lange verworfen, ohne Doppelungen, höchstens
+/// [`MAX_TAGS`] (AIGW-181).
+pub fn clean_tags(v: &serde_json::Value) -> Vec<String> {
+    let raw: Vec<&str> = match v {
+        serde_json::Value::Array(a) => a.iter().filter_map(serde_json::Value::as_str).collect(),
+        serde_json::Value::String(s) => s.split(',').collect(),
+        _ => Vec::new(),
+    };
+    let mut out: Vec<String> = Vec::new();
+    for t in raw {
+        let t = t.trim();
+        if t.is_empty() || t.len() > MAX_TAG_LEN || t.chars().any(char::is_control) {
+            continue;
+        }
+        if !out.iter().any(|o| o == t) {
+            out.push(t.to_owned());
+        }
+        if out.len() == MAX_TAGS {
+            break;
+        }
+    }
+    out
 }
 
 /// Aufschlüsselung der Kosten einer Anfrage nach Token-Art (AIGW-117, Kostenanalyse).
@@ -552,6 +585,7 @@ impl RequestRecord {
             plugin_usage: Usage::default(),
             plugin_cost: None,
             cost_breakdown: CostBreakdown::default(),
+            tags: Vec::new(),
         }
     }
 
@@ -743,6 +777,17 @@ impl RequestObserver for NoopObserver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_are_cleaned() {
+        let v = serde_json::json!([" projekt-a ", "", "projekt-a", "b\u{0007}", "c", 5]);
+        assert_eq!(clean_tags(&v), vec!["projekt-a", "c"]);
+        assert_eq!(clean_tags(&serde_json::json!("x, y ,x")), vec!["x", "y"]);
+        let many: Vec<String> = (0..40).map(|i| format!("t{i}")).collect();
+        assert_eq!(clean_tags(&serde_json::json!(many)).len(), MAX_TAGS);
+        assert!(clean_tags(&serde_json::json!("a".repeat(MAX_TAG_LEN + 1))).is_empty());
+        assert!(clean_tags(&serde_json::json!({"a": 1})).is_empty());
+    }
 
     #[test]
     fn sensitive_headers_case_insensitive() {

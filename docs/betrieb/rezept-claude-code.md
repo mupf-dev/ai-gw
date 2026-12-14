@@ -256,7 +256,9 @@ Vollständig: [`managed-settings.json`](../../config/examples/claude-code/manage
 - **LLM-Gateway:** `ANTHROPIC_BASE_URL` auf das LLM-Gateway; Key über `apiKeyHelper` (gibt nur
   den Key aus, wird 5 min gecacht, `CLAUDE_CODE_API_KEY_HELPER_TTL_MS`) oder
   `ANTHROPIC_AUTH_TOKEN` (`Authorization: Bearer`). SymphonAI spricht das Anthropic-Messages-Format
-  (`/v1/messages`, `count_tokens`) und reicht `anthropic-beta` durch (Gruppen-Einstellung
+  (`/v1/messages` und seit 0.13.0 `/v1/messages/count_tokens` – eine **Schätzung** mit dem
+  Tokenizer der Modellgruppe, Header `x-aigw-token-count: estimate`, ohne Kosten) und reicht
+  `anthropic-beta` durch (Gruppen-Einstellung
   `clientBetas`). Neuere Versionen von Claude Code können mit `allowedProviders:
   ["customEndpoint"]` auf das Gateway festgelegt werden.
 - `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` schaltet Updates, Telemetrie an Anthropic,

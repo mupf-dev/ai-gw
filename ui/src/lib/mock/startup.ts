@@ -34,6 +34,9 @@ const BASE: [string, string, unknown, string, string?][] = [
   ['observe.otlp.traces.enabled', 'observe.otlp', true, 'default'],
   ['observe.otlp.traces.sampling_ratio', 'observe.otlp', 1, 'default'],
   ['server.roles', 'server', ['llm', 'mcp', 'egress'], 'default'],
+  // AIGW-180/181: Kosten-Header und LiteLLM-Kompatibilität.
+  ['server.data.cost_headers', 'server.data', true, 'default'],
+  ['server.data.litellm_compat', 'server.data', true, 'default'],
   // AIGW-160: MCP-Upstream-Anmeldung (Konzept 20, Stufe 3–5).
   ['mcp.upstream.max_identity_connections', 'mcp.upstream', 2000, 'default'],
   ['mcp.upstream.max_identity_connections_per_server', 'mcp.upstream', 500, 'default'],

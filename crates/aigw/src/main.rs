@@ -399,6 +399,7 @@ fn serve(
             tools: std::sync::Arc::clone(&tools),
             config: aigw_proxy::ProxyConfig {
                 notices: config.observe.notices.clone(),
+                currency: config.billing.currency.clone(),
                 ..aigw_proxy::ProxyConfig::from(&config.server.data)
             },
             runs: run_service.clone(),

@@ -318,3 +318,39 @@ Anthropic-Stream) und danach eine weitere (Hot Reload der Routen).
 - Kennzahlen je Modellgruppe für Retries/Fallbacks (derzeit global, F86); Breaker-Zustand ist je
   Deployment in `/metrics`.
 - Statusanzeige der Deployments (Breaker, EWMA, offene Anfragen) in Admin-API/UI.
+
+## 11. Fähigkeiten in der Modellliste und LiteLLM-Kompatibilität (AIGW-179/180/181)
+
+Stand: 2026-12-14 · Anlass: Clients wie ein KI-Desktop, die bisher LiteLLM nutzen, lesen
+Modell-Fähigkeiten, Kosten je Antwort und Health-Endpunkte im LiteLLM-Format (E57).
+
+**Modellliste.** `GET /v1/models` (OpenAI- und Anthropic-Format) trägt je Modell zusätzlich
+`mode`, `supports_function_calling`, `supports_vision`, `supports_reasoning`,
+`supported_reasoning_efforts`, `max_input_tokens`, `max_output_tokens` – dieselben Namen wie
+`GET /model_group/info` (`{"data": [{"model_group": …, "providers": […], …}]}`). Clients ignorieren
+unbekannte Felder; das Vokabular ist in beiden Endpunkten gleich. Quelle je Feld
+(`crates/aigw-proxy/src/model_caps.rs`):
+
+1. `spec.modelInfo` der Modellgruppe (YAML/GitOps, Formular der Modellgruppe),
+2. sichere Ableitung aus **allen** aktiven Deployments: Claude ab Generation 4
+   (`claude-<familie>-<version>`, auch Bedrock-IDs und `settings.modelRulesModel`) →
+   Reasoning, Bilder, Tools,
+3. sonst fehlt das Feld. Reasoning-Stufen und Token-Grenzen werden nie geraten.
+
+`mode` folgt aus `spec.capabilities` (`chat` vor allem anderen; sonst `embedding`,
+`image_generation`, `audio_transcription`, `audio_speech`).
+
+**Kosten je Antwort.** Vollständige Antworten tragen `x-aigw-cost` und `x-aigw-cost-currency`
+(`server.data.cost_headers`), berechnet mit derselben Preistabelle wie Request-Log und Budgets
+(inkl. Plugin-Modellaufrufe). Mit `server.data.litellm_compat` und Währung `USD` zusätzlich
+`x-litellm-response-cost`. Bei Streams sind die Header vor dem Ende gesendet; ein Kostenwert im
+Stream (SSE-Kommentar) würde die Kodierer aller Formate und die Abrechnung verschränken und ist
+bewusst nicht umgesetzt – Kosten stehen dann im Request-Log und in der Kostenanalyse.
+
+**Health.** `GET /health/liveliness` und `GET /health/readiness` antworten wie `/healthz`.
+
+**Tags.** `metadata.tags` bzw. `tags` landen bereinigt (≤ 16 × ≤ 64 Zeichen) im Request-Log
+(Spalte `metadata` als `{"tags": […]}`, keine Migration). Filter `?tag=` im Log-Explorer und
+`GET /admin/api/v1/costs/tags` (Kosten und Anfragen je Tag aus dem Request-Log, Geltungsbereich wie
+die übrige Kostenanalyse). Eine Tag-Dimension in den Rollups gibt es nicht – Tags sind frei wählbar
+und würden die Rollups unbegrenzt auffächern.

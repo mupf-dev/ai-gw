@@ -11,6 +11,8 @@
 //!   (Delta absolut und in Prozent)
 //! - `GET /admin/api/v1/costs/budgets` – Budgets mit Prognose bis Periodenende (Durchschnitt der
 //!   letzten N Tage bzw. lineare Hochrechnung) und – für ein einzelnes Budget – Burn-down
+//! - `GET /admin/api/v1/costs/tags` – Kosten je Tag (`metadata.tags` der Anfragen, AIGW-181;
+//!   aus dem Request-Log)
 //! - `GET /admin/api/v1/costs/export` – Chargeback-Export (CSV oder JSON, gestreamt) je
 //!   Zeitraum, Abschnitt (gesamt, Tag, Woche, Monat) und Dimension mit Kostenstelle, Labels und
 //!   Metadaten der Objekte sowie Währung
@@ -67,6 +69,8 @@ pub const BREAKDOWN_PATH: &str = "/admin/api/v1/costs/breakdown";
 pub const BUDGETS_PATH: &str = "/admin/api/v1/costs/budgets";
 /// Pfad des Chargeback-Exports.
 pub const EXPORT_PATH: &str = "/admin/api/v1/costs/export";
+/// Pfad der Kosten je Tag (AIGW-181).
+pub const TAGS_PATH: &str = "/admin/api/v1/costs/tags";
 
 /// Standard-Zeitraum der Kostenanalyse ohne `from` (30 Tage).
 pub const DEFAULT_RANGE_MS: i64 = 30 * DAY_MS;
@@ -1528,9 +1532,113 @@ pub(crate) async fn export(
     Ok(res)
 }
 
+/// Parameter der Kosten je Tag (AIGW-181).
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct CostTagsQuery {
+    /// Beginn (RFC 3339; Standard: `to` − 30 Tage).
+    from: Option<String>,
+    /// Ende (RFC 3339, exklusive; Standard: jetzt).
+    to: Option<String>,
+    /// Modellgruppen.
+    model_group: Option<String>,
+    /// Teams (Name oder ID).
+    team: Option<String>,
+    /// API-Keys (Name oder ID).
+    key: Option<String>,
+    /// Organisationen (Name oder ID).
+    organization: Option<String>,
+    /// Anzahl (1–500, Standard 50); absteigend nach Kosten.
+    limit: Option<u32>,
+}
+
+/// Kosten eines Tags.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TagCostRow {
+    /// Tag (`metadata.tags` des Clients).
+    pub tag: String,
+    /// Anfragen.
+    pub requests: i64,
+    /// Kosten.
+    pub cost: Amount,
+    /// Eingabe-Tokens.
+    pub input_tokens: i64,
+    /// Ausgabe-Tokens.
+    pub output_tokens: i64,
+}
+
+/// Kosten je Tag.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TagCosts {
+    /// Beginn (RFC 3339).
+    pub from: String,
+    /// Ende (RFC 3339, exklusive).
+    pub to: String,
+    /// Abrechnungswährung.
+    pub currency: String,
+    /// Tags, absteigend nach Kosten. Eine Anfrage mit mehreren Tags zählt bei jedem.
+    pub items: Vec<TagCostRow>,
+}
+
+/// Kosten je Tag (`metadata.tags` der Anfragen, AIGW-181), z. B. je Projekt. Quelle ist das
+/// Request-Log – Daten gibt es nur innerhalb von dessen Aufbewahrung (`observe.retention`).
+#[utoipa::path(
+    get, path = "/admin/api/v1/costs/tags", tag = "costs", params(CostTagsQuery),
+    responses(
+        (status = 200, description = "Kosten je Tag", body = TagCosts),
+        (status = 400, description = "Ungültige Parameter", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = "Nicht angemeldet", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "Filter außerhalb des Geltungsbereichs", body = Problem, content_type = "application/problem+json"),
+        (status = 422, description = "Unbekannter Name in einem Filter", body = Problem, content_type = "application/problem+json"),
+    ),
+    security(("bearer" = []), ("session" = []))
+)]
+pub(crate) async fn tags(
+    State(st): State<CostsState>,
+    Extension(p): Extension<Principal>,
+    q: Result<Query<CostTagsQuery>, QueryRejection>,
+) -> Result<Json<TagCosts>, Problem> {
+    let Query(q) = q?;
+    let limit = clamp_limit(q.limit, 50, 500)?;
+    let (from, to) = cost_range(q.from.as_deref(), q.to.as_deref())?;
+    let filters = Filters {
+        model_group: q.model_group,
+        deployment: None,
+        provider: None,
+        team: q.team,
+        key: q.key,
+        organization: q.organization,
+        error_class: None,
+    };
+    let ctx = context_of(&st, &p, &filters).await?;
+    let rows = st
+        .store
+        .tag_costs(from, to, &ctx.resolved.keys, limit)
+        .await?;
+    Ok(Json(TagCosts {
+        from: rfc3339(from),
+        to: rfc3339(to),
+        currency: st.currency.clone(),
+        items: rows
+            .into_iter()
+            .map(|r| TagCostRow {
+                tag: r.tag,
+                requests: r.requests,
+                cost: Amount::from_nanos(r.cost),
+                input_tokens: r.input_tokens,
+                output_tokens: r.output_tokens,
+            })
+            .collect(),
+    }))
+}
+
 /// Router der Kosten-Routen (mit Anmeldung).
 pub fn router(state: CostsState) -> Router {
     Router::new()
+        .route(TAGS_PATH, get(tags))
         .route(SUMMARY_PATH, get(summary))
         .route(BREAKDOWN_PATH, get(breakdown))
         .route(BUDGETS_PATH, get(budgets))

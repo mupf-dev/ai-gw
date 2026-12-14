@@ -267,6 +267,7 @@ fn group(
                 fallbacks,
                 limits: Vec::new(),
                 settings: obj(settings),
+                model_info: None,
             },
         },
         deployments: deps,

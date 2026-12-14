@@ -107,7 +107,7 @@ use crate::{admin_keys as ak, session as s};
         crate::analytics::list_request_logs, crate::analytics::get_request_log,
         crate::analytics::get_request_payload,
         crate::costs::summary, crate::costs::breakdown, crate::costs::budgets,
-        crate::costs::export,
+        crate::costs::export, crate::costs::tags,
         crate::playground::models, crate::playground::chat,
     ),
     components(schemas(

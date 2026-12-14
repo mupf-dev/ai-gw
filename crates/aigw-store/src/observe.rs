@@ -169,6 +169,10 @@ pub struct RequestLogRow {
     /// `request_log.mcp_auth`) – nie Tokens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_auth: Option<McpAuthRow>,
+    /// Tags des Clients (`metadata.tags`, AIGW-181; Spalte `request_log.metadata` als
+    /// `{"tags": [...]}` – keine eigene Spalte, keine Migration).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 /// Upstream-Anmeldung eines MCP-Tool-Aufrufs im Request-Log (AIGW-155).
@@ -532,7 +536,7 @@ impl RequestLogRow {
             Val::bool(self.stream),
             Val::bool(self.client_aborted),
             Val::Text(self.client_ip.clone()),
-            Val::Json(Some(metadata_json(&self.notices)?)),
+            Val::Json(Some(metadata_json(&self.notices, &self.tags)?)),
             attempts_json(&self.attempts)?,
             Val::Text(self.client_request_id.clone()),
             id(
@@ -872,13 +876,27 @@ async fn upsert_rollups(
     Ok(())
 }
 
-/// `request_log.metadata`: `{}` bzw. `{"notices": […]}` (AIGW-177).
-fn metadata_json(notices: &[aigw_core::notice::Notice]) -> Result<serde_json::Value, StoreError> {
+/// `request_log.metadata`: ein gemeinsames Objekt für Hinweise (`notices`, AIGW-177) und Tags
+/// (`tags`, AIGW-181) – `{}` ohne beides.
+fn metadata_json(
+    notices: &[aigw_core::notice::Notice],
+    tags: &[String],
+) -> Result<serde_json::Value, StoreError> {
     let mut m = serde_json::Map::new();
     if !notices.is_empty() {
         m.insert("notices".into(), serde_json::to_value(notices)?);
     }
+    if !tags.is_empty() {
+        m.insert("tags".into(), serde_json::to_value(tags)?);
+    }
     Ok(serde_json::Value::Object(m))
+}
+
+/// Tags aus `request_log.metadata` (fehlend bzw. unlesbar → leer).
+fn tags_of(meta: Option<&serde_json::Value>) -> Vec<String> {
+    meta.and_then(|m| m.get("tags"))
+        .and_then(|t| serde_json::from_value(t.clone()).ok())
+        .unwrap_or_default()
 }
 
 /// Hinweise aus `request_log.metadata` (fehlend → leer; unlesbare Einträge, z. B. Codes einer
@@ -902,6 +920,8 @@ fn attempts_json(a: &[AttemptRow]) -> Result<Val, StoreError> {
 }
 
 pub(crate) fn request_log_from_row(row: &DbRow) -> Result<RequestLogRow, StoreError> {
+    let meta = row.opt_json_value("metadata")?;
+    let tags = tags_of(meta.as_ref());
     Ok(RequestLogRow {
         id: row.uuid("id")?.hyphenated().to_string(),
         at: row.ms("at")?,
@@ -941,7 +961,7 @@ pub(crate) fn request_log_from_row(row: &DbRow) -> Result<RequestLogRow, StoreEr
             Some(v) if !v.is_null() => serde_json::from_value(v)?,
             _ => Vec::new(),
         },
-        notices: notices_of(row.opt_json_value("metadata")?),
+        notices: notices_of(meta),
         workload: match row.opt_json_value("workload")? {
             Some(v) if !v.is_null() => serde_json::from_value(v)?,
             _ => None,
@@ -951,6 +971,7 @@ pub(crate) fn request_log_from_row(row: &DbRow) -> Result<RequestLogRow, StoreEr
             Some(v) if !v.is_null() => serde_json::from_value(v).ok(),
             _ => None,
         },
+        tags,
     })
 }
 

@@ -149,6 +149,7 @@ fn snapshot(version: i64, routing: RoutingStrategy, deps: Vec<DeploymentCtx>) ->
                 fallbacks: Vec::new(),
                 limits: Vec::new(),
                 settings: JsonObject::new(),
+                model_info: None,
             },
         },
         deployments: deps,

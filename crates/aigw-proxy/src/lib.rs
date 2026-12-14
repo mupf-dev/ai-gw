@@ -12,6 +12,9 @@
 //! - `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/audio/transcriptions`,
 //!   `POST /v1/audio/translations`, `POST /v1/audio/speech` (AIGW-21)
 //! - `GET /healthz` – Liveness
+//! - mit `server.data.litellm_compat` (Standard): `GET /model_group/info` (Fähigkeiten der
+//!   Modellgruppen im LiteLLM-Format, AIGW-179), `GET /health/liveliness` und
+//!   `GET /health/readiness` (Aliasse von `/healthz`, AIGW-181)
 //!
 //! Jede Anfrage wird in die IR übersetzt ([`aigw_core::ir`]), über [`ModelRoutes`] einem
 //! Deployment ([`ChatProvider`], in der Regel ein [`aigw_providers::Upstream`]) zugeordnet
@@ -49,6 +52,7 @@ mod handlers;
 pub mod limits;
 pub mod mcp;
 pub mod mock;
+mod model_caps;
 mod notices;
 mod observe;
 mod pipeline;
@@ -110,6 +114,12 @@ pub const FALLBACK_SKIPPED_HEADER: &str = "x-aigw-fallback-skipped";
 /// Antwort-Header: Modell, das die Antwort erzeugt hat (wie vom Anbieter gemeldet, F49) –
 /// auch wenn der Body mit `settings.responseModel: requested` den angefragten Namen trägt.
 pub const MODEL_HEADER: &str = "x-aigw-model";
+/// Antwort-Header: Kosten der Anfrage in der Abrechnungswährung (AIGW-180).
+pub const COST_HEADER: &str = "x-aigw-cost";
+/// Antwort-Header: Abrechnungswährung zu [`COST_HEADER`] (ISO 4217).
+pub const COST_CURRENCY_HEADER: &str = "x-aigw-cost-currency";
+/// Antwort-Header von LiteLLM mit den Kosten in USD (`server.data.litellm_compat`).
+pub const LITELLM_COST_HEADER: &str = "x-litellm-response-cost";
 
 /// Einstellungen der Datenebene.
 #[derive(Debug, Clone)]
@@ -127,6 +137,13 @@ pub struct ProxyConfig {
     /// Hinweise an die Anwendung (`observe.notices`, AIGW-177): Header `x-aigw-notice`, MCP
     /// `_meta.aigw.notices`, optional `aigw_notices` im JSON-Body.
     pub notices: aigw_core::config::NoticesConfig,
+    /// Kosten-Header `x-aigw-cost`/`x-aigw-cost-currency` (`server.data.cost_headers`,
+    /// AIGW-180).
+    pub cost_headers: bool,
+    /// LiteLLM-Kompatibilität (`server.data.litellm_compat`, AIGW-179/180/181).
+    pub litellm_compat: bool,
+    /// Abrechnungswährung (`billing.currency`) für `x-aigw-cost-currency`.
+    pub currency: String,
 }
 
 impl Default for ProxyConfig {
@@ -137,6 +154,9 @@ impl Default for ProxyConfig {
             max_audio_bytes: DEFAULT_MAX_AUDIO_BYTES,
             deprecation_headers: true,
             notices: aigw_core::config::NoticesConfig::default(),
+            cost_headers: true,
+            litellm_compat: true,
+            currency: "USD".to_owned(),
         }
     }
 }
@@ -149,6 +169,9 @@ impl From<&aigw_core::config::DataListenerConfig> for ProxyConfig {
             max_audio_bytes: c.max_audio_bytes,
             deprecation_headers: c.deprecation_headers,
             notices: aigw_core::config::NoticesConfig::default(),
+            cost_headers: c.cost_headers,
+            litellm_compat: c.litellm_compat,
+            currency: "USD".to_owned(),
         }
     }
 }
@@ -214,61 +237,72 @@ impl ProxyState {
 pub fn router(state: ProxyState) -> Router {
     let max_body = state.config.max_body_bytes;
     let auth = Arc::clone(&state.auth);
+    let litellm = state.config.litellm_compat;
     let state = Arc::new(state);
-    Router::new()
-        .route(
-            "/v1/chat/completions",
-            post(handlers::chat_completions).fallback(handlers::method_not_allowed),
-        )
-        .route(
-            "/v1/messages",
-            post(handlers::messages).fallback(handlers::method_not_allowed),
-        )
-        .route(
-            "/v1/messages/count_tokens",
-            post(handlers::messages_count_tokens).fallback(handlers::method_not_allowed),
-        )
-        .route(
-            "/v1/models",
-            get(handlers::models).fallback(handlers::method_not_allowed),
-        )
-        .route(
-            "/v1/responses",
-            post(endpoints::responses).fallback(handlers::method_not_allowed),
-        )
-        .route(
-            "/v1/embeddings",
-            post(endpoints::embeddings).fallback(handlers::method_not_allowed),
-        )
-        .route(
-            "/v1/images/generations",
-            post(endpoints::images_generations).fallback(handlers::method_not_allowed),
-        )
-        .route(
-            "/v1/audio/transcriptions",
-            post(endpoints::audio_transcriptions).fallback(handlers::method_not_allowed),
-        )
-        .route(
-            "/v1/audio/translations",
-            post(endpoints::audio_translations).fallback(handlers::method_not_allowed),
-        )
-        .route(
-            "/v1/audio/speech",
-            post(endpoints::audio_speech).fallback(handlers::method_not_allowed),
-        )
-        .route(
-            "/v1/runs",
-            post(runs::issue_run).fallback(handlers::method_not_allowed),
-        )
-        .route("/v1/{*rest}", any(handlers::not_found))
-        .route("/healthz", get(healthz))
-        .layer(DefaultBodyLimit::max(max_body))
-        .layer(axum::middleware::from_fn_with_state(
-            Arc::clone(&auth),
-            auth_gate,
-        ))
-        .layer(axum::middleware::from_fn(request_id::middleware))
-        .with_state(state)
+    let mut r = Router::new();
+    if litellm {
+        // AIGW-179/181: Kompatibilität zu LiteLLM-Clients (`server.data.litellm_compat`).
+        r = r
+            .route(
+                "/model_group/info",
+                get(handlers::model_group_info).fallback(handlers::method_not_allowed),
+            )
+            .route("/health/liveliness", get(healthz))
+            .route("/health/readiness", get(healthz));
+    }
+    r.route(
+        "/v1/chat/completions",
+        post(handlers::chat_completions).fallback(handlers::method_not_allowed),
+    )
+    .route(
+        "/v1/messages",
+        post(handlers::messages).fallback(handlers::method_not_allowed),
+    )
+    .route(
+        "/v1/messages/count_tokens",
+        post(handlers::messages_count_tokens).fallback(handlers::method_not_allowed),
+    )
+    .route(
+        "/v1/models",
+        get(handlers::models).fallback(handlers::method_not_allowed),
+    )
+    .route(
+        "/v1/responses",
+        post(endpoints::responses).fallback(handlers::method_not_allowed),
+    )
+    .route(
+        "/v1/embeddings",
+        post(endpoints::embeddings).fallback(handlers::method_not_allowed),
+    )
+    .route(
+        "/v1/images/generations",
+        post(endpoints::images_generations).fallback(handlers::method_not_allowed),
+    )
+    .route(
+        "/v1/audio/transcriptions",
+        post(endpoints::audio_transcriptions).fallback(handlers::method_not_allowed),
+    )
+    .route(
+        "/v1/audio/translations",
+        post(endpoints::audio_translations).fallback(handlers::method_not_allowed),
+    )
+    .route(
+        "/v1/audio/speech",
+        post(endpoints::audio_speech).fallback(handlers::method_not_allowed),
+    )
+    .route(
+        "/v1/runs",
+        post(runs::issue_run).fallback(handlers::method_not_allowed),
+    )
+    .route("/v1/{*rest}", any(handlers::not_found))
+    .route("/healthz", get(healthz))
+    .layer(DefaultBodyLimit::max(max_body))
+    .layer(axum::middleware::from_fn_with_state(
+        Arc::clone(&auth),
+        auth_gate,
+    ))
+    .layer(axum::middleware::from_fn(request_id::middleware))
+    .with_state(state)
 }
 
 /// Nur `POST /v1/runs` (Laufkennung ausstellen) – für Instanzen ohne Rolle `llm`: Ein reines

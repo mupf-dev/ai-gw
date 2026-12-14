@@ -127,6 +127,51 @@ pub fn aliases(name: &str, spec: &ModelGroupSpec) -> Res {
             return Err(format!("aliases: {a:?} doppelt"));
         }
     }
+    model_info(spec)
+}
+
+/// Höchstlänge von `modelInfo.displayName`.
+pub const MAX_DISPLAY_NAME_LEN: usize = 128;
+/// Obergrenze für `modelInfo.maxInputTokens`/`maxOutputTokens` (100 Mio. Tokens).
+pub const MAX_MODEL_TOKENS: u64 = 100_000_000;
+
+/// `modelInfo` (AIGW-179): Anzeigename, Token-Grenzen, Reasoning-Stufen nur mit Reasoning.
+/// Wird von [`aliases`] mitgeprüft (gleiche Aufrufer: Admin-API und GitOps).
+pub fn model_info(spec: &ModelGroupSpec) -> Res {
+    let Some(i) = &spec.model_info else {
+        return Ok(());
+    };
+    if let Some(n) = &i.display_name
+        && (n.trim().is_empty()
+            || n.len() > MAX_DISPLAY_NAME_LEN
+            || n.chars().any(char::is_control))
+    {
+        return Err(format!(
+            "modelInfo.displayName: 1–{MAX_DISPLAY_NAME_LEN} Zeichen ohne Steuerzeichen"
+        ));
+    }
+    for (k, v) in [
+        ("maxInputTokens", i.max_input_tokens),
+        ("maxOutputTokens", i.max_output_tokens),
+    ] {
+        if v.is_some_and(|v| v == 0 || v > MAX_MODEL_TOKENS) {
+            return Err(format!(
+                "modelInfo.{k}: Zahl zwischen 1 und {MAX_MODEL_TOKENS}"
+            ));
+        }
+    }
+    if !i.reasoning_efforts.is_empty() && i.reasoning == Some(false) {
+        return Err("modelInfo.reasoningEfforts nur mit reasoning: true (oder ohne Angabe)".into());
+    }
+    let mut seen = HashSet::new();
+    for e in &i.reasoning_efforts {
+        if !seen.insert(*e) {
+            return Err(format!(
+                "modelInfo.reasoningEfforts: {} doppelt",
+                e.as_str()
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -1016,6 +1061,33 @@ mod tests {
     use super::*;
     use crate::resource::{Capacity, Fallback, TokenPrices};
     use serde_json::json;
+
+    /// AIGW-179: `modelInfo` aus YAML/JSON und die Regeln der Prüfung.
+    #[test]
+    fn model_info_rules() {
+        let spec: ModelGroupSpec = serde_json::from_value(json!({
+            "modelInfo": {"displayName": "Claude", "reasoning": true,
+                          "reasoningEfforts": ["low", "high"], "maxInputTokens": 200000}
+        }))
+        .unwrap();
+        assert!(aliases("g", &spec).is_ok());
+        let info = spec.model_info.as_ref().unwrap();
+        assert_eq!(info.reasoning_efforts.len(), 2);
+        assert!(
+            serde_json::from_value::<ModelGroupSpec>(json!({"modelInfo": {"unbekannt": 1}}))
+                .is_err()
+        );
+        for bad in [
+            json!({"modelInfo": {"maxOutputTokens": 0}}),
+            json!({"modelInfo": {"maxInputTokens": 100_000_001_u64}}),
+            json!({"modelInfo": {"displayName": " "}}),
+            json!({"modelInfo": {"reasoning": false, "reasoningEfforts": ["low"]}}),
+            json!({"modelInfo": {"reasoningEfforts": ["low", "low"]}}),
+        ] {
+            let spec: ModelGroupSpec = serde_json::from_value(bad.clone()).unwrap();
+            assert!(model_info(&spec).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn ca_file_setting() {

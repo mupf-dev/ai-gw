@@ -479,6 +479,10 @@ impl Store {
             let p = binds.arg(Val::bool(s));
             let _ = write!(sql, " AND stream = {p}");
         }
+        if let Some(t) = &q.tag {
+            let p = binds.arg(Val::text(t.clone()));
+            sql.push_str(&tag_filter_sql(self.backend(), &p));
+        }
         match &q.cache {
             None => {}
             Some(CacheFilter::Hit) => sql.push_str(" AND cache LIKE 'hit%'"),
@@ -508,6 +512,58 @@ impl Store {
                 Ok(LogListItem {
                     row: crate::observe::request_log_from_row(r)?,
                     has_payload: r.i64("has_payload")? != 0,
+                })
+            })
+            .collect()
+    }
+
+    /// Kosten und Anfragen je Tag im Zeitraum (AIGW-181), aus dem Request-Log (also nur
+    /// innerhalb von dessen Aufbewahrung), absteigend nach Kosten, höchstens `limit` Tags.
+    pub async fn tag_costs(
+        &self,
+        from_ms: i64,
+        to_ms: i64,
+        keys: &KeyFilter,
+        limit: u32,
+    ) -> Result<Vec<TagCost>, StoreError> {
+        if keys.is_empty_set() {
+            return Ok(Vec::new());
+        }
+        let mut binds = Q::default();
+        let source = match self.backend() {
+            Backend::Sqlite => {
+                "request_log, json_each(request_log.metadata, '$.tags') t".to_owned()
+            }
+            Backend::Postgres => "request_log, \
+                 jsonb_array_elements_text(COALESCE(request_log.metadata->'tags', '[]'::jsonb)) \
+                 AS t(value)"
+                .to_owned(),
+        };
+        let f = binds.arg(Val::ms(from_ms));
+        let t = binds.arg(Val::ms(to_ms));
+        let mut sql = format!(
+            "SELECT t.value AS tag, COUNT(*) AS requests, \
+             CAST(COALESCE(SUM(request_log.cost), 0) AS BIGINT) AS cost, \
+             CAST(COALESCE(SUM(request_log.input_tokens), 0) AS BIGINT) AS input_tokens, \
+             CAST(COALESCE(SUM(request_log.output_tokens), 0) AS BIGINT) AS output_tokens \
+             FROM {source} WHERE request_log.at >= {f} AND request_log.at < {t}"
+        );
+        key_filter_sql(keys, Table::Log, &mut binds, &mut sql);
+        let _ = write!(
+            sql,
+            " GROUP BY t.value ORDER BY cost DESC, requests DESC, tag ASC LIMIT {}",
+            limit.clamp(1, 1000)
+        );
+        binds.sql = sql;
+        let rows = binds.fetch_all(&self.pool).await?;
+        rows.iter()
+            .map(|r| {
+                Ok(TagCost {
+                    tag: r.text("tag")?,
+                    requests: r.i64("requests")?,
+                    cost: r.i64("cost")?,
+                    input_tokens: r.i64("input_tokens")?,
+                    output_tokens: r.i64("output_tokens")?,
                 })
             })
             .collect()
@@ -585,12 +641,39 @@ pub struct LogQuery {
     pub trace_id: Option<String>,
     /// Streaming ja/nein.
     pub stream: Option<bool>,
+    /// Nur Anfragen mit diesem Tag (`metadata.tags`, AIGW-181).
+    pub tag: Option<String>,
     /// Cache-Ergebnis.
     pub cache: Option<CacheFilter>,
     /// Cursor: nur Einträge echt vor (`at`, `id`).
     pub before: Option<(i64, String)>,
     /// Höchstzahl.
     pub limit: u32,
+}
+
+/// Bedingung „Tag `p` in `request_log.metadata.tags`“ (AIGW-181; `p` = Platzhalter).
+fn tag_filter_sql(backend: Backend, p: &str) -> String {
+    match backend {
+        Backend::Sqlite => format!(
+            " AND EXISTS (SELECT 1 FROM json_each(request_log.metadata, '$.tags') t WHERE t.value = {p})"
+        ),
+        Backend::Postgres => format!(" AND jsonb_exists(request_log.metadata->'tags', {p})"),
+    }
+}
+
+/// Kosten und Anfragen je Tag (AIGW-181), aus dem Request-Log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagCost {
+    /// Tag.
+    pub tag: String,
+    /// Anfragen.
+    pub requests: i64,
+    /// Kosten (Nano-Einheiten).
+    pub cost: i64,
+    /// Eingabe-Tokens.
+    pub input_tokens: i64,
+    /// Ausgabe-Tokens.
+    pub output_tokens: i64,
 }
 
 /// Ein Eintrag des Log-Explorers.

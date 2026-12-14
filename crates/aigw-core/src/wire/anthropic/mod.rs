@@ -243,6 +243,9 @@ pub struct Model {
     pub display_name: String,
     /// RFC 3339.
     pub created_at: String,
+    /// Fähigkeiten (AIGW-179, Zusatzfelder; nur bekannte Werte).
+    #[serde(default, flatten)]
+    pub caps: crate::ir::ModelCaps,
 }
 
 /// Fehlerantwort `{"type":"error","error":{…},"request_id":…}`.
