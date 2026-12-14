@@ -40,6 +40,8 @@ pub struct Deprecation {
     pub link: &'static str,
 }
 
+// Nur zur Übersetzungszeit ausgewertet: ein ungültiges Datum bricht den Build ab.
+#[allow(clippy::panic)]
 const fn d(y: i32, m: Month, day: u8) -> Date {
     match Date::from_calendar_date(y, m, day) {
         Ok(v) => v,
@@ -135,7 +137,10 @@ impl Deprecation {
 
     /// Wert für `Deprecation` (RFC 9745: `@` + Unix-Sekunden).
     pub fn deprecation_header(&self) -> String {
-        format!("@{}", self.announced.midnight().assume_utc().unix_timestamp())
+        format!(
+            "@{}",
+            self.announced.midnight().assume_utc().unix_timestamp()
+        )
     }
 
     /// Wert für `Sunset` (RFC 8594: HTTP-Datum).

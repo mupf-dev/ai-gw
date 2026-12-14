@@ -252,7 +252,12 @@ async fn count_tokens_via_mock() {
     assert_eq!(rec.ingress, WireFormat::AnthropicMessages);
     assert_eq!(rec.status, 200);
     assert_eq!(rec.usage.input_tokens, 0);
-    assert!(rec.cost.is_none_or(|c| c == aigw_core::resource::Amount::ZERO), "{:?}", rec.cost);
+    assert!(
+        rec.cost
+            .is_none_or(|c| c == aigw_core::resource::Amount::ZERO),
+        "{:?}",
+        rec.cost
+    );
 
     // Längere Anfrage → mehr Tokens; Fehler im Anthropic-Format.
     let r2 = post(
@@ -1238,7 +1243,10 @@ async fn deprecated_upstream_models_and_endpoints_are_flagged() {
     assert_eq!(r.header("sunset"), "Fri, 26 Feb 2027 00:00:00 GMT");
     assert!(r.header("link").contains("rel=\"deprecation\""));
     let info = r.header("x-aigw-upstream-deprecated");
-    assert!(info.starts_with("model whisper-1; sunset=2027-02-26"), "{info}");
+    assert!(
+        info.starts_with("model whisper-1; sunset=2027-02-26"),
+        "{info}"
+    );
     assert!(info.contains("gpt-transcribe"), "{info}");
 
     let r = post_form(

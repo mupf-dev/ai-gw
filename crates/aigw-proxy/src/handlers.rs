@@ -127,7 +127,7 @@ pub(crate) async fn messages(
 }
 
 /// Antwort-Header von `count_tokens`: `estimate` (Tokenizer des Gateways).
-pub const TOKEN_COUNT_HEADER: &str = "x-aigw-token-count";
+pub(crate) const TOKEN_COUNT_HEADER: &str = "x-aigw-token-count";
 
 /// `POST /v1/messages/count_tokens` (AIGW-172): Anzahl der Eingabe-Tokens einer
 /// Messages-Anfrage. Anmeldung, Modellfreigabe und Route wie `/v1/messages`; gezählt wird mit
@@ -178,6 +178,8 @@ async fn count_tokens_inner(
     p.rec.set_request(&req);
     let (_, group) = p.resolve_route(&auth, &req.model, Capability::Chat)?;
     let input = p.state().limits.estimate(&req, group.as_ref()).input;
+    // Kein Verbrauch, keine Kosten: Usage ausdrücklich 0 (sonst schätzt der Recorder).
+    p.rec.set_usage(aigw_core::ir::Usage::default(), false);
     Ok(format!("{{\"input_tokens\":{input}}}").into_bytes())
 }
 

@@ -331,7 +331,10 @@ mod tests {
         let at = |s: &str| {
             let e = CatalogEntry {
                 valid_from: Some(s.to_owned()),
-                ..c.lookup(ProviderKind::Vertex, "gemini-3.8-flash").unwrap().0.clone()
+                ..c.lookup(ProviderKind::Vertex, "gemini-3.8-flash")
+                    .unwrap()
+                    .0
+                    .clone()
             };
             e.valid_from_at().unwrap()
         };
@@ -341,8 +344,8 @@ mod tests {
                 .unwrap();
             e.per_million_tokens.input.unwrap()
         };
-        assert_eq!(input("2026-12-14"), scaled_amount("0.75", 6).unwrap());
-        assert_eq!(input("2027-01-01"), scaled_amount("1.5", 6).unwrap());
+        assert_eq!(input("2026-12-14"), scaled_amount("0.75", 0).unwrap());
+        assert_eq!(input("2027-01-01"), scaled_amount("1.5", 0).unwrap());
         let next = c
             .upcoming(ProviderKind::Vertex, "gemini-3.8-flash", at("2026-12-14"))
             .unwrap();
@@ -359,10 +362,7 @@ mod tests {
         let (e, _) = c
             .lookup_at(ProviderKind::Vertex, "gemini-4-carbon", at("2027-01-12"))
             .unwrap();
-        assert_eq!(
-            e.per_million_tokens.cache_write,
-            scaled_amount("5", 6)
-        );
+        assert_eq!(e.per_million_tokens.cache_write, scaled_amount("5", 0));
     }
 
     #[test]

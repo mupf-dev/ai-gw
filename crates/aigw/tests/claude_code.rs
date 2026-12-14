@@ -651,7 +651,11 @@ egress:
         )
         .await;
     assert!(matches!(r.status, 403 | 404), "{} {}", r.status, r.json);
-    assert_eq!(r.json["type"], "error", "Anthropic-Fehlerformat: {}", r.json);
+    assert_eq!(
+        r.json["type"], "error",
+        "Anthropic-Fehlerformat: {}",
+        r.json
+    );
 
     let mut mcp = Mcp::connect(http, &base, &headers).await;
     // Ressourcen gelten nach dem Hot Reload; tools/list zeigt die freigegebenen Werkzeuge.

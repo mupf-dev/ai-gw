@@ -665,9 +665,7 @@ impl Suggester {
                             e.model
                         ));
                     }
-                    if let Some(next) =
-                        catalog.upcoming(provider, plan.catalog_model, now)
-                    {
+                    if let Some(next) = catalog.upcoming(provider, plan.catalog_model, now) {
                         out.notes.push(format!(
                             "Angekündigte Preisänderung ab {} laut Katalog – dann erneut \
                              übernehmen",
