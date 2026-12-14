@@ -784,7 +784,10 @@ async fn run(store: Store) {
         .unwrap();
     assert_eq!(tagged.len(), 1);
     assert_eq!(tagged[0].row.tags, vec!["projekt-a", "team x"]);
-    assert_eq!(tagged[0].row.notices, log.notices, "Tags überschreiben Hinweise nicht");
+    assert_eq!(
+        tagged[0].row.notices, log.notices,
+        "Tags überschreiben Hinweise nicht"
+    );
     let none = store
         .list_request_logs(&LogQuery {
             tag: Some("projekt".into()),
