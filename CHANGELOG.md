@@ -7,6 +7,8 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+## [0.12.0] – 2026-12-14
+
 ### Hinzugefügt
 
 - **MCP-Tools im Tool-Inventar** (AIGW-162, Konzept 16 §2.5, E51): Was die MCP-Server hinter
@@ -887,7 +889,8 @@ Vorabständen):
 
 - GitOps-Manifeste: höchstens 1 024 YAML-Dokumente je Datei.
 
-[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.12.0
 [0.11.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.11.0
 [0.10.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.10.0
 [0.9.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.9.0
