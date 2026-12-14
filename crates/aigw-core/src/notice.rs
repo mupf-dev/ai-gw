@@ -310,7 +310,7 @@ tokio::task_local! {
 }
 
 /// Führt `fut` mit `notices` als aktueller Sammelstelle aus ([`emit`]).
-pub async fn scope<F: std::future::Future>(notices: Notices, fut: F) -> F::Output {
+pub async fn scope<F: Future>(notices: Notices, fut: F) -> F::Output {
     CURRENT.scope(notices, fut).await
 }
 
