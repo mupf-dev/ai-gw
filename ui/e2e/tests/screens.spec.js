@@ -84,6 +84,19 @@ const SCENES = [
     },
   },
   {
+    // AIGW-162: Inventar mit MCP-Tools hinter /mcp (Herkunft = Server, Gateway-MCP), live, „Zuletzt gesehen“.
+    name: 'tools-inventar',
+    path: '/tools',
+    vp: ['desktop'],
+    act: async (page) => {
+      const table = page.getByTestId('tools-table');
+      await expect(table).toContainText('aigw__web_fetch');
+      await expect(table).toContainText('MCP github');
+      await expect(table.locator('tr', { hasText: 'github__delete_repo' })).toContainText('gesperrt');
+      await expect(page.getByTestId('tools-live')).toHaveText('Pausieren');
+    },
+  },
+  {
     name: 'tool-richtlinie',
     path: '/tools',
     vp: ['desktop'],

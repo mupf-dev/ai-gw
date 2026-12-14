@@ -204,6 +204,11 @@ fn view(t: &aigw_core::ir::Tool) -> ToolView<'_> {
     }
 }
 
+/// Inventar-Name eines Tools hinter `/mcp`: `<server>__<tool>`.
+fn mcp_name(server: &str, tool: &str) -> String {
+    format!("{server}{}{tool}", aigw_core::mcp::NAMESPACE_SEP)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Inventar
 // ---------------------------------------------------------------------------------------------
@@ -504,6 +509,9 @@ impl ToolInventory {
         if let Some(mut a) = self.agg.get_mut(&key) {
             a.calls += calls;
             a.blocked += blocked;
+            if calls > 0 {
+                a.last = a.last.max(now_ms());
+            }
             return;
         }
         // Eintrag inzwischen geschrieben: nur Zähler mit dem bekannten Stand nachreichen.
@@ -531,6 +539,58 @@ impl ToolInventory {
             def: None,
         });
         self.record_calls(base, name, calls, blocked);
+    }
+
+    /// Inventarisiert die Tools eines MCP-Servers hinter `/mcp` aus `tools/list` (AIGW-162):
+    /// Name `<server>__<tool>` (wie im aggregierten Endpunkt, Herkunft = Server), Art
+    /// `function`, Beschreibung und `inputSchema`. `tools`: (Server, Name beim Upstream,
+    /// Tool-Objekt, gesperrt). Gleicher Weg wie LLM-Anfragen: Hashes, Änderungen, Injection-Prüfung, Webhooks.
+    pub fn observe_mcp<'a>(
+        &self,
+        auth: &AuthContext,
+        headers: &HeaderMap,
+        tools: impl IntoIterator<Item = (&'a str, &'a str, &'a Value, bool)>,
+        mode: PayloadMode,
+    ) {
+        if self.sink.is_none() {
+            return;
+        }
+        let client = self.client(headers);
+        let now = now_ms();
+        let base = ToolKey {
+            organization: auth.organization_id(),
+            team: auth.team_id(),
+            api_key: auth.api_key_id(),
+            name: "".into(),
+        };
+        for (server, name, t, blocked) in tools {
+            let tv = ToolView {
+                name: std::borrow::Cow::Owned(mcp_name(server, name)),
+                kind: ToolKindName::Function,
+                description: t.get("description").and_then(Value::as_str),
+                schema: t.get("inputSchema"),
+            };
+            let key = ToolKey {
+                name: tv.name.as_ref().into(),
+                ..base.clone()
+            };
+            self.observe(key, &tv, client.as_deref(), now, blocked, mode);
+        }
+    }
+
+    /// Zählt einen Aufruf über `/mcp tools/call` (AIGW-162) beim Inventar-Eintrag
+    /// `<server>__<tool>` (nur, wenn das Tool schon inventarisiert ist).
+    pub fn note_mcp_call(&self, auth: &AuthContext, server: &str, tool: &str, blocked: bool) {
+        if self.sink.is_none() {
+            return;
+        }
+        let base = ToolKey {
+            organization: auth.organization_id(),
+            team: auth.team_id(),
+            api_key: auth.api_key_id(),
+            name: "".into(),
+        };
+        self.record_calls(&base, &mcp_name(server, tool), 1, u64::from(blocked));
     }
 
     /// Schreibt alle gepufferten Einträge (Hintergrund-Task, Shutdown, Tests).

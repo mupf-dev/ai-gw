@@ -9,6 +9,7 @@
 import type { components } from '../api/schema';
 import { CREDENTIAL_FIELDS, NAME_RE } from '../api/resources';
 import { MOCK, MOCK_AGENTS, MODEL_GROUPS, ORGS } from './data';
+import { toolsMock } from './tools';
 
 type S = components['schemas'];
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -758,6 +759,8 @@ function extra(method: string, parts: string[], q: URLSearchParams): Response | 
         testable: ['pii', 'prompt-filter', 'link-guard', 'language'].includes(name),
       })),
     });
+  // AIGW-162: Tool-Inventar mit Tools aus LLM-Anfragen und von MCP-Servern hinter /mcp (nur lesend).
+  if (a === 'tools' && !b && method === 'GET') return json(200, toolsMock(q));
   if (a === 'wasm-modules' && method === 'GET' && !b) return json(200, { items: [], signatureRequired: false, trustedKeys: [], sigstoreIdentities: [], fourEyes: false, pending: [] });
   if (a === 'plugin-bindings' || a === 'wasm-modules' || a === 'tool-policies' || a === 'tools' || a === 'secrets' || a === 'mcp-servers' || a === 'mcp-grants' || a === 'mcp-credential-bindings' || a === 'approvals' || a === 'plugin-bindings:test') return method === 'GET' && !b ? json(200, { items: [] }) : json(403, { type: 'urn:aigw:problem:forbidden', title: 'Im Mock-Modus nicht verfügbar', status: 403, code: 'forbidden', detail: null });
   if (a === 'mcp-servers:status') return json(200, { gatewayEnabled: true, items: [] });

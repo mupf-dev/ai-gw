@@ -44,10 +44,10 @@ export class Paged<T> {
     return this.next !== null;
   }
 
-  /** Aktuelle Seite neu laden (z. B. nach einer Änderung). */
-  async reload(): Promise<void> {
+  /** Aktuelle Seite neu laden (z. B. nach einer Änderung). `silent`: ohne Ladeanzeige (Live-Aktualisierung). */
+  async reload({ silent = false }: { silent?: boolean } = {}): Promise<void> {
     const seq = ++this.#seq;
-    this.loading = true;
+    if (!silent) this.loading = true;
     try {
       const q = { ...this.#query(), q: this.q.trim() || undefined };
       const page = await this.#fetch(q, this.pageSize, this.#cursors[this.index]);
@@ -64,7 +64,8 @@ export class Paged<T> {
       this.error = null;
     } catch (e) {
       if (seq !== this.#seq) return;
-      this.error = e;
+      // Live-Aktualisierung: kurzer Fehler lässt die zuletzt geladene Seite stehen.
+      if (!silent || this.data === null) this.error = e;
     } finally {
       if (seq === this.#seq) this.loading = false;
     }

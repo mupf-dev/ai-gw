@@ -30,6 +30,10 @@ pub const MAX_PATTERNS: usize = 512;
 const MAX_PATTERN_LEN: usize = 128;
 /// Herkunft „vom Client definiert“ (kein MCP-Server erkennbar).
 pub const CLIENT_ORIGIN: &str = "client";
+/// Label der vom Inventar verwalteten Entscheidungs-Richtlinien.
+pub const MANAGED_BY_LABEL: &str = "aigw.io/managed-by";
+/// Wert von [`MANAGED_BY_LABEL`] für Freigaben/Sperren aus dem Tool-Inventar.
+pub const MANAGED_BY_INVENTORY: &str = "tool-inventory";
 
 fn default_true() -> bool {
     true
@@ -451,6 +455,11 @@ struct Compiled {
     mcp: bool,
     /// Wirkt auf `/mcp` nur im Profil `strict` (Standard ohne `appliesTo`/`when`).
     mcp_strict: bool,
+    /// Entscheidungs-Richtlinie aus dem Tool-Inventar (Label `aigw.io/managed-by:
+    /// tool-inventory`, ohne `appliesTo`/`when`): wirkt auch auf `/mcp`, dort aber nur mit dem
+    /// vollen Namen `<server>__<tool>` (AIGW-162, E51) – ein gleichnamiges Client-Tool sperrt
+    /// so kein Gateway-Tool.
+    inventory: bool,
     when: Option<ToolPolicyWhen>,
 }
 
@@ -522,6 +531,10 @@ impl ToolPolicyIndex {
                     p.spec.applies_to.contains(&PolicyTarget::Mcp)
                 },
                 mcp_strict: p.spec.applies_to.is_empty() && p.spec.when.is_none(),
+                inventory: p.spec.applies_to.is_empty()
+                    && p.spec.when.is_none()
+                    && p.metadata.labels.get(MANAGED_BY_LABEL).map(String::as_str)
+                        == Some(MANAGED_BY_INVENTORY),
                 when: p.spec.when.clone(),
             })
             .collect();
@@ -551,14 +564,14 @@ impl ToolPolicyIndex {
         if self.policies.is_empty() {
             return Verdict::ALLOW;
         }
-        self.decide_with(ctx, name, origin_of(name), |p| p.llm)
+        self.decide_with(ctx, name, origin_of(name), false, |p| p.llm)
     }
 
     /// Gibt es Richtlinien, die auf `/mcp` wirken können?
     pub fn has_mcp(&self, strict: bool) -> bool {
         self.policies
             .iter()
-            .any(|p| p.mcp || (strict && p.mcp_strict))
+            .any(|p| p.mcp || p.inventory || (strict && p.mcp_strict))
     }
 
     /// Entscheidung für einen Tool-Aufruf über `/mcp` (AIGW-131): Tool `tool` des Servers
@@ -579,9 +592,28 @@ impl ToolPolicyIndex {
             return Verdict::ALLOW;
         }
         let name = format!("{server}{}{tool}", crate::mcp::NAMESPACE_SEP);
-        self.decide_with(ctx, &name, Some((server, tool)), |p| {
-            (p.mcp || (strict && p.mcp_strict))
+        self.decide_with(ctx, &name, Some((server, tool)), true, |p| {
+            (p.mcp || p.inventory || (strict && p.mcp_strict))
                 && p.when.as_ref().is_none_or(|w| w.matches(facts, class))
+        })
+    }
+
+    /// Entscheidung für ein Tool in `/mcp tools/list` (AIGW-162): wie [`Self::decide_mcp`],
+    /// aber nur mit Richtlinien ohne Bedingungen `when` (der Laufzustand zählt erst beim
+    /// Aufruf). Gesperrte Tools (`block-*`, nicht `require-approval`) blendet die Liste aus.
+    pub fn decide_mcp_list(
+        &self,
+        ctx: &ToolCtx<'_>,
+        server: &str,
+        tool: &str,
+        strict: bool,
+    ) -> Verdict {
+        if self.policies.is_empty() {
+            return Verdict::ALLOW;
+        }
+        let name = format!("{server}{}{tool}", crate::mcp::NAMESPACE_SEP);
+        self.decide_with(ctx, &name, Some((server, tool)), true, |p| {
+            (p.mcp || p.inventory || (strict && p.mcp_strict)) && p.when.is_none()
         })
     }
 
@@ -590,6 +622,7 @@ impl ToolPolicyIndex {
         ctx: &ToolCtx<'_>,
         name: &str,
         origin: Option<(&str, &str)>,
+        mcp: bool,
         include: impl Fn(&Compiled) -> bool,
     ) -> Verdict {
         let mut explicit: Option<(u8, Effect, &Compiled)> = None;
@@ -597,7 +630,18 @@ impl ToolPolicyIndex {
         let mut approval: Option<(Effect, &Compiled)> = None;
         let mut observed: Option<&Compiled> = None;
         for p in &self.policies {
-            if !include(p) || !p.applies(ctx) || !p.matches(name, origin) {
+            if !include(p) || !p.applies(ctx) {
+                continue;
+            }
+            // Inventar-Richtlinie auf `/mcp` (nur über `inventory` einbezogen): voller Name.
+            let exact = mcp && p.inventory && !p.mcp;
+            let hit = if exact {
+                p.servers.matches(&[origin.map_or(CLIENT_ORIGIN, |(s, _)| s)])
+                    && p.tools.matches(&[name])
+            } else {
+                p.matches(name, origin)
+            };
+            if !hit {
                 continue;
             }
             let effect = match p.action {
@@ -818,6 +862,51 @@ mod tests {
         api_key: Some("k1"),
         model_group: Some("gpt"),
     };
+
+    /// AIGW-162: Entscheidungen aus dem Inventar wirken auf `/mcp` (Liste und Aufruf), nur mit
+    /// vollem Namen; manuelle Richtlinien ohne `appliesTo` weiter nur im Profil strict.
+    #[test]
+    fn inventory_policies_reach_mcp() {
+        let mut block = pol(
+            "tools-block-global",
+            ScopeLevel::Global,
+            None,
+            &["github__delete_repo", "search"],
+            ToolAction::BlockStrip,
+        );
+        block
+            .metadata
+            .labels
+            .insert(MANAGED_BY_LABEL.into(), MANAGED_BY_INVENTORY.into());
+        let manual = pol(
+            "manual",
+            ScopeLevel::Global,
+            None,
+            &["github__create_issue"],
+            ToolAction::BlockStrip,
+        );
+        let idx = ToolPolicyIndex::new([&block, &manual]);
+        assert!(idx.has_mcp(false));
+        let facts = crate::runs::RunFacts::NONE;
+        let class = crate::runs::ToolClass::default();
+        let d = |t: &str| idx.decide_mcp(&CTX, "github", t, &facts, class, false).effect;
+        assert_eq!(d("delete_repo"), Effect::Strip);
+        // Client-Tool `search` sperrt das Gateway-Tool `github__search` nicht.
+        assert_eq!(d("search"), Effect::Allow);
+        // Manuelle Richtlinie ohne appliesTo: auf /mcp nur im Profil strict.
+        assert_eq!(d("create_issue"), Effect::Allow);
+        assert_eq!(
+            idx.decide_mcp(&CTX, "github", "create_issue", &facts, class, true)
+                .effect,
+            Effect::Strip
+        );
+        let l = |t: &str| idx.decide_mcp_list(&CTX, "github", t, false).effect;
+        assert_eq!(l("delete_repo"), Effect::Strip);
+        assert_eq!(l("search"), Effect::Allow);
+        // LLM-Seite unverändert.
+        assert_eq!(idx.decide(&CTX, "search").effect, Effect::Strip);
+        assert_eq!(idx.decide(&CTX, "github__delete_repo").effect, Effect::Strip);
+    }
 
     #[test]
     fn origin_conventions() {

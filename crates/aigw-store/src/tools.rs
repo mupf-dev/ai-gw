@@ -639,7 +639,10 @@ impl Store {
             Err(StoreError::NotFound { .. }) => {
                 let mut meta = ObjectMeta::named(keep_name.clone());
                 meta.labels
-                    .insert("aigw.io/managed-by".into(), "tool-inventory".into());
+                    .insert(
+                        aigw_core::tools::MANAGED_BY_LABEL.into(),
+                        aigw_core::tools::MANAGED_BY_INVENTORY.into(),
+                    );
                 self.create(
                     actor,
                     meta,

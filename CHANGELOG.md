@@ -7,6 +7,26 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **MCP-Tools im Tool-Inventar** (AIGW-162, Konzept 16 §2.5, E51): Was die MCP-Server hinter
+  `/mcp` per `tools/list` anbieten, landet im Inventar – Name `<server>__<tool>`, Herkunft = Server,
+  „Gateway-MCP“, Client aus `x-aigw-client`/`User-Agent`. Gleicher Weg wie Tools aus LLM-Anfragen:
+  Hashes, Änderungserkennung (`tools.on_change`), Injection-Prüfung, Webhooks `tool.changed`/
+  `tool.suspicious`. Aufrufe über `/mcp tools/call` zählen beim Eintrag (Aufrufe, blockiert).
+- **Seite „Tools“ live:** Das Inventar lädt bei sichtbarem Tab alle 5 s nach (Pausieren möglich);
+  Spalte „Zuletzt gesehen“ mit relativer Zeit und Aufrufzähler.
+
+### Geändert
+
+- **Freigeben/Sperren aus dem Inventar wirkt auf `/mcp`** (AIGW-162, E51): Die Entscheidungs-
+  Richtlinien des Inventars (`tools-allow-…`/`tools-block-…`, Label `aigw.io/managed-by:
+  tool-inventory`) gelten jetzt auch für `/mcp` – gesperrte Tools fehlen in `tools/list` und
+  `tools/call` lehnt mit `tool_blocked` ab, auch mit `runs.enabled: false`. Auf `/mcp` passen sie
+  nur mit dem vollen Namen `<server>__<tool>`. Andere Richtlinien ohne `appliesTo`/`when` wirken
+  wie bisher nur im Profil `strict` auf `/mcp`; `tools/list` blendet dann auch deren Sperren aus.
+  Tools mit `require-approval` bleiben gelistet (Freigabe je Aufruf, AIGW-132).
+
 ## [0.11.0] – 2026-12-10
 
 ### Hinzugefügt

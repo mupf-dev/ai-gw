@@ -84,6 +84,27 @@ Messung: siehe §7.
   `suspicious` (Signalnamen) gespeichert, auditiert (`action: suspicious`) und als
   `tool.suspicious` gemeldet. Sperren erfolgt nicht automatisch.
 
+### 2.5 Tools der MCP-Server hinter `/mcp` (AIGW-162, E51)
+
+- **Erkennung:** Jede Antwort auf `tools/list` (aggregiert `/mcp` und `/mcp/{server}`) wird je
+  Tool inventarisiert: Name `<server>__<tool>` (wie im aggregierten Endpunkt), Herkunft = Server,
+  Art `function`, Beschreibung und `inputSchema` (Inhalte nur laut `payloadMode` des Keys, §2.2),
+  Client wie in §2.1. `requests` zählt die Listungen. Damit erscheinen die Tools, sobald ein Client
+  (Claude Code, eigene Agenten) die Liste abruft – noch bevor ein Modell sie sieht.
+- **Aufrufe:** `/mcp tools/call` zählt beim Eintrag `calls` (abgelehnt zusätzlich `blocked`) und
+  setzt „zuletzt gesehen“.
+- **Richtlinien:** Freigeben/Sperren aus dem Inventar (§3, Entscheidungs-Richtlinien mit Label
+  `aigw.io/managed-by: tool-inventory`) wirken auch auf `/mcp` – nur mit dem vollen Namen, damit
+  ein gleichnamiges Client-Tool kein Gateway-Tool sperrt. `tools/list` blendet Tools aus, deren
+  Entscheidung `block-*` ist (Richtlinien ohne `when`; mit `appliesTo: [mcp]`, aus dem Inventar
+  oder im Profil `strict`); `tools/call` lehnt mit `403`/`tool_blocked` ab – mit Lauf-Kontrolle
+  über deren Regeln (19 §5), ohne (`runs.enabled: false`) direkt. `require-approval` bleibt
+  gelistet; der Aufruf stellt einen Freigabeantrag (19 §7).
+- **Live-Ansicht:** Die Seite „Tools“ lädt das Inventar bei sichtbarem Tab alle 5 s nach
+  (abschaltbar mit „Pausieren“); neue Einträge erscheinen nach dem nächsten Schreibintervall.
+- **Konfiguration:** `tools.inventory` schaltet auch die MCP-Erkennung; weitere Schalter gibt es
+  nicht.
+
 ## 3. Richtlinien (`ToolPolicy`)
 
 ```yaml
@@ -210,6 +231,7 @@ Messbares; die Ziele Q1/Q4 (`docs/betrieb/leistung.md`) bleiben unberührt.
 - Automatisches Sperren wirkt ab dem nächsten Snapshot; Anfragen im selben Schreibintervall
   gehen noch durch.
 - Tool-Ergebnisse (`tool_result`) werden hier nicht geprüft (Guardrails).
+- **Seit AIGW-162** wirken Freigaben/Sperren aus dem Inventar auch auf `/mcp` (§2.5).
 - **Seit AIGW-131 wirken Richtlinien auch auf `/mcp tools/call`:** mit `appliesTo: [mcp]`, mit
   Bedingungen `when` (`runTainted`, `runSensitive`, `effect`, `source`, `requireRun`) oder – ohne
   beides – im Profil `runs.profile: strict`. Ohne diese Angaben wirken sie wie bisher nur auf

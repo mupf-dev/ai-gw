@@ -1,13 +1,14 @@
 <!-- SPDX-FileCopyrightText: 2026 mupf-dev -->
 <!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
 <script lang="ts">
-  // Tools (AIGW-87): Inventar der Tools, die Anwendungen in Anfragen mitschicken (Name, Art, Herkunft/MCP-Server,
+  // Tools (AIGW-87, AIGW-162): Inventar der Tools, die Anwendungen in Anfragen mitschicken bzw. die MCP-Server hinter
+  // /mcp per tools/list anbieten (Herkunft = Server; live alle 5 s bei sichtbarem Tab) (Name, Art, Herkunft/MCP-Server,
   // Client, Team/Key, Nutzung, Hash von Beschreibung und Schema) mit wirksamem Status (neu, freigegeben, gesperrt,
   // wartet auf Freigabe) und Markierungen „geändert“/„verdächtig“. Freigeben/Sperren je Tool und Ebene schreibt die
   // Entscheidungs-Richtlinien (tools-allow-…/tools-block-…); Detail mit Beschreibung, Schema, Hash-Verlauf und
   // passenden Richtlinien. Zweiter Reiter: Tool-Richtlinien (CRUD, Muster mit `!`-Ausschluss).
   import { Checkbox, DropdownMenu, Tabs } from 'bits-ui';
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { listPage } from '../lib/api/client';
   import { NAME_HINT, toolPolicies, tools, type S, type ToolItem, type ToolPolicy } from '../lib/api/resources';
   import AsyncState from '../lib/admin/AsyncState.svelte';
@@ -16,7 +17,7 @@
   import FormDialog from '../lib/admin/FormDialog.svelte';
   import { Paged } from '../lib/admin/paged.svelte';
   import { catalog, orgOfTeam } from '../lib/context.svelte';
-  import { dateTime, num } from '../lib/format';
+  import { ago, dateTime, num } from '../lib/format';
   import { canWrite, canWriteSomething } from '../lib/rbac.svelte';
   import { toast } from '../lib/toast.svelte';
   import Badge from '../lib/ui/Badge.svelte';
@@ -55,6 +56,20 @@
       return;
     }
     untrack(() => void list.first());
+  });
+
+  // ------------------------------------------------------------ Live (AIGW-162)
+  /** Abstand der Live-Aktualisierung; das Inventar schreibt standardmäßig alle 5 s (tools.flush_interval_ms). */
+  const LIVE_MS = 5000;
+  let live = $state(true);
+  let now = $state(Date.now());
+  onMount(() => {
+    const timer = setInterval(() => {
+      now = Date.now();
+      if (!live || tab !== 'inventory' || document.hidden || list.loading) return;
+      void list.reload({ silent: true });
+    }, LIVE_MS);
+    return () => clearInterval(timer);
   });
 
   const STATUS: Record<S['ToolStatus'], { label: string; tone: 'neutral' | 'success' | 'danger' | 'warning' | 'info' }> = {
@@ -336,7 +351,7 @@
     { id: 'status', label: 'Status', cell: statusCell },
     { id: 'who', label: 'Client · Team/Key', cell: whoCell, from: 'md' },
     { id: 'usage', label: 'Nutzung', cell: usageCell, from: 'lg', align: 'right' },
-    { id: 'seen', label: 'Zuletzt', cell: seenCell, from: 'lg' },
+    { id: 'seen', label: 'Zuletzt gesehen', cell: seenCell, from: 'lg' },
     { id: 'actions', label: 'Aktionen', cell: actions, srOnlyLabel: true, align: 'right', class: 'w-10' },
   ];
   const policyColumns: Column<ToolPolicy>[] = [
@@ -375,7 +390,10 @@
   <span class="num block text-sm">{num(t.requests)} Anfr. · {num(t.calls)} Aufrufe</span>
   {#if t.blocked}<span class="num block text-xs text-danger-fg">{num(t.blocked)} blockiert</span>{/if}
 {/snippet}
-{#snippet seenCell(t: ToolItem)}<span class="num text-sm text-fg-muted" title="zuerst {ts(t.firstSeen)}">{ts(t.lastSeen)}</span>{/snippet}
+{#snippet seenCell(t: ToolItem)}
+  <span class="num block text-sm" title="{ts(t.lastSeen)} · zuerst {ts(t.firstSeen)}" data-testid="tool-seen">{t.lastSeen ? ago(Date.parse(t.lastSeen), now) : '–'}</span>
+  <span class="num block text-xs text-fg-muted" data-testid="tool-calls">{num(t.calls)} {t.calls === 1 ? 'Aufruf' : 'Aufrufe'}</span>
+{/snippet}
 {#snippet actions(t: ToolItem)}
   <DropdownMenu.Root>
     <DropdownMenu.Trigger class={btn('ghost', 'icon-sm')} aria-label="Aktionen für {t.name}"><Icon name="more" /></DropdownMenu.Trigger>
@@ -433,8 +451,12 @@
   {/if}
 {/snippet}
 
-<PageHeader title="Tools" description="Tools, die Anwendungen in Anfragen mitschicken: Herkunft, Nutzung, Änderungen der Beschreibung; Freigeben, Sperren und Richtlinien je Ebene.">
+<PageHeader title="Tools" description="Tools, die Anwendungen in Anfragen mitschicken oder MCP-Server über /mcp anbieten: Herkunft, Nutzung, Änderungen der Beschreibung; Freigeben, Sperren und Richtlinien je Ebene.">
   {#snippet actions()}
+    {#if tab === 'inventory'}
+      {#if live}<Badge tone="success" dot>Live</Badge>{/if}
+      <Button variant="secondary" icon={live ? 'clock' : 'play'} onclick={() => (live = !live)} data-testid="tools-live">{live ? 'Pausieren' : 'Fortsetzen'}</Button>
+    {/if}
     <Button icon="refresh" onclick={() => (tab === 'inventory' ? list.reload() : policies.reload())} loading={list.loading || policies.loading}>Aktualisieren</Button>
     {#if tab === 'policies' && canWriteSomething()}<Button variant="primary" icon="plus" onclick={() => openPolicy(null)} data-testid="create-tool-policy">Richtlinie anlegen</Button>{/if}
   {/snippet}
@@ -471,7 +493,7 @@
               <div class="w-40"><Input bind:value={client} placeholder="Client" aria-label="Client" /></div>
               <div class="w-36"><Input bind:value={team} placeholder="Team" aria-label="Team" list="tool-teams" /></div>
             {/snippet}
-            {#snippet empty()}<EmptyState icon="puzzle" title="Noch keine Tools gesehen" text="Sobald Anwendungen Anfragen mit Tools schicken, erscheinen sie hier (tools.inventory)." />{/snippet}
+            {#snippet empty()}<EmptyState icon="puzzle" title="Noch keine Tools gesehen" text="Sobald Anwendungen Anfragen mit Tools schicken oder über /mcp die Tool-Liste eines MCP-Servers abrufen, erscheinen sie hier (tools.inventory)." />{/snippet}
           </DataTable>
         {/snippet}
       </AsyncState>
@@ -513,8 +535,8 @@
         <dt class="text-fg-muted">Art · Herkunft</dt><dd class="font-mono text-sm">{t.kind} · {t.origin}</dd>
         <dt class="text-fg-muted">Client</dt><dd class="text-sm break-all">{t.client ?? '–'}</dd>
         <dt class="text-fg-muted">Organisation / Team / Key</dt><dd class="font-mono text-sm">{t.organization ?? '–'} / {t.team ?? '–'} / {t.apiKey ?? '–'}</dd>
-        <dt class="text-fg-muted">Anfragen</dt><dd class="num">{num(t.requests)}</dd>
-        <dt class="text-fg-muted">Aufrufe durch das Modell</dt><dd class="num">{num(t.calls)}</dd>
+        <dt class="text-fg-muted">Anfragen bzw. Tool-Listen</dt><dd class="num">{num(t.requests)}</dd>
+        <dt class="text-fg-muted">Aufrufe (Modell bzw. /mcp)</dt><dd class="num">{num(t.calls)}</dd>
         <dt class="text-fg-muted">Blockiert</dt><dd class="num">{num(t.blocked)}</dd>
         <dt class="text-fg-muted">Erste / letzte Sichtung</dt><dd class="num">{ts(t.firstSeen)} / {ts(t.lastSeen)}</dd>
         <dt class="text-fg-muted">Hash Beschreibung</dt><dd class="font-mono text-xs break-all">{t.descriptionHash}</dd>

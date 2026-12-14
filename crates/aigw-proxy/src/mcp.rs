@@ -518,7 +518,10 @@ async fn post(
             )
             .await;
         }
-        method::TOOLS_LIST => gw.list_tools(view).await,
+        method::TOOLS_LIST => gw.list_tools(view).await.map(|mut r| {
+            tools_list_policy(st, &caller, &headers, &mut r);
+            r
+        }),
         method::RESOURCES_LIST => gw.list_resources(view, &session, false).await,
         method::RESOURCE_TEMPLATES_LIST => gw.list_resources(view, &session, true).await,
         method::RESOURCES_READ => gw.read_resource(view, &session, params).await,
@@ -533,6 +536,94 @@ async fn post(
         Err(e) => Message::error(Some(id), e),
     };
     json_body(StatusCode::OK, &msg)
+}
+
+/// AIGW-162: Tool-Richtlinien und Tool-Inventar auf `tools/list`. Jedes gelistete Tool landet
+/// im Inventar (`<server>__<tool>`, Herkunft = Server); gesperrte Tools (`block-*` aus
+/// Richtlinien, die auf `/mcp` wirken – auch Freigaben/Sperren aus dem Inventar) fehlen in der
+/// Liste. Tools, die nur eine Freigabe brauchen (`require-approval`), bleiben sichtbar: der
+/// Aufruf stellt dann einen Freigabeantrag (AIGW-132).
+fn tools_list_policy(st: &McpState, caller: &Caller, headers: &HeaderMap, result: &mut Value) {
+    let Some(list) = result.get_mut("tools").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let snap = &caller.view.snap;
+    let strict = st.proxy.runs.as_ref().is_some_and(|r| r.settings().strict);
+    let index = &snap.tool_index;
+    let check = index.has_mcp(strict);
+    let ctx = crate::runs::tool_ctx(&caller.auth);
+    let single = match &caller.view.scope {
+        Scope::Server(s) => Some(s.as_str()),
+        Scope::Aggregate => None,
+    };
+    // (Server, Name beim Upstream, gesperrt) je Eintrag der Liste.
+    let mut meta: Vec<Option<(String, String, bool)>> = Vec::with_capacity(list.len());
+    for t in list.iter() {
+        let Some(name) = t.get("name").and_then(Value::as_str) else {
+            meta.push(None);
+            continue;
+        };
+        let target = match single {
+            Some(s) => Some((s, name)),
+            None => name
+                .match_indices(aigw_core::mcp::NAMESPACE_SEP)
+                .find_map(|(i, _)| {
+                    let (server, rest) = (&name[..i], &name[i + 2..]);
+                    (snap.mcp_servers.contains_key(server) && !rest.is_empty())
+                        .then_some((server, rest))
+                }),
+        };
+        meta.push(target.map(|(server, tool)| {
+            let blocked = check && {
+                let v = index.decide_mcp_list(&ctx, server, tool, strict);
+                v.effect != aigw_core::tools::Effect::Allow
+                    && v.reason != aigw_core::tools::Reason::Unapproved
+            };
+            (server.to_owned(), tool.to_owned(), blocked)
+        }));
+    }
+    let inventory = &st.proxy.tools;
+    if inventory.enabled() {
+        let mode = st.proxy.observer.payload_mode(caller.auth.key.as_deref());
+        inventory.observe_mcp(
+            &caller.auth,
+            headers,
+            list.iter().zip(&meta).filter_map(|(t, m)| {
+                m.as_ref()
+                    .map(|(s, n, b)| (s.as_str(), n.as_str(), t, *b))
+            }),
+            mode,
+        );
+    }
+    let hidden = meta.iter().flatten().filter(|m| m.2).count();
+    if hidden > 0 {
+        inventory
+            .metrics()
+            .stripped
+            .fetch_add(hidden as u64, std::sync::atomic::Ordering::Relaxed);
+        tracing::info!(hidden, "Tool-Richtlinie: gesperrte Tools aus /mcp tools/list entfernt");
+        let mut it = meta.iter();
+        list.retain(|_| !it.next().and_then(Option::as_ref).is_some_and(|m| m.2));
+    }
+}
+
+/// AIGW-162: Ohne Lauf-Kontrolle (`runs.enabled: false`) wirken Sperren auf `/mcp tools/call`
+/// trotzdem (ohne Laufzustand, ohne Freigabeanträge).
+fn tool_call_blocked(caller: &Caller, server: &str, tool: &str) -> Option<RpcError> {
+    let index = &caller.view.snap.tool_index;
+    if !index.has_mcp(false) {
+        return None;
+    }
+    let v = index.decide_mcp_list(&crate::runs::tool_ctx(&caller.auth), server, tool, false);
+    if v.effect == aigw_core::tools::Effect::Allow || v.reason == aigw_core::tools::Reason::Unapproved {
+        return None;
+    }
+    let policy = v.policy.as_deref().unwrap_or("").to_owned();
+    Some(RpcError {
+        code: aigw_mcp::jsonrpc::FORBIDDEN,
+        message: format!("Tool durch Richtlinie {policy:?} gesperrt"),
+        data: Some(json!({"status": 403, "code": "tool_blocked", "rule": policy})),
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -847,13 +938,29 @@ async fn tool_call(
         {
             Ok(g) => Some(g),
             Err(reply) => {
+                st.proxy
+                    .tools
+                    .note_mcp_call(&caller.auth, &target.server, &target.tool, true);
                 rec.set_mcp_outcome(McpOutcome::Denied, 403, Some(ErrorKind::PermissionDenied));
                 rec.finish(false);
                 return json_body(StatusCode::OK, &reply.into_message(id));
             }
         },
-        None => None,
+        None => {
+            if let Some(err) = tool_call_blocked(&caller, &target.server, &target.tool) {
+                st.proxy
+                    .tools
+                    .note_mcp_call(&caller.auth, &target.server, &target.tool, true);
+                rec.set_mcp_outcome(McpOutcome::Denied, 403, Some(ErrorKind::PermissionDenied));
+                rec.finish(false);
+                return json_body(StatusCode::OK, &Message::error(Some(id), err));
+            }
+            None
+        }
     };
+    st.proxy
+        .tools
+        .note_mcp_call(&caller.auth, &target.server, &target.tool, false);
 
     // AIGW-132: freigegebener Aufruf – genau die gespeicherten (vom Menschen gesehenen)
     // Argumente ausführen; sie sind kanonisch gleich den gesendeten.

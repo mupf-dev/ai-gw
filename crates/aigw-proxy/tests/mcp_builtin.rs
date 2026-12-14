@@ -29,6 +29,11 @@ use aigw_core::resource::{
 use aigw_core::snapshot::{KeyCtx, McpServerCtx, Snapshot, SnapshotHandle};
 use aigw_core::upstream::UpstreamPolicy;
 use aigw_proxy::auth::hash_key;
+use aigw_core::tools::{
+    MANAGED_BY_INVENTORY, MANAGED_BY_LABEL, ToolAction, ToolBatch, ToolFlushResult,
+    ToolInventorySink, ToolPolicyIndex, ToolPolicySpec,
+};
+use aigw_proxy::tools::ToolInventory;
 use aigw_proxy::{McpGateway, ProxyState, SnapshotAuthenticator};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -224,13 +229,25 @@ async fn start_runs(
     roles: &ServerRoles,
     runs: Option<Arc<aigw_proxy::runs::RunService>>,
 ) -> Env {
+    start_full(fetch, roles, runs, snapshot(), None).await
+}
+
+async fn start_full(
+    fetch: WebFetchConfig,
+    roles: &ServerRoles,
+    runs: Option<Arc<aigw_proxy::runs::RunService>>,
+    snap: Snapshot,
+    tools: Option<Arc<ToolInventory>>,
+) -> Env {
     let records = Arc::new(Capture::default());
-    let snapshot = SnapshotHandle::new(snapshot());
+    let snapshot = SnapshotHandle::new(snap);
+    let mock = ProxyState::mock();
     let state = ProxyState {
         auth: Arc::new(SnapshotAuthenticator::new(snapshot.clone())),
         observer: Arc::clone(&records) as Arc<dyn RequestObserver>,
         runs,
-        ..ProxyState::mock()
+        tools: tools.unwrap_or_else(|| Arc::clone(&mock.tools)),
+        ..mock
     };
     let cfg = McpConfig {
         builtin: McpBuiltinConfig {
@@ -650,4 +667,176 @@ async fn web_fetch_follows_run_state() {
     let r = c.call("tools/call", call, &[("x-aigw-run", &token)]).await;
     assert!(r.get("error").is_none(), "{r}");
     assert!(is_error(&r), "{r}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// AIGW-162: tools/list ins Tool-Inventar, Inventar-Sperren auf /mcp
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Default)]
+struct MemSink(Mutex<Vec<ToolBatch>>);
+
+impl ToolInventorySink for MemSink {
+    fn flush<'a>(
+        &'a self,
+        batch: ToolBatch,
+    ) -> aigw_core::tools::BoxFuture<'a, Result<ToolFlushResult, String>> {
+        let known = batch
+            .items
+            .iter()
+            .map(|i| {
+                (
+                    i.key.clone(),
+                    (i.description_hash.clone(), i.schema_hash.clone()),
+                )
+            })
+            .collect();
+        self.0.lock().unwrap().push(batch);
+        Box::pin(async move {
+            Ok(ToolFlushResult {
+                known,
+                events: Vec::new(),
+            })
+        })
+    }
+}
+
+fn inventory() -> (Arc<MemSink>, Arc<ToolInventory>) {
+    let sink = Arc::new(MemSink::default());
+    let inv = Arc::new(ToolInventory::new(
+        Arc::clone(&sink) as Arc<dyn ToolInventorySink>,
+        &aigw_core::config::ToolsConfig::default(),
+    ));
+    (sink, inv)
+}
+
+/// Snapshot mit einer Sperre aus dem Inventar (`tools-block-api-key-key-a`).
+fn blocked_snapshot() -> Snapshot {
+    let mut snap = snapshot();
+    let mut policy = obj(
+        "tools-block-api-key-key-a",
+        ToolPolicySpec {
+            scope: Scope {
+                level: ScopeLevel::ApiKey,
+                target: Some("key-a".into()),
+            },
+            tools: vec!["aigw__web_fetch".into()],
+            servers: Vec::new(),
+            action: ToolAction::BlockStrip,
+            unapproved: None,
+            locked: false,
+            enabled: true,
+            description: None,
+            when: None,
+            applies_to: Vec::new(),
+        },
+    );
+    policy
+        .metadata
+        .labels
+        .insert(MANAGED_BY_LABEL.into(), MANAGED_BY_INVENTORY.into());
+    snap.tool_index = Arc::new(ToolPolicyIndex::new([&policy]));
+    snap
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn tools_list_feeds_inventory_and_counts_calls() {
+    let (sink, inv) = inventory();
+    let env = start_full(
+        test_fetch(),
+        &ServerRoles::default(),
+        None,
+        snapshot(),
+        Some(Arc::clone(&inv)),
+    )
+    .await;
+    let mut c = Mcp::connect(&env, KEY_A).await;
+    let names: Vec<String> = c
+        .tools()
+        .await
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(names.contains(&"aigw__web_fetch".to_owned()), "{names:?}");
+    inv.flush().await;
+    {
+        let batches = sink.0.lock().unwrap();
+        let item = batches[0]
+            .items
+            .iter()
+            .find(|i| &*i.key.name == "aigw__web_fetch")
+            .expect("Tool im Inventar");
+        assert_eq!(item.origin, "aigw");
+        assert_eq!(item.requests, 1);
+        assert_eq!(item.blocked, 0);
+        assert!(item.definition.is_some(), "neues Tool mit Definition");
+        assert!(item.key.api_key.is_some());
+    }
+    // Ein Aufruf zählt beim bekannten Eintrag (Ziel nicht erreichbar – zählt trotzdem).
+    let _ = c.fetch("http://127.0.0.1:9/x").await;
+    inv.flush().await;
+    let batches = sink.0.lock().unwrap();
+    let item = batches[1]
+        .items
+        .iter()
+        .find(|i| &*i.key.name == "aigw__web_fetch")
+        .expect("Aufruf gezählt");
+    assert_eq!((item.calls, item.blocked), (1, 0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn inventory_block_hides_and_rejects_on_mcp() {
+    // Ohne Lauf-Kontrolle (runs aus) und mit Lauf-Kontrolle (Profil compat): eine Sperre aus dem
+    // Inventar wirkt auf /mcp, obwohl sie kein `appliesTo: [mcp]` hat.
+    for with_runs in [false, true] {
+        let runs = if with_runs {
+            let store = aigw_store::Store::connect("sqlite::memory:").await.unwrap();
+            store.migrate().await.unwrap();
+            Some(Arc::new(aigw_proxy::runs::RunService::new(
+                aigw_proxy::runs::RunSettings::default(),
+                aigw_core::runs::RunSigner::new([("k".to_owned(), [5u8; 32])]),
+                Arc::new(store),
+            )))
+        } else {
+            None
+        };
+        let (sink, inv) = inventory();
+        let env = start_full(
+            test_fetch(),
+            &ServerRoles::default(),
+            runs,
+            blocked_snapshot(),
+            Some(Arc::clone(&inv)),
+        )
+        .await;
+        let mut c = Mcp::connect(&env, KEY_A).await;
+        let tools = c.tools().await;
+        assert!(
+            tools.iter().all(|t| t["name"] != "aigw__web_fetch"),
+            "gesperrtes Tool gelistet ({with_runs}): {tools:?}"
+        );
+        inv.flush().await;
+        let r = c.fetch("http://127.0.0.1:9/x").await;
+        assert_eq!(r["error"]["data"]["code"], "tool_blocked", "{with_runs}: {r}");
+        assert_eq!(
+            r["error"]["data"]["rule"], "tools-block-api-key-key-a",
+            "{with_runs}: {r}"
+        );
+        inv.flush().await;
+        let batches = sink.0.lock().unwrap();
+        let listed = batches[0]
+            .items
+            .iter()
+            .find(|i| &*i.key.name == "aigw__web_fetch")
+            .expect("auch gesperrte Tools werden inventarisiert");
+        assert_eq!(listed.blocked, 1);
+        let called = batches[1]
+            .items
+            .iter()
+            .find(|i| &*i.key.name == "aigw__web_fetch")
+            .unwrap();
+        assert_eq!((called.calls, called.blocked), (1, 1));
+        // Andere Keys sind nicht betroffen.
+        drop(batches);
+    }
 }
