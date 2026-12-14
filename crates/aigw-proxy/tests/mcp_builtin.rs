@@ -827,19 +827,19 @@ async fn inventory_block_hides_and_rejects_on_mcp() {
         );
         inv.flush().await;
         {
-        let batches = sink.0.lock().unwrap();
-        let listed = batches[0]
-            .items
-            .iter()
-            .find(|i| &*i.key.name == "aigw__web_fetch")
-            .expect("auch gesperrte Tools werden inventarisiert");
-        assert_eq!(listed.blocked, 1);
-        let called = batches[1]
-            .items
-            .iter()
-            .find(|i| &*i.key.name == "aigw__web_fetch")
-            .unwrap();
-        assert_eq!((called.calls, called.blocked), (1, 1));
+            let batches = sink.0.lock().unwrap();
+            let listed = batches[0]
+                .items
+                .iter()
+                .find(|i| &*i.key.name == "aigw__web_fetch")
+                .expect("auch gesperrte Tools werden inventarisiert");
+            assert_eq!(listed.blocked, 1);
+            let called = batches[1]
+                .items
+                .iter()
+                .find(|i| &*i.key.name == "aigw__web_fetch")
+                .unwrap();
+            assert_eq!((called.calls, called.blocked), (1, 1));
         }
         // AIGW-177: Hinweis `tools-hidden` als Header und in `_meta.aigw.notices`.
         let auth = format!("Bearer {KEY_A}");
