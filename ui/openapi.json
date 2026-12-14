@@ -22912,6 +22912,60 @@
           }
         }
       },
+      "Notice": {
+        "type": "object",
+        "description": "Ein Hinweis (ohne Inhalte).",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/NoticeCode",
+            "description": "Art."
+          },
+          "count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Anzahl (z. B. entfernte Tools, maskierte Fundstellen).",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Namen (Tools, Parameter, Kategorien) – nie Inhalte; nur bei `detail: full` an den Client."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Auslöser: Plugin, Anbieterart oder Richtlinie (z. B. `pii`, `anthropic`)."
+          }
+        }
+      },
+      "NoticeCode": {
+        "type": "string",
+        "description": "Art eines Hinweises (feste Codes, kebab-case).",
+        "enum": [
+          "tools-removed",
+          "tool-choice-changed",
+          "tool-call-blocked",
+          "tools-hidden",
+          "params-dropped",
+          "fields-dropped",
+          "betas-dropped",
+          "content-masked",
+          "content-modified",
+          "output-retried",
+          "params-changed",
+          "reasoning-hidden"
+        ]
+      },
       "ObjectMeta": {
         "type": "object",
         "description": "Metadaten einer Ressource.",
@@ -24959,6 +25013,13 @@
               "null"
             ],
             "description": "Angefordertes Modell."
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Notice"
+            },
+            "description": "Hinweise an die Anwendung (AIGW-177): Eingriffe des Gateways ohne Ablehnung (entfernte\nTools, verworfene Parameter, maskierte Inhalte …), wie per `x-aigw-notice` gemeldet."
           },
           "organization": {
             "type": [

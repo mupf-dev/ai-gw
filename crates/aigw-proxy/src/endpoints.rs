@@ -262,7 +262,10 @@ pub(crate) async fn images_generations(
         "image_generation",
     );
     let span = p.span.clone();
-    match aigw_core::notice::scope(p.notices(), images_inner(&mut p, &headers, body)).instrument(span).await {
+    match aigw_core::notice::scope(p.notices(), images_inner(&mut p, &headers, body))
+        .instrument(span)
+        .await
+    {
         Ok(out) => p.reply("application/json", out),
         Err(e) => p.fail(e),
     }
@@ -421,7 +424,10 @@ pub(crate) async fn audio_speech(
         "audio_speech",
     );
     let span = p.span.clone();
-    match aigw_core::notice::scope(p.notices(), speech_inner(&mut p, &headers, body)).instrument(span).await {
+    match aigw_core::notice::scope(p.notices(), speech_inner(&mut p, &headers, body))
+        .instrument(span)
+        .await
+    {
         Ok(speech) => p.stream(|rec| {
             let SpeechStream { content_type, body } = speech;
             ok_with(

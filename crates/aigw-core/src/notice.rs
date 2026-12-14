@@ -38,7 +38,17 @@ pub const MAX_HEADER_VALUE: usize = 512;
 
 /// Art eines Hinweises (feste Codes, kebab-case).
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, utoipa::ToSchema,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    utoipa::ToSchema,
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum NoticeCode {
@@ -236,7 +246,9 @@ impl Notices {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Notice>> {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Fügt einen Hinweis hinzu (gleicher Code und Quelle → zusammengefasst).
@@ -472,8 +484,16 @@ mod tests {
     #[test]
     fn push_merges_same_code_and_source() {
         let n = Notices::new();
-        n.push(Notice::new(NoticeCode::ToolsRemoved).with_count(1).with_items(["a"]));
-        n.push(Notice::new(NoticeCode::ToolsRemoved).with_count(1).with_items(["a", "b"]));
+        n.push(
+            Notice::new(NoticeCode::ToolsRemoved)
+                .with_count(1)
+                .with_items(["a"]),
+        );
+        n.push(
+            Notice::new(NoticeCode::ToolsRemoved)
+                .with_count(1)
+                .with_items(["a", "b"]),
+        );
         n.push(Notice::new(NoticeCode::ToolsRemoved).with_source("x"));
         let v = n.snapshot();
         assert_eq!(v.len(), 2);

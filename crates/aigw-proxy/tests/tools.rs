@@ -230,7 +230,12 @@ struct Env {
 }
 
 async fn env(policies: Vec<ToolPolicy>, rename: Option<&'static str>) -> Env {
-    env_with(policies, rename, aigw_core::config::NoticesConfig::default()).await
+    env_with(
+        policies,
+        rename,
+        aigw_core::config::NoticesConfig::default(),
+    )
+    .await
 }
 
 async fn env_with(
@@ -446,7 +451,9 @@ async fn blocked_tool_calls_are_filtered_json_and_stream() {
         .map(|v| v.to_str().unwrap())
         .collect();
     assert!(
-        notices.iter().any(|n| n.starts_with("tools-removed; count=1"))
+        notices
+            .iter()
+            .any(|n| n.starts_with("tools-removed; count=1"))
             && notices
                 .iter()
                 .any(|n| n.starts_with("tool-call-blocked; count=1") && n.contains("secret")),

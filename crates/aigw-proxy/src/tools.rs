@@ -30,9 +30,9 @@ use aigw_core::ir::{
     ApiError, ChatRequest, ChatResponse, Content, ErrorKind, PartKind, StopReason, StreamEvent,
     ToolChoice, ToolKind,
 };
+use aigw_core::notice::{self, Notice, NoticeCode, Notices};
 use aigw_core::observe::PayloadMode;
 use aigw_core::snapshot::Snapshot;
-use aigw_core::notice::{self, Notice, NoticeCode, Notices};
 use aigw_core::tools::{
     CLIENT_ORIGIN, Effect, Reason, ToolBatch, ToolCtx, ToolDefinition, ToolEvent,
     ToolInventorySink, ToolKey, ToolKindName, ToolObservation, origin_of,
@@ -890,7 +890,10 @@ pub(crate) fn begin(
             notice::emit(
                 Notice::new(NoticeCode::ToolChoiceChanged)
                     .with_source("tool-policy")
-                    .with_items([tool_choice_name(Some(b)), tool_choice_name(req.tool_choice.as_ref())]),
+                    .with_items([
+                        tool_choice_name(Some(b)),
+                        tool_choice_name(req.tool_choice.as_ref()),
+                    ]),
             );
         }
     }

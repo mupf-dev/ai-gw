@@ -25,11 +25,11 @@ use std::time::Instant;
 use aigw_core::ir::{
     ChatRequest, ChatResponse, Content, PartKind, StreamEvent, UpstreamError, Usage,
 };
+use aigw_core::notice::{Notice, Notices};
 use aigw_core::observe::{
     GuardrailHits, PluginCalls, RawPayload, RequestObserver, RequestRecord, error_type,
     gen_ai_system,
 };
-use aigw_core::notice::{Notice, Notices};
 use aigw_core::wire::WireFormat;
 use axum::http::HeaderMap;
 use bytes::Bytes;

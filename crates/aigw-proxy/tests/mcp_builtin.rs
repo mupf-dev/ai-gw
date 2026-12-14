@@ -826,6 +826,7 @@ async fn inventory_block_hides_and_rejects_on_mcp() {
             "{with_runs}: {r}"
         );
         inv.flush().await;
+        {
         let batches = sink.0.lock().unwrap();
         let listed = batches[0]
             .items
@@ -839,8 +840,7 @@ async fn inventory_block_hides_and_rejects_on_mcp() {
             .find(|i| &*i.key.name == "aigw__web_fetch")
             .unwrap();
         assert_eq!((called.calls, called.blocked), (1, 1));
-        // Andere Keys sind nicht betroffen.
-        drop(batches);
+        }
         // AIGW-177: Hinweis `tools-hidden` als Header und in `_meta.aigw.notices`.
         let auth = format!("Bearer {KEY_A}");
         let (st, h, body) = http(
@@ -865,6 +865,9 @@ async fn inventory_block_hides_and_rejects_on_mcp() {
             v["result"]["_meta"]["aigw"]["notices"][0]["code"], "tools-hidden",
             "{v}"
         );
-        assert_eq!(v["result"]["_meta"]["aigw"]["notices"][0]["count"], 1, "{v}");
+        assert_eq!(
+            v["result"]["_meta"]["aigw"]["notices"][0]["count"], 1,
+            "{v}"
+        );
     }
 }

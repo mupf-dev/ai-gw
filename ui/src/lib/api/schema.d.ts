@@ -4362,6 +4362,25 @@ export interface components {
             /** @description Angemeldeter Nutzer. */
             user: string;
         };
+        /** @description Ein Hinweis (ohne Inhalte). */
+        Notice: {
+            /** @description Art. */
+            code: components["schemas"]["NoticeCode"];
+            /**
+             * Format: int32
+             * @description Anzahl (z. B. entfernte Tools, maskierte Fundstellen).
+             */
+            count?: number | null;
+            /** @description Namen (Tools, Parameter, Kategorien) – nie Inhalte; nur bei `detail: full` an den Client. */
+            items?: string[];
+            /** @description Auslöser: Plugin, Anbieterart oder Richtlinie (z. B. `pii`, `anthropic`). */
+            source?: string | null;
+        };
+        /**
+         * @description Art eines Hinweises (feste Codes, kebab-case).
+         * @enum {string}
+         */
+        NoticeCode: "tools-removed" | "tool-choice-changed" | "tool-call-blocked" | "tools-hidden" | "params-dropped" | "fields-dropped" | "betas-dropped" | "content-masked" | "content-modified" | "output-retried" | "params-changed" | "reasoning-hidden";
         /** @description Metadaten einer Ressource. */
         ObjectMeta: {
             /**
@@ -5128,6 +5147,11 @@ export interface components {
             modelGroup?: string | null;
             /** @description Angefordertes Modell. */
             modelRequested?: string | null;
+            /**
+             * @description Hinweise an die Anwendung (AIGW-177): Eingriffe des Gateways ohne Ablehnung (entfernte
+             *     Tools, verworfene Parameter, maskierte Inhalte …), wie per `x-aigw-notice` gemeldet.
+             */
+            notices?: components["schemas"]["Notice"][];
             /** @description Organisations-Name. */
             organization?: string | null;
             /** @description Organisations-ID. */

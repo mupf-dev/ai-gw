@@ -316,10 +316,12 @@ impl Plugin for RequestTransform {
                 let changed = before.changed(&Fields::of(&ctx.request));
                 if !changed.is_empty() {
                     aigw_core::notice::emit(
-                        aigw_core::notice::Notice::new(aigw_core::notice::NoticeCode::ParamsChanged)
-                            .with_count(changed.len())
-                            .with_source("request-transform")
-                            .with_items(changed),
+                        aigw_core::notice::Notice::new(
+                            aigw_core::notice::NoticeCode::ParamsChanged,
+                        )
+                        .with_count(changed.len())
+                        .with_source("request-transform")
+                        .with_items(changed),
                     );
                 }
                 Flow::Continue

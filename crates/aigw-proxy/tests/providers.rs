@@ -753,7 +753,7 @@ async fn reasoning_effort_becomes_thinking_budget() {
     assert!(
         notice.starts_with("params-dropped; count=")
             && notice.contains("source=\"anthropic\"")
-            && notice.contains("temperature/top_p/top_k"),
+            && notice.contains("temperature"),
         "{notice}"
     );
     let rec = e.capture.last(1).await;

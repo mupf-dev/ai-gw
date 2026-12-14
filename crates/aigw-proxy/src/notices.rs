@@ -147,7 +147,12 @@ mod tests {
             ..NoticesConfig::default()
         };
         assert_eq!(
-            insert_body(&NoticesConfig::default(), WireFormat::OpenAiChat, &n(), body.clone()),
+            insert_body(
+                &NoticesConfig::default(),
+                WireFormat::OpenAiChat,
+                &n(),
+                body.clone()
+            ),
             body
         );
         assert_eq!(
