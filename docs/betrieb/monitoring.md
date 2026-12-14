@@ -42,6 +42,7 @@ Wichtige Metriken:
 | `aigw_deployment_breaker_state` | Circuit Breaker je Deployment (0 geschlossen, 1 offen, 2 halb offen) |
 | `aigw_stream_client_aborts_total` | vom Client abgebrochene Streams |
 | `aigw_guardrail_hits_total` | Treffer der Guardrail-Plugins |
+| `aigw_notices_total{code}`, `aigw_notices_dropped_total` | Hinweise an die Anwendung (`x-aigw-notice`, AIGW-177): Eingriffe ohne Ablehnung je Code |
 | `aigw_snapshot_version`, `aigw_snapshot_reload_total`, `aigw_snapshot_build_seconds`, `aigw_snapshot_stale_seconds` | Konfigurations-Snapshot |
 | `aigw_counter_backend_degraded`, `aigw_counter_replay_*` | Zähler-Backend (Redis-Ausfall, Nachtragen) |
 | `aigw_log_written_total`, `aigw_log_dropped_total`, `aigw_log_write_failed_total`, `aigw_log_export_errors_total` | Request-Log und Export |

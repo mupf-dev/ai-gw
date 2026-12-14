@@ -154,6 +154,10 @@ pub struct RequestLogRow {
     /// Erkennungen der Guardrail-Plugins (F161; Zähler, nie Inhalte).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub guardrails: Vec<GuardrailRow>,
+    /// Hinweise an die Anwendung (AIGW-177; Eingriffe ohne Ablehnung, ohne Inhalte). Gespeichert
+    /// in `request_log.metadata` (`{"notices": […]}`), ohne eigene Spalte.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<aigw_core::notice::Notice>,
     /// Workload-/Agent-Identität bei Anmeldung mit Access-Token (AIGW-115): Aussteller,
     /// Kennung, Art, ggf. Nutzer und Blueprint – nie das Token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -528,7 +532,7 @@ impl RequestLogRow {
             Val::bool(self.stream),
             Val::bool(self.client_aborted),
             Val::Text(self.client_ip.clone()),
-            Val::Json(Some(serde_json::Value::Object(serde_json::Map::new()))),
+            Val::Json(Some(metadata_json(&self.notices)?)),
             attempts_json(&self.attempts)?,
             Val::Text(self.client_request_id.clone()),
             id(
@@ -868,6 +872,27 @@ async fn upsert_rollups(
     Ok(())
 }
 
+/// `request_log.metadata`: `{}` bzw. `{"notices": […]}` (AIGW-177).
+fn metadata_json(notices: &[aigw_core::notice::Notice]) -> Result<serde_json::Value, StoreError> {
+    let mut m = serde_json::Map::new();
+    if !notices.is_empty() {
+        m.insert("notices".into(), serde_json::to_value(notices)?);
+    }
+    Ok(serde_json::Value::Object(m))
+}
+
+/// Hinweise aus `request_log.metadata` (fehlend → leer; unlesbare Einträge, z. B. Codes einer
+/// neueren Version, werden übersprungen).
+fn notices_of(meta: Option<serde_json::Value>) -> Vec<aigw_core::notice::Notice> {
+    match meta.and_then(|mut v| v.get_mut("notices").map(serde_json::Value::take)) {
+        Some(serde_json::Value::Array(items)) => items
+            .into_iter()
+            .filter_map(|n| serde_json::from_value(n).ok())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn attempts_json(a: &[AttemptRow]) -> Result<Val, StoreError> {
     if a.is_empty() {
         Ok(Val::Json(None))
@@ -916,6 +941,7 @@ pub(crate) fn request_log_from_row(row: &DbRow) -> Result<RequestLogRow, StoreEr
             Some(v) if !v.is_null() => serde_json::from_value(v)?,
             _ => Vec::new(),
         },
+        notices: notices_of(row.opt_json_value("metadata")?),
         workload: match row.opt_json_value("workload")? {
             Some(v) if !v.is_null() => serde_json::from_value(v)?,
             _ => None,

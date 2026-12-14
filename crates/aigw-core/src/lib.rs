@@ -15,6 +15,7 @@ pub mod error;
 pub mod ir;
 pub mod mcp;
 pub mod mcp_auth;
+pub mod notice;
 pub mod observe;
 pub mod paths;
 pub mod resource;

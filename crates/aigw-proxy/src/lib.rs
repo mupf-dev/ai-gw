@@ -49,6 +49,7 @@ mod handlers;
 pub mod limits;
 pub mod mcp;
 pub mod mock;
+mod notices;
 mod observe;
 mod pipeline;
 pub mod playground;
@@ -123,6 +124,9 @@ pub struct ProxyConfig {
     pub max_audio_bytes: usize,
     /// Abkündigungs-Header (`server.data.deprecation_headers`, AIGW-168).
     pub deprecation_headers: bool,
+    /// Hinweise an die Anwendung (`observe.notices`, AIGW-177): Header `x-aigw-notice`, MCP
+    /// `_meta.aigw.notices`, optional `aigw_notices` im JSON-Body.
+    pub notices: aigw_core::config::NoticesConfig,
 }
 
 impl Default for ProxyConfig {
@@ -132,6 +136,7 @@ impl Default for ProxyConfig {
             routing_headers: true,
             max_audio_bytes: DEFAULT_MAX_AUDIO_BYTES,
             deprecation_headers: true,
+            notices: aigw_core::config::NoticesConfig::default(),
         }
     }
 }
@@ -143,6 +148,7 @@ impl From<&aigw_core::config::DataListenerConfig> for ProxyConfig {
             routing_headers: c.routing_headers,
             max_audio_bytes: c.max_audio_bytes,
             deprecation_headers: c.deprecation_headers,
+            notices: aigw_core::config::NoticesConfig::default(),
         }
     }
 }

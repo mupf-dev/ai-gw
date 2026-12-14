@@ -523,7 +523,10 @@ async fn post(
             .await;
         }
         method::TOOLS_LIST => gw.list_tools(view).await.map(|mut r| {
-            tools_list_policy(st, &caller, &headers, &mut r);
+            let notices = tools_list_policy(st, &caller, &headers, &mut r);
+            // Hinweis an die Anwendung (AIGW-177): ausgeblendete Tools.
+            aigw_core::notice::metrics().count(&notices);
+            crate::notices::insert_mcp_meta(&st.proxy.config.notices, &notices, &mut r);
             r
         }),
         method::RESOURCES_LIST => gw.list_resources(view, &session, false).await,
@@ -533,13 +536,19 @@ async fn post(
         method::PROMPTS_GET => gw.get_prompt(view, params).await,
         other => Err(RpcError::method_not_found(other)),
     };
+    let mut notices = Vec::new();
     let msg = match result {
-        Ok(r) => Message::result(id, r),
+        Ok(r) => {
+            notices = crate::notices::from_mcp_result(&r);
+            Message::result(id, r)
+        }
         // §11: Claims-Challenge → HTTP 401 mit WWW-Authenticate (alle Methoden).
         Err(e) if e.kind() == Some(CLAIMS_CHALLENGE) => return claims_response(Some(id), e),
         Err(e) => Message::error(Some(id), e),
     };
-    json_body(StatusCode::OK, &msg)
+    let mut res = json_body(StatusCode::OK, &msg);
+    crate::notices::apply_headers(&st.proxy.config.notices, &notices, res.headers_mut());
+    res
 }
 
 /// AIGW-162: Tool-Richtlinien und Tool-Inventar auf `tools/list`. Jedes gelistete Tool landet
@@ -547,9 +556,16 @@ async fn post(
 /// Richtlinien, die auf `/mcp` wirken – auch Freigaben/Sperren aus dem Inventar) fehlen in der
 /// Liste. Tools, die nur eine Freigabe brauchen (`require-approval`), bleiben sichtbar: der
 /// Aufruf stellt dann einen Freigabeantrag (AIGW-132).
-fn tools_list_policy(st: &McpState, caller: &Caller, headers: &HeaderMap, result: &mut Value) {
+///
+/// Rückgabe: Hinweis `tools-hidden` (AIGW-177), falls Tools ausgeblendet wurden.
+fn tools_list_policy(
+    st: &McpState,
+    caller: &Caller,
+    headers: &HeaderMap,
+    result: &mut Value,
+) -> Vec<aigw_core::notice::Notice> {
     let Some(list) = result.get_mut("tools").and_then(Value::as_array_mut) else {
-        return;
+        return Vec::new();
     };
     let snap = &caller.view.snap;
     let strict = st.proxy.runs.as_ref().is_some_and(|r| r.settings().strict);
@@ -608,9 +624,22 @@ fn tools_list_policy(st: &McpState, caller: &Caller, headers: &HeaderMap, result
             hidden,
             "Tool-Richtlinie: gesperrte Tools aus /mcp tools/list entfernt"
         );
+        let names: Vec<String> = list
+            .iter()
+            .zip(&meta)
+            .filter(|(_, m)| m.as_ref().is_some_and(|m| m.2))
+            .filter_map(|(t, _)| t.get("name").and_then(Value::as_str).map(str::to_owned))
+            .collect();
         let mut it = meta.iter();
         list.retain(|_| !it.next().and_then(Option::as_ref).is_some_and(|m| m.2));
+        return vec![
+            aigw_core::notice::Notice::new(aigw_core::notice::NoticeCode::ToolsHidden)
+                .with_count(hidden)
+                .with_source("tool-policy")
+                .with_items(names),
+        ];
     }
+    Vec::new()
 }
 
 /// AIGW-162: Ohne Lauf-Kontrolle (`runs.enabled: false`) wirken Sperren auf `/mcp tools/call`
@@ -1054,6 +1083,7 @@ async fn tool_call(
     let inflight = session.begin(id.clone());
     let gw = Arc::clone(&st.gateway);
     let request_id = rid.0.clone();
+    let notice_cfg = st.proxy.config.notices.clone();
     // AIGW-140: `approval_status` liest und wartet im Proxy (Bindung, Datenbank).
     let status_call = match (&gate, status_tool) {
         // AIGW-144: eingeschaltet und `maxWaitSecs` laut aktuellem Stand (`GatewaySettings`).
@@ -1130,7 +1160,7 @@ async fn tool_call(
             }
             Some(Ok(result)) => {
                 // AIGW-134: Injection-Signal, Guardrails und PII-Maskierung auf dem Ergebnis.
-                let result = match tool_guard.as_mut() {
+                let mut result = match tool_guard.as_mut() {
                     Some(g) => {
                         let (runs, run) = gate
                             .as_ref()
@@ -1147,6 +1177,10 @@ async fn tool_call(
                     }
                     None => result,
                 };
+                // Hinweise an die Anwendung (AIGW-177): maskierte/veränderte Argumente oder
+                // Ergebnisse – `_meta.aigw.notices` (bei JSON zusätzlich als Header).
+                let notices = rec.current_notices();
+                crate::notices::insert_mcp_meta(&notice_cfg, &notices, &mut result);
                 let is_error = result.get("isError").and_then(Value::as_bool) == Some(true);
                 let o = if is_error {
                     McpOutcome::ToolError
@@ -1203,7 +1237,18 @@ async fn tool_call(
         sse_response(Body::from_stream(stream))
     } else {
         match call.await {
-            Some(msg) => json_body(StatusCode::OK, &msg),
+            Some(msg) => {
+                let mut res = json_body(StatusCode::OK, &msg);
+                if let Message::Response { result: Ok(r), .. } = &msg {
+                    let notices = crate::notices::from_mcp_result(r);
+                    crate::notices::apply_headers(
+                        &st.proxy.config.notices,
+                        &notices,
+                        res.headers_mut(),
+                    );
+                }
+                res
+            }
             // Abgebrochen: keine Antwort (Spezifikation).
             None => accepted(),
         }

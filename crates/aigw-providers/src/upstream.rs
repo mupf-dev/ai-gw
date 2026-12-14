@@ -288,6 +288,8 @@ impl Upstream {
                 losses = ?losses.items(),
                 "Anfrage mit Übersetzungsverlusten"
             );
+            // Hinweis an die Anwendung (AIGW-177; wirkt nur im Bereich einer Anfrage).
+            aigw_core::notice::emit_losses(&losses, self.info.provider.as_str());
         }
         Ok(http_req)
     }

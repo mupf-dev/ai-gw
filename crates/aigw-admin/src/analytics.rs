@@ -726,6 +726,10 @@ pub struct RequestLogItem {
     /// Erkennungen der Guardrail-Plugins (F161; Zähler, keine Inhalte).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub guardrails: Vec<GuardrailRow>,
+    /// Hinweise an die Anwendung (AIGW-177): Eingriffe des Gateways ohne Ablehnung (entfernte
+    /// Tools, verworfene Parameter, maskierte Inhalte …), wie per `x-aigw-notice` gemeldet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<aigw_core::notice::Notice>,
     /// Workload-/Agent-Identität bei Anmeldung mit Access-Token (AIGW-115). Die Nutzerkennung
     /// delegierter Tokens (`user`) sehen nur `admin` und `auditor` (wie die Client-Adresse).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1734,6 +1738,7 @@ pub(crate) fn item(
         trace_id: row.trace_id,
         parent_request_id: row.parent_request_id,
         guardrails: row.guardrails,
+        notices: row.notices,
         workload: row.workload.map(|mut w| {
             if !show_ip {
                 w.user = None;

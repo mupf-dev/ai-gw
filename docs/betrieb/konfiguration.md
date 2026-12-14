@@ -73,6 +73,7 @@ Datenbank, Migration 0021):
 | `egress` | `enabled`, `listen`, `ports`, `internal`, `allow_private`, `sni`, `max_connections`, `max_tunnels_per_key`, `handshake_timeout_secs`, `connect_timeout_secs`, `idle_timeout_secs`, `max_duration_secs`, `shutdown_grace_secs` |
 | `events` | `queue_capacity`, `concurrency`, `retry_initial_ms`, `retry_max_ms`, `dedup` |
 | `observe.otlp` | `endpoint` (ohne Zugangsdaten), `timeout_ms`, `service_name`, `traces.{enabled,sampling_ratio,parent_based,accept_traceparent,propagate,queue_capacity,batch_size,flush_interval_ms}`, `logs.{enabled,include_payload}`, `retry.*`, `metrics.{enabled,interval_ms,max_series}`, `content` (AIGW-149, mit PII-Hinweis) |
+| `observe.notices` (AIGW-177) | `headers`, `detail` (Auswahl `full`/`codes`), `body` |
 | `server` | `roles` |
 | `tls` | `key_exchange` (gilt für Datenebene und ausgehende Verbindungen; der Listener der Steuerebene nimmt nur YAML/Umgebung, AIGW-148) |
 
@@ -719,6 +720,36 @@ TLS-Stack über PQ (nginx/HAProxy mit OpenSSL ≥ 3.5, Envoy, Caddy/Go ≥ 1.24 
 Sichtbar in Einstellungen → „TLS & Post-Quanten“ (`GET /admin/api/v1/tls`), in `/metrics`
 (`aigw_tls_handshakes_total{direction,group}`, `aigw_tls_handshake_failures_total`) und auf
 `debug` im Log (Feld `tls_group`).
+
+### Hinweise an die Anwendung (`observe.notices`, AIGW-177)
+
+Greift das Gateway in eine Anfrage oder Antwort ein, ohne sie abzulehnen – entfernt es etwa ein
+Tool per Tool-Richtlinie (`block-strip`), verwirft es Parameter bei der Übersetzung für den
+Anbieter oder maskiert ein Guardrail Inhalte –, erfährt die Anwendung das über den Header
+`x-aigw-notice` (je Hinweis ein Wert):
+
+```text
+x-aigw-notice: tools-removed; count=1; source="tool-policy"; items="shell_exec"
+x-aigw-notice: params-dropped; count=1; source="anthropic"; items="temperature/top_p/top_k mit Thinking verworfen"
+```
+
+Bei `/mcp` stehen die Hinweise zusätzlich in `_meta.aigw.notices` des Ergebnisses
+(`tools-hidden` bei `tools/list`, z. B. `content-masked` bei `tools/call`). Codes und Bedeutung:
+[Konzept 07 §15](../konzept/07-beobachtung.md). Hinweise enthalten nie Inhalte, nur Namen
+(Tools, Parameter, Kategorien) und Zähler.
+
+```yaml
+observe:
+  notices:
+    headers: true      # aus: kein Header/_meta (Request-Log, Metrik, Tracing bleiben)
+    detail: full       # codes: ohne Namen
+    body: false        # true: Feld aigw_notices in OpenAI-JSON-Antworten (nicht im Stream)
+```
+
+Im Log-Explorer zeigt das Detail einer Anfrage die Hinweise („Hinweise an die Anwendung“);
+`/metrics` zählt `aigw_notices_total{code}`. Bei Streams gehen nur Hinweise vor dem ersten Byte in
+den Header; spätere stehen im Request-Log. Steht ein Reverse Proxy mit CORS davor, muss er
+`x-aigw-notice` per `Access-Control-Expose-Headers` freigeben, damit Browser-Clients den Header lesen.
 
 ### Verbindungsgrenzen
 

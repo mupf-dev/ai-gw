@@ -745,3 +745,75 @@ UI-Seite „Kosten“ (`/costs`). Der gestapelte Kostenverlauf nutzt unveränder
   Rollen (Team-Betrachter, Org-Admin), Fehlerfälle. Einheiten in `costs.rs` (Prognose,
   Schätzung, Abschnitte, CSV) sowie `aigw-billing` (Aufschlüsselung), `aigw-observe`
   (Rollup-Felder) und `aigw-proxy/tests/limits.rs`. UI: `ui/e2e/tests/aigw117.spec.js`.
+
+## 15. Hinweise an die Anwendung (AIGW-177, E56)
+
+**Anlass:** Entfernte das Gateway ein Tool (Tool-Richtlinie `block-strip` bzw. nicht freigegeben), stand das weder
+im Body noch in einem Header – wer sich über ein fehlendes Tool wunderte, musste in der Admin-UI nachsehen. Dasselbe
+galt für verworfene Parameter, maskierte Inhalte und andere Eingriffe. Hinweise machen sie für die Anwendung sichtbar.
+
+### 15.1 Codes
+
+| Code | Auslöser | `source` | `items` (nur `detail: full`) |
+|---|---|---|---|
+| `tools-removed` | Tool-Richtlinie `block-strip` bzw. nicht freigegeben (Anfrage) | `tool-policy` | Tool-Namen |
+| `tool-choice-changed` | erzwungenes Tool entfernt → `auto`, keine Tools mehr → entfällt | `tool-policy` | alt, neu (`tool:<name>`, `auto`, `-` …) |
+| `tool-call-blocked` | Tool-Aufruf des Modells unterbunden (zusätzlich `x-aigw-guardrail: tool-policy`) | `tool-policy` | Tool-Namen |
+| `tools-hidden` | gesperrte Tools aus `/mcp tools/list` ausgeblendet | `tool-policy` | volle Namen `<server>__<tool>` |
+| `params-dropped` | Parameter bei der Übersetzung für den Anbieter verworfen/angepasst (Übersetzungsverluste) | Anbieterart (`anthropic`, `bedrock` …) | Verlusttexte |
+| `fields-dropped` | unbekannte Felder verworfen (Anfrage an den Anbieter oder Antwort an den Client) | Anbieterart bzw. `response` | Verlusttexte |
+| `betas-dropped` | `anthropic-beta` des Clients verworfen (`settings.clientBetas`) | `client-betas` | Beta-Kennungen |
+| `content-masked` | Guardrail `mask`/`redact`/`pseudonymize` (PII, auch MCP-Argumente/-Ergebnisse) | Plugin | Kategorien |
+| `content-modified` | Guardrail `strip`/`defang` (unsichtbare Zeichen, Links) | Plugin | Kategorien |
+| `output-retried` | Schema-Prüfung fordert die Antwort neu an (`retry`) | Plugin | Kategorien |
+| `params-changed` | `request-transform` setzt, überschreibt oder deckelt Parameter | `request-transform` | Parameternamen |
+| `reasoning-hidden` | Reasoning nicht an den Client (`exposeReasoning: false`) | `expose-reasoning` | – |
+
+Nicht als Hinweis, weil es eigene Header gibt: Cache-Treffer (`x-aigw-cache`), Fallback (`x-aigw-fallback`,
+`x-aigw-fallback-skipped`), Puffern für Ausgabe-Plugins (`x-aigw-buffered`), Ablehnungen (Fehlerantwort,
+`x-aigw-guardrail`). Reine Signale (`flag`, `log-only`, `skip`) verändern nichts und sind keine Hinweise.
+
+### 15.2 Ausgabe
+
+- **Header `x-aigw-notice`**, je Hinweis ein Wert: `tools-removed; count=1; source="tool-policy"; items="search,exec"`.
+  Werte sind sichtbares ASCII; Nicht-ASCII, `"`, `%`, `\` und `,` in Namen sind prozentkodiert (UTF-8). Höchstens
+  16 Hinweise je Anfrage (weitere: `aigw_notices_dropped_total`), höchstens 20 Namen je Hinweis, Wert ≤ 512 Bytes
+  (gekürzt mit `%E2%80%A6`). Gleiche Hinweise (Code + Quelle) werden zusammengefasst (Retries/Fallbacks einmal).
+- **Streams:** Header gehen vor dem ersten Byte – Hinweise aus der Anfrage-Phase (Tools, Parameter, Maskierung der
+  Eingabe) sind dabei; spätere (Maskierung im Stream, unterbundener Tool-Aufruf im Stream) nur im Request-Log.
+- **MCP:** `tools/list` und `tools/call` tragen `_meta.aigw.notices` (JSON wie im Request-Log; vorhandenes `_meta`
+  bleibt), bei JSON-Antworten zusätzlich den Header. Bei SSE-Antworten von `tools/call` nur `_meta`.
+- **Body (optional):** `observe.notices.body: true` fügt `aigw_notices` in JSON-Antworten im OpenAI-Format ein
+  (Chat, Responses, Embeddings, Bilder; nicht Anthropic, nicht im Stream). Standard aus, weil strikte Clients
+  unbekannte Felder ablehnen können.
+- **CORS:** Die Datenebene setzt keine CORS-Header; wer sie per Reverse Proxy ergänzt, gibt `x-aigw-notice` mit
+  `Access-Control-Expose-Headers` frei.
+
+### 15.3 Erfassen
+
+- Sammelstelle je Anfrage `aigw_core::notice::Notices` (geteilt mit dem Recorder). Die Pipeline führt jeden
+  Endpunkt in `aigw_core::notice::scope` aus; tiefe Stellen melden mit `notice::emit` – die Anbieter-Adapter
+  unverändert über ihre Übersetzungsverluste (`Upstream::build_with` → `emit_losses`). Außerhalb eines Bereichs
+  ist `emit` wirkungslos. Modellaufrufe von Plugins (Prüfmodell, Embedding des semantischen Caches) laufen im
+  Bereich der Anfrage – ihre Übersetzungsverluste erscheinen ebenfalls.
+- Guardrail-Treffer mit verändernden Aktionen werden beim Abschluss abgeleitet (`from_guardrails`).
+- Die Tool-Richtlinie hält einen Klon der Sammelstelle für Streams, die nach dem Bereich weiterlaufen.
+
+### 15.4 Nachvollziehbarkeit
+
+- **Request-Log:** `notices` in `request_log.metadata` (`{"notices": […]}`, bisher immer `{}`) – keine Migration;
+  Admin-API `notices` an Logeinträgen, Log-Explorer „Hinweise an die Anwendung“.
+- **Metrik:** `aigw_notices_total{code}`, `aigw_notices_dropped_total` (prozessweit; `/mcp tools/list` ohne
+  Request-Log-Eintrag zählt direkt).
+- **Tracing:** Span-Attribut `aigw.notices` (Codes, kommagetrennt) am Wurzel-Span der Anfrage bzw. des Tool-Aufrufs.
+
+### 15.5 Konfiguration (`observe.notices`, YAML/Umgebung/Startwerte-UI)
+
+| Schlüssel | Standard | Bedeutung |
+|---|---|---|
+| `headers` | `true` | Header `x-aigw-notice` und MCP `_meta.aigw.notices` |
+| `detail` | `full` | `full`: mit Namen; `codes`: Code, Anzahl, Quelle |
+| `body` | `false` | `aigw_notices` in OpenAI-JSON-Antworten |
+
+Eine Abschaltung je Key/Team gibt es nicht: Hinweise enthalten nur Namen, die der Client selbst geschickt hat
+(Tools, Parameter), bzw. Plugin-/Richtliniennamen und Kategorien – nie Inhalte.

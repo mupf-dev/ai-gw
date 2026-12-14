@@ -359,6 +359,13 @@ function mkLogs(now: number, keys: ApiKey[]): LogEntry[] {
       attempts,
       request,
       response,
+      // AIGW-177: einige Anfragen mit Hinweisen (ohne Zufallszahlen – die Folge der übrigen Daten bleibt gleich).
+      notices:
+        !embedding && status === 200 && i % 9 === 4
+          ? [{ code: 'tools-removed', count: 1, source: 'tool-policy', items: ['shell_exec'] }]
+          : !embedding && status === 200 && anthropicIn && i % 7 === 2
+            ? [{ code: 'params-dropped', count: 1, source: 'anthropic', items: ['temperature/top_p/top_k mit Thinking verworfen'] }]
+            : undefined,
       stages:
         cache === 'miss'
           ? [

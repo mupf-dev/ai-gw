@@ -105,6 +105,8 @@ export interface LogEntry {
   request: unknown;
   response: unknown;
   stages: { name: string; ms: number }[];
+  /** Hinweise an die Anwendung (AIGW-177, Header x-aigw-notice). */
+  notices?: { code: string; count?: number; source?: string; items?: string[] }[];
 }
 
 export type RangeId = '24h' | '7d' | '30d';

@@ -6,6 +6,7 @@
   import { dateTime, money, ms, num } from '../../lib/format';
   import { PROVIDERS, teamName } from '../../lib/mock/data';
   import type { LogEntry } from '../../lib/mock/types';
+  import { noticeLabel } from '../../lib/notices';
   import Badge from '../../lib/ui/Badge.svelte';
   import CodeBlock from '../../lib/ui/CodeBlock.svelte';
   import CopyButton from '../../lib/ui/CopyButton.svelte';
@@ -63,6 +64,24 @@
             </div>
           {/each}
         </dl>
+
+        {#if entry.notices?.length}
+          <section data-testid="notices">
+            <h3 class="mb-1 text-base font-semibold">Hinweise an die Anwendung</h3>
+            <p class="mb-2 text-xs text-fg-muted">Eingriffe des Gateways ohne Ablehnung – gemeldet per Header <span class="font-mono">x-aigw-notice</span>.</p>
+            <ul class="flex flex-col gap-1 text-sm">
+              {#each entry.notices as n, i (i)}
+                <li class="flex flex-wrap items-center gap-2" data-testid="notice">
+                  <Badge tone="warning" mono>{n.code}</Badge>
+                  <span>{noticeLabel(n.code)}</span>
+                  {#if n.source}<Badge mono>{n.source}</Badge>{/if}
+                  {#if n.count != null}<span class="num text-fg-muted">× {n.count}</span>{/if}
+                  {#if n.items?.length}<span class="font-mono text-xs break-all text-fg-muted">{n.items.join(', ')}</span>{/if}
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/if}
 
         <section>
           <h3 class="mb-2 text-base font-semibold">Versuche</h3>

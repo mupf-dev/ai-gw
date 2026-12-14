@@ -397,6 +397,8 @@ pub struct RequestRecord {
     pub attempts: Vec<Attempt>,
     /// Erkennungen der Guardrail-Plugins (Zähler je Plugin/Kategorie/Aktion, ohne Inhalte).
     pub guardrails: Vec<GuardrailHit>,
+    /// Hinweise an die Anwendung (AIGW-177): Eingriffe ohne Ablehnung, ohne Inhalte.
+    pub notices: Vec<crate::notice::Notice>,
     /// MCP-Tool-Aufruf (nur bei `ingress` = [`WireFormat::Mcp`], AIGW-41).
     pub mcp: Option<Box<McpCall>>,
     /// Verbrauch der Modellaufrufe von Plugins (z. B. Prüfmodell von `content-safety`,
@@ -545,6 +547,7 @@ impl RequestRecord {
             parent_request_id: None,
             attempts: Vec::new(),
             guardrails: Vec::new(),
+            notices: Vec::new(),
             mcp: None,
             plugin_usage: Usage::default(),
             plugin_cost: None,

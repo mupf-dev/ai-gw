@@ -16,6 +16,10 @@ export const STARTUP_HINTS: Record<string, string> = {
   'observe.otlp.metrics.max_series': 'Höchstzahl Attributkombinationen je Metrik (1–100000); darüber zählt eine Sammelreihe.',
   'runs.auto':
     'session: Aufrufe ohne Laufkennung (x-aigw-run) landen automatisch in einem beobachteten Lauf je MCP-Session, Gesprächskennung bzw. Key + Client – sichtbar unter „Läufe“. Nur Beobachtung: erfüllt require_run nicht. off: nur ausdrücklich ausgestellte Läufe.',
+  'observe.notices.headers':
+    'Eingriffe des Gateways ohne Ablehnung (entfernte Tools, verworfene Parameter, maskierte Inhalte …) per Header x-aigw-notice und bei MCP in _meta.aigw.notices melden. Request-Log, Metrik und Tracing erfassen Hinweise unabhängig davon.',
+  'observe.notices.detail': 'full: mit Namen von Tools, Parametern und Kategorien (nie Inhalte). codes: nur Code, Anzahl und Quelle.',
+  'observe.notices.body': 'Zusätzlich Feld aigw_notices in JSON-Antworten im OpenAI-Format (nicht im Stream). Aus lassen, wenn Clients unbekannte Felder ablehnen.',
   'runs.auto_idle_secs': 'Leerlauf, nach dem ein automatischer Lauf endet (60–86400 s); der nächste Aufruf beginnt einen neuen.',
 };
 

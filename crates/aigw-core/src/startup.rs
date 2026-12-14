@@ -102,6 +102,10 @@ pub const OVERRIDABLE: &[&str] = &[
     "observe.otlp.metrics.interval_ms",
     "observe.otlp.metrics.max_series",
     "observe.otlp.content",
+    // AIGW-177: Hinweise an die Anwendung.
+    "observe.notices.headers",
+    "observe.notices.detail",
+    "observe.notices.body",
 ];
 
 /// Texte, Listen und Maps, die unredigiert gezeigt werden (Positivliste; `*` = ein Segment).
@@ -115,6 +119,7 @@ const SHOW: &[&str] = &[
     "log.level",
     "log.format",
     "observe.payload",
+    "observe.notices.detail",
     "observe.otlp.service_name",
     "runs.profile",
     "runs.auto",
@@ -294,6 +299,7 @@ pub fn group_of(path: &str) -> &'static str {
         "mcp.auth",
         "mcp",
         "observe.otlp",
+        "observe.notices",
         "runs",
         "egress",
         "events",
@@ -1288,6 +1294,48 @@ mcp:
             .find(|f| f.path == "observe.otlp.content")
             .unwrap();
         assert_eq!(f.value, json!("off"));
+        assert!(!f.redacted);
+        assert!(f.overridable);
+    }
+
+    /// AIGW-177: Hinweise an die Anwendung als Startup-Overrides.
+    #[test]
+    fn notices_overrides() {
+        use crate::config::NoticeDetail;
+        let base = Config::default();
+        assert!(base.observe.notices.headers);
+        assert_eq!(base.observe.notices.detail, NoticeDetail::Full);
+        assert!(!base.observe.notices.body);
+        let cfg = apply_overrides(
+            &base,
+            &BTreeMap::from([
+                ("observe.notices.headers".to_owned(), json!(false)),
+                ("observe.notices.detail".to_owned(), json!("codes")),
+                ("observe.notices.body".to_owned(), json!(true)),
+            ]),
+        )
+        .unwrap();
+        assert!(!cfg.observe.notices.headers);
+        assert_eq!(cfg.observe.notices.detail, NoticeDetail::Codes);
+        assert!(cfg.observe.notices.body);
+        assert!(
+            apply_overrides(
+                &base,
+                &BTreeMap::from([("observe.notices.detail".to_owned(), json!("alles"))]),
+            )
+            .is_err()
+        );
+        let fields = effective_fields(
+            &base,
+            &ConfigSources::default(),
+            &StartupReport::default(),
+            &BTreeMap::new(),
+        );
+        let f = fields
+            .iter()
+            .find(|f| f.path == "observe.notices.detail")
+            .unwrap();
+        assert_eq!(f.value, json!("full"));
         assert!(!f.redacted);
         assert!(f.overridable);
     }

@@ -397,7 +397,10 @@ fn serve(
             plugins,
             cache: Some(std::sync::Arc::clone(&cache_rt.cache)),
             tools: std::sync::Arc::clone(&tools),
-            config: aigw_proxy::ProxyConfig::from(&config.server.data),
+            config: aigw_proxy::ProxyConfig {
+                notices: config.observe.notices.clone(),
+                ..aigw_proxy::ProxyConfig::from(&config.server.data)
+            },
             runs: run_service.clone(),
         };
         // Egress-Proxy (AIGW-138): eigener Listener, nur mit `egress.enabled` und Rolle `egress`

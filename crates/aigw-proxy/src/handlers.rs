@@ -378,7 +378,7 @@ pub(crate) async fn chat(
         .with_error_format(format)
         .with_auth(preset);
     let span = p.span.clone();
-    match chat_inner(&mut p, headers, body, format)
+    match aigw_core::notice::scope(p.notices(), chat_inner(&mut p, headers, body, format))
         .instrument(span)
         .await
     {
@@ -452,6 +452,13 @@ async fn chat_inner(
     let dropped = policy.client_betas.filter(&mut req.hints.anthropic_beta);
     if !dropped.is_empty() {
         tracing::debug!(request_id = %rid, betas = ?dropped, "anthropic-beta des Clients verworfen");
+        // Hinweis an die Anwendung (AIGW-177).
+        aigw_core::notice::emit(
+            aigw_core::notice::Notice::new(aigw_core::notice::NoticeCode::BetasDropped)
+                .with_count(dropped.len())
+                .with_source("client-betas")
+                .with_items(dropped.iter().map(ToString::to_string)),
+        );
     }
     p.info_mut().hide_reasoning = !policy.expose_reasoning || auth.hides_reasoning();
     let response_model = policy.response_model;
@@ -615,14 +622,36 @@ async fn chat_inner(
     p.rec.set_response(&resp);
     let mut losses = Losses::new();
     let reasoning = !p.info().hide_reasoning;
+    if !reasoning && has_reasoning(&resp) {
+        // Hinweis an die Anwendung (AIGW-177): Reasoning nicht ausgegeben.
+        aigw_core::notice::emit(
+            aigw_core::notice::Notice::new(aigw_core::notice::NoticeCode::ReasoningHidden)
+                .with_source("expose-reasoning"),
+        );
+    }
     let out = match format {
         ErrorFormat::OpenAi => openai::encode_response_with(resp, reasoning, &mut losses)?,
         ErrorFormat::Anthropic => anthropic::encode_response(resp, &mut losses)?,
     };
     if !losses.is_empty() {
         tracing::debug!(losses = ?losses.items(), "Antwort mit Übersetzungsverlusten");
+        aigw_core::notice::emit_losses(&losses, "response");
     }
     Ok(Reply::Json(out))
+}
+
+/// Enthält die Antwort Reasoning (Klartext oder verschlüsselt)?
+fn has_reasoning(resp: &aigw_core::ir::ChatResponse) -> bool {
+    resp.choices.iter().any(|c| match &c.message.content {
+        aigw_core::ir::Content::Parts(parts) => parts.iter().any(|p| {
+            matches!(
+                p.kind,
+                aigw_core::ir::PartKind::Reasoning { .. }
+                    | aigw_core::ir::PartKind::RedactedReasoning { .. }
+            )
+        }),
+        aigw_core::ir::Content::Text(_) => false,
+    })
 }
 
 /// Antwort eines Pre-Plugins (`Respond`): ohne Upstream, ohne Antwort-Plugins, im

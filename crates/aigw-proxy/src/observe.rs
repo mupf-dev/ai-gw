@@ -29,6 +29,7 @@ use aigw_core::observe::{
     GuardrailHits, PluginCalls, RawPayload, RequestObserver, RequestRecord, error_type,
     gen_ai_system,
 };
+use aigw_core::notice::{Notice, Notices};
 use aigw_core::wire::WireFormat;
 use axum::http::HeaderMap;
 use bytes::Bytes;
@@ -152,6 +153,8 @@ pub(crate) struct Recorder {
     finish_reasons: Vec<String>,
     /// Gestreamte Ausgabe für `gen_ai.output.messages` (nur mit Inhaltsaufzeichnung, E50).
     stream_out: Option<Box<crate::semconv::StreamOutput>>,
+    /// Hinweise an die Anwendung (AIGW-177), geteilt mit der Pipeline.
+    notices: Notices,
 }
 
 impl Recorder {
@@ -184,7 +187,23 @@ impl Recorder {
             plugin_calls: None,
             finish_reasons: Vec::new(),
             stream_out: None,
+            notices: Notices::new(),
         }
+    }
+
+    /// Sammelstelle der Hinweise (AIGW-177; Klon teilt die Liste).
+    pub(crate) fn notices(&self) -> Notices {
+        self.notices.clone()
+    }
+
+    /// Hinweise bis jetzt: gemeldete plus verändernde Guardrail-Aktionen (Maskieren,
+    /// Entfernen, Neu-Anfordern).
+    pub(crate) fn current_notices(&self) -> Vec<Notice> {
+        let mut out = self.notices.snapshot();
+        if let Some(h) = &self.guardrails {
+            out.extend(aigw_core::notice::from_guardrails(&h.snapshot()));
+        }
+        out
     }
 
     /// Inhaltsaufzeichnung für diese Anfrage (AIGW-149, E50): `observe.otlp.content`,
@@ -765,6 +784,16 @@ impl Recorder {
         }
         if let Some(a) = self.admission.take() {
             a.complete(&mut r, &plugin_calls);
+        }
+        // Hinweise (AIGW-177) vor dem Entnehmen der Guardrail-Erkennungen bilden.
+        r.notices = self.current_notices();
+        self.notices.take();
+        if !r.notices.is_empty() {
+            aigw_core::notice::metrics().count(&r.notices);
+            if !self.span.is_disabled() {
+                let codes: Vec<&str> = r.notices.iter().map(|n| n.code.as_str()).collect();
+                self.span.record("aigw.notices", codes.join(","));
+            }
         }
         if let Some(h) = self.guardrails.take() {
             r.guardrails = h.take();

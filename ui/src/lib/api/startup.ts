@@ -42,6 +42,7 @@ export const GROUP_LABEL: Record<string, string> = {
   egress: 'Egress-Proxy',
   events: 'Ereignis-Webhooks',
   'observe.otlp': 'OpenTelemetry (OTLP)',
+  'observe.notices': 'Hinweise an die Anwendung',
   server: 'Instanz',
   tls: 'TLS (Schlüsselaustausch)',
 };
@@ -53,6 +54,7 @@ export const STARTUP_ENUMS: Record<string, string[]> = {
   'mcp.auth.claims_challenge': ['http-401', 'tool-error'],
   'tls.key_exchange': ['hybrid-preferred', 'hybrid-only', 'classic'],
   'observe.otlp.content': [...OTLP_CONTENT],
+  'observe.notices.detail': ['full', 'codes'],
 };
 /** Optionale Texte: leer = nicht gesetzt (`null`, z. B. Ursprung von admin.auth.oidc.redirect_url). */
 export const NULLABLE_STRING = new Set(['mcp.auth.public_base_url']);

@@ -42,6 +42,20 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 - **Preiskatalog mit angekündigten Preisänderungen** (AIGW-174): Einträge mit `validFrom` in der
   Zukunft gelten erst ab diesem Tag; der Preisvorschlag nimmt den heute gültigen Preis und weist
   auf die nächste Änderung hin.
+- **Hinweise an die Anwendung** (AIGW-177, Konzept 07 §15, E56): Eingriffe des Gateways, die eine
+  Anfrage oder Antwort verändern, ohne sie abzulehnen, meldet der Header `x-aigw-notice` (je Hinweis
+  ein Wert: `code; count=…; source="…"; items="…"`) – Tools entfernt (`tools-removed`), `tool_choice`
+  angepasst, Tool-Aufruf unterbunden, Parameter/Felder bei der Übersetzung verworfen
+  (`params-dropped`, `fields-dropped`), `anthropic-beta` verworfen, Inhalte maskiert/verändert
+  (Guardrails), Antwort neu angefordert, Parameter durch `request-transform` geändert, Reasoning
+  verborgen. Bei `/mcp` zusätzlich `_meta.aigw.notices` in `tools/list` (`tools-hidden`) und
+  `tools/call` (z. B. maskierte Ergebnisse). Nie Inhalte, nur Namen und Zähler.
+- Steuerung `observe.notices.headers` (Standard an), `observe.notices.detail` (`full`|`codes`) und
+  `observe.notices.body` (Feld `aigw_notices` in OpenAI-JSON-Antworten, Standard aus) per YAML,
+  Umgebung oder Startup-Override.
+- Request-Log und Admin-API: Feld `notices` an Logeinträgen (gespeichert in
+  `request_log.metadata`, keine Migration); Log-Explorer „Hinweise an die Anwendung“; Metriken
+  `aigw_notices_total{code}`, `aigw_notices_dropped_total`; Span-Attribut `aigw.notices`.
 
 ### Geändert
 

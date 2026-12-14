@@ -10,6 +10,7 @@
   import { Loader } from '../../lib/admin/errors.svelte';
   import { dateTime, ms, num } from '../../lib/format';
   import { detailPath } from '../../lib/nav';
+  import { noticeLabel } from '../../lib/notices';
   import { href } from '../../lib/router.svelte';
   import { auth } from '../../lib/session.svelte';
   import Badge from '../../lib/ui/Badge.svelte';
@@ -83,6 +84,24 @@
               <dd><button type="button" class="font-mono text-sm text-accent-text hover:underline" onclick={() => onopen(r.parentRequestId ?? '')} data-testid="parent-request">{r.parentRequestId}</button></dd>
             {/if}
           </dl>
+
+          {#if r.notices?.length}
+            <section data-testid="notices">
+              <h3 class="label-caps mb-1.5 text-fg-subtle">Hinweise an die Anwendung</h3>
+              <p class="mb-1.5 text-xs text-fg-muted">Eingriffe des Gateways ohne Ablehnung – an den Client gemeldet per Header <span class="font-mono">x-aigw-notice</span> (observe.notices).</p>
+              <ul class="flex flex-col gap-1 text-sm">
+                {#each r.notices as n, i (i)}
+                  <li class="flex flex-wrap items-center gap-2" data-testid="notice">
+                    <Badge tone="warning" mono>{n.code}</Badge>
+                    <span>{noticeLabel(n.code)}</span>
+                    {#if n.source}<Badge mono>{n.source}</Badge>{/if}
+                    {#if n.count != null}<span class="num text-fg-muted">× {n.count}</span>{/if}
+                    {#if n.items?.length}<span class="font-mono text-xs break-all text-fg-muted">{n.items.join(', ')}</span>{/if}
+                  </li>
+                {/each}
+              </ul>
+            </section>
+          {/if}
 
           {#if r.guardrails?.length}
             <section data-testid="guardrails">

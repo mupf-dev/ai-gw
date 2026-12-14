@@ -841,5 +841,30 @@ async fn inventory_block_hides_and_rejects_on_mcp() {
         assert_eq!((called.calls, called.blocked), (1, 1));
         // Andere Keys sind nicht betroffen.
         drop(batches);
+        // AIGW-177: Hinweis `tools-hidden` als Header und in `_meta.aigw.notices`.
+        let auth = format!("Bearer {KEY_A}");
+        let (st, h, body) = http(
+            env.addr,
+            "POST",
+            "/mcp",
+            &[
+                ("authorization", auth.as_str()),
+                ("mcp-session-id", c.session.as_str()),
+            ],
+            Some(json!({"jsonrpc": "2.0", "id": 99, "method": "tools/list", "params": {}})),
+        )
+        .await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(
+            h["x-aigw-notice"],
+            "tools-hidden; count=1; source=\"tool-policy\"; items=\"aigw__web_fetch\"",
+            "{with_runs}"
+        );
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            v["result"]["_meta"]["aigw"]["notices"][0]["code"], "tools-hidden",
+            "{v}"
+        );
+        assert_eq!(v["result"]["_meta"]["aigw"]["notices"][0]["count"], 1, "{v}");
     }
 }

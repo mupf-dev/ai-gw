@@ -114,6 +114,12 @@ impl<'a> Pipeline<'a> {
         self.st
     }
 
+    /// Sammelstelle der Hinweise (AIGW-177): für [`aigw_core::notice::scope`] um den
+    /// Handler, damit tiefe Stellen (Anbieter-Adapter, Tool-Richtlinien) melden können.
+    pub(crate) fn notices(&self) -> aigw_core::notice::Notices {
+        self.rec.notices()
+    }
+
     /// Request-ID.
     pub(crate) fn request_id(&self) -> &str {
         &self.rid.0
@@ -391,6 +397,15 @@ impl<'a> Pipeline<'a> {
 
     /// Erfolgreiche, vollständige Antwort.
     pub(crate) fn reply(mut self, content_type: &'static str, body: Vec<u8>) -> Response {
+        // Hinweise (AIGW-177) vor dem Abschluss: der Recorder entnimmt sie in `finish`.
+        let notices = self.rec.current_notices();
+        let st = self.st;
+        let cfg = &st.config.notices;
+        let body = if content_type == "application/json" {
+            crate::notices::insert_body(cfg, self.ingress, &notices, body)
+        } else {
+            body
+        };
         let body = Bytes::from(body);
         if self.rec.captures() {
             self.rec.set_response_payload(body.clone());
@@ -400,6 +415,7 @@ impl<'a> Pipeline<'a> {
         res.headers_mut()
             .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
         self.headers(&mut res);
+        crate::notices::apply_headers(cfg, &notices, res.headers_mut());
         res
     }
 
@@ -413,8 +429,12 @@ impl<'a> Pipeline<'a> {
             format,
             ..
         } = self;
+        // Hinweise bis zum ersten Byte (AIGW-177); spätere (z. B. Maskierung im Stream) nur im
+        // Request-Log.
+        let notices = rec.current_notices();
         let mut res = build(rec);
         apply_headers(st, &info, format, &mut res);
+        crate::notices::apply_headers(&st.config.notices, &notices, res.headers_mut());
         res
     }
 
@@ -428,9 +448,11 @@ impl<'a> Pipeline<'a> {
                 res.headers_mut().insert(header::RETRY_AFTER, v);
             }
         }
+        let notices = self.rec.current_notices();
         self.rec.fail(res.status().as_u16(), &e);
         self.rec.finish(false);
         self.headers(&mut res);
+        crate::notices::apply_headers(&self.st.config.notices, &notices, res.headers_mut());
         res
     }
 }

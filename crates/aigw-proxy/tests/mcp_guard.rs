@@ -424,6 +424,11 @@ async fn plugins_on_arguments_and_masked_sensitive_results() {
     assert_eq!(sent["arguments"]["text"], "Bitte an [EMAIL_1]", "{sent}");
     assert_eq!(sent["arguments"]["n"], 3, "Nicht-Text bleibt");
     assert_eq!(v["result"]["content"][0]["text"], "Bitte an [EMAIL_1]");
+    // AIGW-177: Hinweis an die Anwendung in `_meta.aigw.notices` (nur Plugin und Kategorie).
+    let notices = &v["result"]["_meta"]["aigw"]["notices"];
+    assert_eq!(notices[0]["code"], "content-masked", "{v}");
+    assert_eq!(notices[0]["source"], "pii", "{v}");
+    assert!(!notices.to_string().contains("example.org"), "{notices}");
 
     // Andere Server: Bindung greift nicht (Server-Muster), LLM-Bindung ohne `mcp` auch nicht.
     let v = call(
@@ -471,6 +476,14 @@ async fn plugins_on_arguments_and_masked_sensitive_results() {
     );
     assert_eq!(r["content"][1]["resource"]["uri"], "crm://1");
     assert_eq!(r["structuredContent"]["id"], 7);
+    assert!(
+        r["_meta"]["aigw"]["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["code"] == "content-masked"),
+        "{r}"
+    );
 
     // Die LLM-Ketten enthalten keine MCP-Bindungen.
     let snap = env.snapshot.load();

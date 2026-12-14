@@ -150,6 +150,7 @@ impl Processor {
                     count: g.count,
                 })
                 .collect(),
+            notices: r.notices.clone(),
             workload: r.workload.as_deref().cloned(),
             run_id: r.run_id.map(|u| u.to_string()),
             mcp_auth: r.mcp.as_ref().and_then(|m| m.auth.as_ref()).map(|a| {

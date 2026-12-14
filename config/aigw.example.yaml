@@ -126,6 +126,15 @@ observe:
       interval_ms: 60000
     # off | masked | full – Prompts/Antworten in Spans und Logs (PII!), höchstens wie `payload`
     content: "off"
+  # Hinweise an die Anwendung bei Eingriffen ohne Ablehnung (entfernte Tools, verworfene
+  # Parameter, maskierte Inhalte …): Header x-aigw-notice, MCP _meta.aigw.notices
+  # (docs/konzept/07-beobachtung.md §15). Request-Log, Metrik und Tracing erfassen sie immer.
+  notices:
+    headers: true
+    # full: mit Namen von Tools/Parametern/Kategorien (nie Inhalte) | codes
+    detail: full
+    # Zusätzlich Feld aigw_notices in OpenAI-JSON-Antworten (strikte Clients: aus lassen)
+    body: false
 
 # GitOps (docs/konzept/09-gitops.md): `aigw config export|diff|apply|validate`.
 gitops:

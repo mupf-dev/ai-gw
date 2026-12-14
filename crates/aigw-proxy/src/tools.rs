@@ -32,6 +32,7 @@ use aigw_core::ir::{
 };
 use aigw_core::observe::PayloadMode;
 use aigw_core::snapshot::Snapshot;
+use aigw_core::notice::{self, Notice, NoticeCode, Notices};
 use aigw_core::tools::{
     CLIENT_ORIGIN, Effect, Reason, ToolBatch, ToolCtx, ToolDefinition, ToolEvent,
     ToolInventorySink, ToolKey, ToolKindName, ToolObservation, origin_of,
@@ -740,6 +741,8 @@ pub(crate) struct ToolGuard {
     denied: HashSet<Box<str>>,
     /// Erlaubte Tool-Namen (aus der Anfrage, ohne Richtlinie im Hot Path neu zu prüfen).
     allowed: HashSet<Box<str>>,
+    /// Hinweise der Anfrage (AIGW-177): unterbundene Tool-Aufrufe in der Antwort.
+    notices: Option<Notices>,
 }
 
 impl fmt::Debug for ToolGuard {
@@ -780,6 +783,7 @@ pub(crate) fn begin(
         },
         denied: HashSet::new(),
         allowed: HashSet::new(),
+        notices: None,
     };
     let index = g.snapshot.as_ref().map(|s| Arc::clone(&s.tool_index));
     let ctx = g.ctx();
@@ -862,10 +866,35 @@ pub(crate) fn begin(
     if strip.iter().any(|s| *s) {
         let n = strip.iter().filter(|s| **s).count();
         g.metrics.stripped.fetch_add(n as u64, Ordering::Relaxed);
+        // Hinweis an die Anwendung (AIGW-177): welche Tools fehlen.
+        let removed: Vec<String> = req
+            .tools
+            .iter()
+            .zip(&strip)
+            .filter(|(_, s)| **s)
+            .map(|(t, _)| view(t).name.to_string())
+            .collect();
+        notice::emit(
+            Notice::new(NoticeCode::ToolsRemoved)
+                .with_count(n)
+                .with_source("tool-policy")
+                .with_items(removed),
+        );
         let mut it = strip.iter();
         req.tools.retain(|_| !it.next().copied().unwrap_or(false));
+        let before = req.tool_choice.clone();
         adjust_tool_choice(req, &g.denied);
+        if req.tool_choice != before
+            && let Some(b) = &before
+        {
+            notice::emit(
+                Notice::new(NoticeCode::ToolChoiceChanged)
+                    .with_source("tool-policy")
+                    .with_items([tool_choice_name(Some(b)), tool_choice_name(req.tool_choice.as_ref())]),
+            );
+        }
     }
+    g.notices = notice::current();
     Ok(Some(g))
 }
 
@@ -880,6 +909,17 @@ pub fn apply_request(
     mode: PayloadMode,
 ) -> Result<bool, ApiError> {
     begin(inventory, auth, model_group, headers, req, mode, "").map(|g| g.is_some())
+}
+
+/// Kurzname von `tool_choice` für Hinweise (`auto`, `none`, `required`, `tool:<name>`, `-`).
+fn tool_choice_name(c: Option<&ToolChoice>) -> String {
+    match c {
+        None => "-".to_owned(),
+        Some(ToolChoice::Auto) => "auto".to_owned(),
+        Some(ToolChoice::None) => "none".to_owned(),
+        Some(ToolChoice::Required) => "required".to_owned(),
+        Some(ToolChoice::Tool { name }) => format!("tool:{name}"),
+    }
 }
 
 /// `tool_choice` nach dem Entfernen von Tools: ohne Tools entfallen `tool_choice` und
@@ -924,6 +964,14 @@ impl ToolGuard {
     fn count(&self, name: &str, blocked: bool) {
         if blocked {
             self.metrics.calls_blocked.fetch_add(1, Ordering::Relaxed);
+            if let Some(n) = &self.notices {
+                n.push(
+                    Notice::new(NoticeCode::ToolCallBlocked)
+                        .with_count(1)
+                        .with_source("tool-policy")
+                        .with_items([name]),
+                );
+            }
         }
         if let Some(inv) = &self.inventory {
             inv.record_calls(&self.base, name, 1, u64::from(blocked));

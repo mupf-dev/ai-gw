@@ -236,6 +236,69 @@ fn set(req: &mut ChatRequest, p: &Params, force: bool) {
     put(&mut req.user, p.user.as_ref(), force);
 }
 
+/// Vergleichsstand der Felder, die das Plugin ändern kann (für den Hinweis `params-changed`).
+#[derive(Debug, Clone, PartialEq)]
+struct Fields {
+    max_tokens: Option<u64>,
+    temperature: Option<f64>,
+    top_p: Option<f64>,
+    top_k: Option<u64>,
+    frequency_penalty: Option<f64>,
+    presence_penalty: Option<f64>,
+    seed: Option<i64>,
+    parallel_tool_calls: Option<bool>,
+    user: Option<String>,
+}
+
+impl Fields {
+    fn of(r: &ChatRequest) -> Self {
+        Self {
+            max_tokens: r.max_tokens,
+            temperature: r.sampling.temperature,
+            top_p: r.sampling.top_p,
+            top_k: r.sampling.top_k,
+            frequency_penalty: r.sampling.frequency_penalty,
+            presence_penalty: r.sampling.presence_penalty,
+            seed: r.sampling.seed,
+            parallel_tool_calls: r.parallel_tool_calls,
+            user: r.user.clone(),
+        }
+    }
+
+    /// Namen der geänderten Felder (Schreibweise der Wire-Formate).
+    fn changed(&self, after: &Self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.max_tokens != after.max_tokens {
+            out.push("max_tokens");
+        }
+        if self.temperature != after.temperature {
+            out.push("temperature");
+        }
+        if self.top_p != after.top_p {
+            out.push("top_p");
+        }
+        if self.top_k != after.top_k {
+            out.push("top_k");
+        }
+        if self.frequency_penalty != after.frequency_penalty {
+            out.push("frequency_penalty");
+        }
+        if self.presence_penalty != after.presence_penalty {
+            out.push("presence_penalty");
+        }
+        if self.seed != after.seed {
+            out.push("seed");
+        }
+        if self.parallel_tool_calls != after.parallel_tool_calls {
+            out.push("parallel_tool_calls");
+        }
+        if self.user != after.user {
+            out.push("user");
+        }
+        out
+    }
+}
+
 impl Plugin for RequestTransform {
     fn name(&self) -> &'static str {
         "request-transform"
@@ -246,8 +309,21 @@ impl Plugin for RequestTransform {
     }
 
     fn on_request<'a>(&'a self, ctx: &'a mut ReqCtx<'_>) -> Hook<'a, Flow> {
+        let before = Fields::of(&ctx.request);
         Hook::ok(match self.apply(&mut ctx.request) {
-            Ok(()) => Flow::Continue,
+            Ok(()) => {
+                // Hinweis an die Anwendung (AIGW-177): geänderte Parameter (nur Namen).
+                let changed = before.changed(&Fields::of(&ctx.request));
+                if !changed.is_empty() {
+                    aigw_core::notice::emit(
+                        aigw_core::notice::Notice::new(aigw_core::notice::NoticeCode::ParamsChanged)
+                            .with_count(changed.len())
+                            .with_source("request-transform")
+                            .with_items(changed),
+                    );
+                }
+                Flow::Continue
+            }
             Err(e) => Flow::Reject(e),
         })
     }

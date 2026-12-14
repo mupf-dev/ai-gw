@@ -2176,6 +2176,55 @@ pub struct ObserveConfig {
     pub metrics: MetricsConfig,
     /// OpenTelemetry-Export (OTLP/HTTP): Traces und Request-Log als Logs (AIGW-45).
     pub otlp: OtlpConfig,
+    /// Hinweise an die Anwendung bei Eingriffen des Gateways (AIGW-177, E56).
+    pub notices: NoticesConfig,
+}
+
+/// Hinweise an die Anwendung (AIGW-177, E56): Header `x-aigw-notice`, MCP
+/// `_meta.aigw.notices`, optional `aigw_notices` im JSON-Body. Request-Log, Metrik und
+/// Tracing erfassen Hinweise unabhängig davon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct NoticesConfig {
+    /// Header `x-aigw-notice` und MCP `_meta.aigw.notices` ausgeben (Standard an).
+    pub headers: bool,
+    /// Detailstufe an den Client: `codes` (Code, Anzahl, Quelle) oder `full` (zusätzlich
+    /// Namen von Tools/Parametern/Kategorien; nie Inhalte). Standard `full`.
+    pub detail: NoticeDetail,
+    /// Zusätzlich Feld `aigw_notices` in JSON-Antworten im OpenAI-Format (nicht im Stream).
+    /// Standard aus: strikte Clients könnten unbekannte Felder ablehnen.
+    pub body: bool,
+}
+
+impl Default for NoticesConfig {
+    fn default() -> Self {
+        Self {
+            headers: true,
+            detail: NoticeDetail::Full,
+            body: false,
+        }
+    }
+}
+
+/// Detailstufe der Hinweise an den Client.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NoticeDetail {
+    /// Code, Anzahl und Quelle.
+    Codes,
+    /// Zusätzlich Namen (Tools, Parameter, Kategorien).
+    #[default]
+    Full,
+}
+
+impl NoticeDetail {
+    /// Bezeichner wie in der Konfiguration.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Codes => "codes",
+            Self::Full => "full",
+        }
+    }
 }
 
 impl Default for ObserveConfig {
@@ -2193,6 +2242,7 @@ impl Default for ObserveConfig {
             jsonl: JsonlExportConfig::default(),
             metrics: MetricsConfig::default(),
             otlp: OtlpConfig::default(),
+            notices: NoticesConfig::default(),
         }
     }
 }

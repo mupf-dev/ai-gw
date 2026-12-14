@@ -230,6 +230,14 @@ struct Env {
 }
 
 async fn env(policies: Vec<ToolPolicy>, rename: Option<&'static str>) -> Env {
+    env_with(policies, rename, aigw_core::config::NoticesConfig::default()).await
+}
+
+async fn env_with(
+    policies: Vec<ToolPolicy>,
+    rename: Option<&'static str>,
+    notices: aigw_core::config::NoticesConfig,
+) -> Env {
     let key = Arc::new(KeyCtx {
         key: KeyObject {
             id: uuid::Uuid::now_v7(),
@@ -280,6 +288,10 @@ async fn env(policies: Vec<ToolPolicy>, rename: Option<&'static str>) -> Env {
             key,
         }),
         tools: Arc::clone(&inv),
+        config: aigw_proxy::ProxyConfig {
+            notices,
+            ..aigw_proxy::ProxyConfig::default()
+        },
         ..ProxyState::with_routes(Arc::new(routes))
     };
     Env {
@@ -334,6 +346,21 @@ async fn openai_strip_adjusts_tool_choice() {
     let up = e.cap.last();
     assert_eq!(tool_names(&up), vec!["calc".to_owned()]);
     assert_eq!(up.tool_choice, Some(aigw_core::ir::ToolChoice::Auto));
+    // AIGW-177: Hinweis an die Anwendung (entferntes Tool, angepasstes tool_choice).
+    let notices: Vec<&str> = r
+        .headers
+        .get_all("x-aigw-notice")
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .collect();
+    assert_eq!(
+        notices,
+        [
+            "tools-removed; count=1; source=\"tool-policy\"; items=\"mcp__github__delete_repo\"",
+            "tool-choice-changed; source=\"tool-policy\"; items=\"tool:mcp__github__delete_repo,auto\""
+        ],
+        "{notices:?}"
+    );
     // Alle Tools entfernt → tool_choice/parallel_tool_calls entfallen.
     let r = post(
         e.addr,
@@ -411,6 +438,20 @@ async fn blocked_tool_calls_are_filtered_json_and_stream() {
     let r = post(e.addr, "/v1/chat/completions", body(false)).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.headers.get("x-aigw-guardrail").unwrap(), "tool-policy");
+    // AIGW-177: entferntes Tool und unterbundener Aufruf als Hinweise.
+    let notices: Vec<&str> = r
+        .headers
+        .get_all("x-aigw-notice")
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .collect();
+    assert!(
+        notices.iter().any(|n| n.starts_with("tools-removed; count=1"))
+            && notices
+                .iter()
+                .any(|n| n.starts_with("tool-call-blocked; count=1") && n.contains("secret")),
+        "{notices:?}"
+    );
     let v = r.json();
     assert_eq!(v["choices"][0]["finish_reason"], "content_filter", "{v}");
     assert!(v["choices"][0]["message"]["tool_calls"].is_null(), "{v}");
@@ -509,4 +550,79 @@ async fn inventory_counts_calls_in_both_formats() {
     assert_eq!(t.origin, "github");
     assert_eq!(t.client.as_deref(), Some("claude-cli/1.2.3 (test)"));
     assert!(t.definition.is_some());
+}
+
+/// AIGW-177: Detailstufe `codes`, Abschalten und Feld `aigw_notices` im Body.
+#[tokio::test]
+async fn notices_detail_off_and_body() {
+    use aigw_core::config::{NoticeDetail, NoticesConfig};
+    let req = || {
+        json!({"model": "mock", "messages": [{"role": "user", "content": "hallo"}],
+            "tools": [oa_tool("delete_all"), oa_tool("calc")]})
+    };
+    let policies = || vec![policy("no-delete", &["delete*"], ToolAction::BlockStrip)];
+    // codes: ohne Namen.
+    let e = env_with(
+        policies(),
+        None,
+        NoticesConfig {
+            detail: NoticeDetail::Codes,
+            ..NoticesConfig::default()
+        },
+    )
+    .await;
+    let r = post(e.addr, "/v1/chat/completions", req()).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(
+        r.headers.get("x-aigw-notice").unwrap(),
+        "tools-removed; count=1; source=\"tool-policy\""
+    );
+    assert!(r.json().get("aigw_notices").is_none());
+    // aus: kein Header (das Entfernen wirkt trotzdem).
+    let e = env_with(
+        policies(),
+        None,
+        NoticesConfig {
+            headers: false,
+            ..NoticesConfig::default()
+        },
+    )
+    .await;
+    let r = post(e.addr, "/v1/chat/completions", req()).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.headers.get("x-aigw-notice").is_none());
+    assert_eq!(tool_names(&e.cap.last()), vec!["calc".to_owned()]);
+    // body: zusätzlich `aigw_notices` (nur OpenAI-Format).
+    let e = env_with(
+        policies(),
+        None,
+        NoticesConfig {
+            body: true,
+            ..NoticesConfig::default()
+        },
+    )
+    .await;
+    let r = post(e.addr, "/v1/chat/completions", req()).await;
+    let v = r.json();
+    assert_eq!(v["aigw_notices"][0]["code"], "tools-removed", "{v}");
+    assert_eq!(v["aigw_notices"][0]["items"][0], "delete_all", "{v}");
+    assert!(v["choices"].is_array(), "{v}");
+    let r = post(
+        e.addr,
+        "/v1/messages",
+        json!({"model": "mock", "max_tokens": 50,
+            "messages": [{"role": "user", "content": "hallo"}],
+            "tools": [an_tool("delete_all"), an_tool("calc")]}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.json().get("aigw_notices").is_none());
+    assert!(
+        r.headers
+            .get("x-aigw-notice")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("tools-removed")
+    );
 }

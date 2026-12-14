@@ -739,7 +739,7 @@ async fn anthropic_client_to_anthropic_passthrough_beta_cache_and_ping() {
 #[tokio::test]
 async fn reasoning_effort_becomes_thinking_budget() {
     let e = env().await;
-    let (status, _, _) = e
+    let (status, headers, _) = e
         .post(
             "/v1/chat/completions",
             &[],
@@ -748,6 +748,19 @@ async fn reasoning_effort_becomes_thinking_budget() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    // AIGW-177: verworfene Sampling-Parameter als Hinweis (Header und Request-Log).
+    let notice = headers.get("x-aigw-notice").unwrap().to_str().unwrap();
+    assert!(
+        notice.starts_with("params-dropped; count=")
+            && notice.contains("source=\"anthropic\"")
+            && notice.contains("temperature/top_p/top_k"),
+        "{notice}"
+    );
+    let rec = e.capture.last(1).await;
+    assert_eq!(
+        rec.notices[0].code,
+        aigw_core::notice::NoticeCode::ParamsDropped
+    );
     let b = e.last_seen().body;
     assert_eq!(
         b["thinking"],

@@ -46,6 +46,8 @@ const MAX_IMAGES: u32 = 10;
 fn losses_log(losses: &Losses) {
     if !losses.is_empty() {
         tracing::debug!(losses = ?losses.items(), "Antwort mit Übersetzungsverlusten");
+        // Hinweis an die Anwendung (AIGW-177).
+        aigw_core::notice::emit_losses(losses, "response");
     }
 }
 
@@ -165,7 +167,7 @@ pub(crate) async fn embeddings(
         "embeddings",
     );
     let span = p.span.clone();
-    match embeddings_inner(&mut p, &headers, body)
+    match aigw_core::notice::scope(p.notices(), embeddings_inner(&mut p, &headers, body))
         .instrument(span)
         .await
     {
@@ -260,7 +262,7 @@ pub(crate) async fn images_generations(
         "image_generation",
     );
     let span = p.span.clone();
-    match images_inner(&mut p, &headers, body).instrument(span).await {
+    match aigw_core::notice::scope(p.notices(), images_inner(&mut p, &headers, body)).instrument(span).await {
         Ok(out) => p.reply("application/json", out),
         Err(e) => p.fail(e),
     }
@@ -357,7 +359,7 @@ async fn audio_text(
         "audio_transcription",
     );
     let span = p.span.clone();
-    match audio_text_inner(&mut p, headers, body, task)
+    match aigw_core::notice::scope(p.notices(), audio_text_inner(&mut p, headers, body, task))
         .instrument(span)
         .await
     {
@@ -419,7 +421,7 @@ pub(crate) async fn audio_speech(
         "audio_speech",
     );
     let span = p.span.clone();
-    match speech_inner(&mut p, &headers, body).instrument(span).await {
+    match aigw_core::notice::scope(p.notices(), speech_inner(&mut p, &headers, body)).instrument(span).await {
         Ok(speech) => p.stream(|rec| {
             let SpeechStream { content_type, body } = speech;
             ok_with(
@@ -519,7 +521,7 @@ pub(crate) async fn responses(
         "chat",
     );
     let span = p.span.clone();
-    match responses_inner(&mut p, &headers, body)
+    match aigw_core::notice::scope(p.notices(), responses_inner(&mut p, &headers, body))
         .instrument(span)
         .await
     {

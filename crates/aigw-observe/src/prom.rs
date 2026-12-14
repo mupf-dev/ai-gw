@@ -773,6 +773,8 @@ impl GatewayMetrics {
                 }
             }
         }
+        // Hinweise an Clients (AIGW-177; prozessweite Zähler, auch für `/mcp tools/list`).
+        aigw_core::notice::metrics().render_prometheus(out);
         for (name, help, c) in [
             (
                 "aigw_upstream_attempts_total",
