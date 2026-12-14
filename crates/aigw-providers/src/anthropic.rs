@@ -20,6 +20,8 @@
 //!   sonst [`anthropic::DEFAULT_MAX_TOKENS`] (4096).
 //! - Reasoning von Nicht-Anthropic-Clients (`reasoning_effort`) wird nach
 //!   `settings.reasoningMode` abgebildet ([`ReasoningMode`], Tabelle [`budget_for_effort`]).
+//! - Parameterregeln je Modell (`settings.modelRules`, `modelRulesModel`; [`crate::claude`],
+//!   AIGW-167): Sampling, Thinking-Budget, `tool_choice` und Prefill nach den Vorgaben des Modells.
 //! - Tools, `tool_choice`, Bilder (Base64 und URL), Dokumente, Thinking-Blöcke und
 //!   `cache_control` übersetzt `aigw_core::wire::anthropic`.
 //! - Stream: SSE-Ereignisse inkl. `ping` (ignoriert) und `error` (→ [`StreamEvent::Error`]);
@@ -28,7 +30,7 @@
 use std::sync::Arc;
 
 use aigw_core::ir::{
-    ApiError, ChatRequest, ChatResponse, ErrorClass, ErrorKind, Sampling, StreamEvent, Thinking,
+    ApiError, ChatRequest, ChatResponse, ErrorClass, ErrorKind, StreamEvent, Thinking,
     UpstreamError,
 };
 use aigw_core::resource::SecretString;
@@ -43,6 +45,7 @@ use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use serde_json::Value;
 
 use crate::auth::TokenSource as _;
+use crate::claude::clear_sampling;
 use crate::openai::{
     USER_AGENT_VALUE, bearer, internal, join, parse_uri, retry_after, sensitive, truncate,
 };
@@ -151,6 +154,8 @@ pub struct RequestOptions {
     pub drop_sampling: bool,
     /// Budget größer als `max_tokens` (F59).
     pub thinking_budget_policy: ThinkingBudgetPolicy,
+    /// Parameterregeln des Modells (AIGW-167, [`crate::claude`]); `None` = keine.
+    pub model_rules: Option<crate::claude::ClaudeRules>,
 }
 
 impl Default for RequestOptions {
@@ -160,6 +165,7 @@ impl Default for RequestOptions {
             reasoning_mode: ReasoningMode::Adaptive,
             drop_sampling: false,
             thinking_budget_policy: ThinkingBudgetPolicy::RaiseMaxTokens,
+            model_rules: None,
         }
     }
 }
@@ -182,6 +188,9 @@ impl RequestOptions {
         }
         if self.drop_sampling && clear_sampling(&mut req.sampling) {
             losses.note("temperature/top_p/top_k verworfen (anthropic-version ≥ 2026-10-21)");
+        }
+        if let Some(rules) = &self.model_rules {
+            rules.apply(&mut req, losses)?;
         }
         anthropic::request_to_wire(req, losses)
     }
@@ -206,7 +215,14 @@ impl RequestOptions {
             display: None,
             extra: serde_json::Map::new(),
         };
-        let enables_thinking = match self.reasoning_mode {
+        // Modelle ohne Thinking-Budget (AIGW-167): `budget` wie `adaptive` behandeln.
+        let mode = match self.reasoning_mode {
+            ReasoningMode::Budget if self.model_rules.is_some_and(|r| r.no_budget_thinking) => {
+                ReasoningMode::Adaptive
+            }
+            m => m,
+        };
+        let enables_thinking = match mode {
             ReasoningMode::Off => {
                 losses.note(format!(
                     "reasoning_effort '{effort}' verworfen (reasoningMode: off)"
@@ -261,16 +277,6 @@ impl RequestOptions {
             }
         }
     }
-}
-
-/// Entfernt `temperature`/`top_p`/`top_k`; `true`, wenn etwas gesetzt war.
-fn clear_sampling(s: &mut Sampling) -> bool {
-    let removed = [
-        s.temperature.take().is_some(),
-        s.top_p.take().is_some(),
-        s.top_k.take().is_some(),
-    ];
-    removed.contains(&true)
 }
 
 /// Anmeldung gegenüber der Messages API.
@@ -419,6 +425,7 @@ impl AnthropicAdapter {
                         ))
                     })?,
                 },
+                model_rules: crate::claude::ClaudeRules::from_settings(&s, &spec.provider_model)?,
             },
             caps: Capabilities {
                 chat: true,
@@ -833,6 +840,15 @@ mod tests {
     use super::*;
 
     fn dep(endpoint: Option<&str>, key: Option<&str>, settings: Value) -> DeploymentCtx {
+        dep_model("claude-sonnet-4-5", endpoint, key, settings)
+    }
+
+    fn dep_model(
+        model: &str,
+        endpoint: Option<&str>,
+        key: Option<&str>,
+        settings: Value,
+    ) -> DeploymentCtx {
         let Value::Object(settings) = settings else {
             panic!()
         };
@@ -845,7 +861,7 @@ mod tests {
                     model_group: "g".into(),
                     provider: ProviderKind::Anthropic,
                     endpoint: endpoint.map(str::to_owned),
-                    provider_model: "claude-opus-5-5".into(),
+                    provider_model: model.into(),
                     credential: key.map(|_| "cred".to_owned()),
                     weight: 1,
                     priority: 0,
@@ -904,7 +920,7 @@ mod tests {
         );
         assert!(r.headers().get("authorization").is_none());
         let b = body(&r);
-        assert_eq!(b["model"], "claude-opus-5-5");
+        assert_eq!(b["model"], "claude-sonnet-4-5");
         assert_eq!(b["max_tokens"], 4096);
         assert_eq!(b["system"], "sei kurz");
         assert!(b.get("stream_options").is_none());
@@ -918,9 +934,9 @@ mod tests {
         assert_eq!(a.uri(), "http://127.0.0.1:9/v1/messages");
         let mut req = openai_req();
         req.hints.anthropic_beta = vec!["x".into()];
-        req.sampling = Sampling {
+        req.sampling = aigw_core::ir::Sampling {
             temperature: Some(0.2),
-            ..Sampling::default()
+            ..aigw_core::ir::Sampling::default()
         };
         let mut losses = Losses::new();
         let r = a.build_request(req, &mut losses).unwrap();
@@ -1110,6 +1126,107 @@ mod tests {
         ] {
             assert_eq!(budget_for_effort(e), n);
         }
+    }
+
+    /// AIGW-167: Regeln je Modell, unabhängig von `anthropic-version`.
+    #[test]
+    fn model_rules_adjust_requests() {
+        let adapter = |model: &str, settings: Value| {
+            AnthropicAdapter::from_deployment(&dep_model(model, None, Some("k"), settings)).unwrap()
+        };
+        let mut req = with_effort("high");
+        req.sampling.temperature = Some(0.2);
+        req.sampling.top_p = Some(1.0);
+        req.tool_choice = Some(ToolChoice::Required);
+        req.tools = vec![aigw_core::ir::Tool {
+            kind: aigw_core::ir::ToolKind::Function(aigw_core::ir::FunctionTool {
+                name: "wetter".into(),
+                description: None,
+                parameters: Some(json!({"type": "object"})),
+                strict: None,
+                extra: serde_json::Map::new(),
+            }),
+            cache_control: None,
+            extra: serde_json::Map::new(),
+        }];
+        // Opus 5.5 mit reasoningMode budget: kein Sampling, kein budget_tokens, auto statt any.
+        let mut losses = Losses::new();
+        let b = body(
+            &adapter("claude-opus-5-5", json!({"reasoningMode": "budget"}))
+                .build_request(req.clone(), &mut losses)
+                .unwrap(),
+        );
+        assert!(
+            b.get("temperature").is_none() && b.get("top_p").is_none(),
+            "{b}"
+        );
+        assert_eq!(b["thinking"], json!({"type": "adaptive"}));
+        assert_eq!(b["output_config"]["effort"], "high");
+        assert_eq!(b["tool_choice"]["type"], "auto");
+        assert!(!losses.is_empty());
+
+        // Ältere Modelle bleiben unverändert; `modelRules: off` schaltet die Regeln ab.
+        let mut plain = req.clone();
+        plain.reasoning = None;
+        for (model, settings) in [
+            ("claude-sonnet-4-5", json!({})),
+            ("claude-opus-5-5", json!({"modelRules": "off"})),
+        ] {
+            let b = body(
+                &adapter(model, settings)
+                    .build_request(plain.clone(), &mut Losses::new())
+                    .unwrap(),
+            );
+            assert_eq!(b["tool_choice"]["type"], "any", "{model}");
+            assert_eq!(b["temperature"], json!(0.2), "{model}");
+        }
+        // Eigener Modellname für die Regeln (z. B. Foundry-Deployment).
+        let b = body(
+            &adapter(
+                "mein-claude",
+                json!({"modelRulesModel": "claude-sonnet-5-5"}),
+            )
+            .build_request(req.clone(), &mut Losses::new())
+            .unwrap(),
+        );
+        assert_eq!(b["tool_choice"]["type"], "auto");
+
+        // Anthropic-Client mit thinking enabled + budget → adaptive + effort aus dem Budget.
+        let mut req = openai_req();
+        req.source = Some(WireFormat::AnthropicMessages);
+        req.reasoning = Some(Reasoning {
+            effort: None,
+            thinking: Some(Thinking {
+                mode: "enabled".into(),
+                budget_tokens: Some(8000),
+                display: None,
+                extra: serde_json::Map::new(),
+            }),
+        });
+        let b = body(
+            &adapter("claude-sonnet-5", json!({}))
+                .build_request(req, &mut Losses::new())
+                .unwrap(),
+        );
+        assert_eq!(b["thinking"], json!({"type": "adaptive"}));
+        assert_eq!(b["output_config"]["effort"], "medium");
+
+        // Prefill: eigener 400 vor dem Upstream.
+        let mut req = openai_req();
+        req.messages.push(Message::text(Role::Assistant, "{"));
+        let e = adapter("claude-haiku-5-5", json!({}))
+            .build_request(req.clone(), &mut Losses::new())
+            .unwrap_err();
+        assert_eq!(
+            e.code.as_deref(),
+            Some(crate::claude::PREFILL_NOT_SUPPORTED)
+        );
+        assert_eq!(e.kind, ErrorKind::InvalidRequest);
+        assert!(
+            adapter("claude-sonnet-4-5", json!({}))
+                .build_request(req, &mut Losses::new())
+                .is_ok()
+        );
     }
 
     fn classify(status: u16, headers: &[(&str, &str)], body: Value) -> UpstreamError {

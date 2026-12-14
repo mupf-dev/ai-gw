@@ -131,6 +131,56 @@ export const DEPLOYMENT_SECTIONS: SettingSection[] = [
   { id: 'behaviour', title: 'Verhalten', description: 'Erbt sonst von der Modellgruppe.', fields: [THINKING, TRACE] },
 ];
 
+const DROP_SAMPLING: SettingField = {
+  path: 'dropSampling',
+  label: 'Sampling verwerfen',
+  kind: 'bool',
+  def: 'nach Modell',
+  hint: 'temperature/top_p/top_k nicht senden. Ohne Angabe entscheidet das Modell bzw. die API-Version.',
+};
+
+/** Anbieterspezifische Modellregeln (AIGW-166/167/173, docs/konzept/06 §3a/§3d/§3e). */
+const PROVIDER_SECTIONS: Partial<Record<string, SettingSection>> = {
+  anthropic: {
+    id: 'modelRules',
+    title: 'Modellregeln',
+    description: 'Neuere Claude-Modelle lehnen Sampling, Thinking-Budgets, erzwungene Tool-Wahl und Prefill ab; das Gateway passt Anfragen an. Eigener Modellname für die Regeln: modelRulesModel (Erweitert).',
+    fields: [
+      { path: 'modelRules', label: 'Modellregeln', kind: 'choice', def: 'auto', choices: [{ value: 'auto', label: 'automatisch (nach Modell)' }, { value: 'off', label: 'aus' }] },
+      DROP_SAMPLING,
+    ],
+  },
+  bedrock: {
+    id: 'modelRules',
+    title: 'Modellregeln',
+    description: 'Für Claude-Modelle auf Bedrock wie bei Anthropic. Eigener Modellname (z. B. bei ARNs): modelRulesModel (Erweitert).',
+    fields: [{ path: 'modelRules', label: 'Modellregeln', kind: 'choice', def: 'auto', choices: [{ value: 'auto', label: 'automatisch (nach Modell)' }, { value: 'off', label: 'aus' }] }],
+  },
+  vertex: {
+    id: 'modelRules',
+    title: 'Modellregeln',
+    description: 'Thinking als Stufe oder Budget, Sampling und Speicherung bei Google.',
+    fields: [
+      {
+        path: 'thinkingStyle',
+        label: 'Thinking',
+        kind: 'choice',
+        def: 'auto',
+        hint: 'automatisch: Stufen (thinkingLevel) für die Gemini API und Gemini 3+, Budget für Gemini 2.x auf Vertex AI.',
+        choices: [{ value: 'auto', label: 'automatisch' }, { value: 'level', label: 'Stufe (thinkingLevel)' }, { value: 'budget', label: 'Budget (thinkingBudget)' }],
+      },
+      DROP_SAMPLING,
+      { path: 'store', label: 'Anfragen bei Google speichern', kind: 'bool', def: 'aus', hint: 'Nur Gemini API (store je Anfrage); Vertex AI kennt das Feld nicht.', when: (s) => s.api !== 'vertex' },
+    ],
+  },
+};
+
+/** Abschnitte für ein Deployment eines Anbieters. */
+export function deploymentSections(provider: string | undefined): SettingSection[] {
+  const extra = provider ? PROVIDER_SECTIONS[provider] : undefined;
+  return extra ? [...DEPLOYMENT_SECTIONS, extra] : DEPLOYMENT_SECTIONS;
+}
+
 // ------------------------------------------------------------------ Pfad-Hilfen
 
 export function getPath(o: Record<string, unknown>, path: string): unknown {

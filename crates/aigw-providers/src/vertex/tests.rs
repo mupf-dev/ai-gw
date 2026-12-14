@@ -47,7 +47,11 @@ fn dep(model: &str, creds: &[(&str, &str)], settings: Value) -> DeploymentCtx {
 }
 
 fn gemini(model: &str) -> VertexAdapter {
-    VertexAdapter::from_deployment(&dep(model, &[("apiKey", "AIza-test")], json!({}))).unwrap()
+    gemini_with(model, json!({}))
+}
+
+fn gemini_with(model: &str, settings: Value) -> VertexAdapter {
+    VertexAdapter::from_deployment(&dep(model, &[("apiKey", "AIza-test")], settings)).unwrap()
 }
 
 #[test]
@@ -195,7 +199,7 @@ fn request_mapping_from_openai() {
 }
 
 #[test]
-fn thinking_mapping_for_gemini_2_and_anthropic_clients() {
+fn thinking_mapping_with_budget_style_and_anthropic_clients() {
     let req = ChatRequest {
         messages: vec![Message::text(Role::User, "x")],
         reasoning: Some(Reasoning {
@@ -204,7 +208,7 @@ fn thinking_mapping_for_gemini_2_and_anthropic_clients() {
         }),
         ..ChatRequest::default()
     };
-    let v = gemini("gemini-2.5-flash")
+    let v = gemini_with("gemini-2.5-flash", json!({"thinkingStyle": "budget"}))
         .gemini_body(req, &mut Losses::new())
         .unwrap();
     assert_eq!(
@@ -225,13 +229,79 @@ fn thinking_mapping_for_gemini_2_and_anthropic_clients() {
         }),
         ..ChatRequest::default()
     };
-    let v = gemini("gemini-2.5-flash")
-        .gemini_body(req, &mut Losses::new())
+    let v = gemini_with("gemini-2.5-flash", json!({"thinkingStyle": "budget"}))
+        .gemini_body(req.clone(), &mut Losses::new())
         .unwrap();
     assert_eq!(
         v["generationConfig"]["thinkingConfig"],
         json!({"thinkingBudget": 2000, "includeThoughts": true})
     );
+    // Mit Stufen: Budget 2000 → `low`.
+    let v = gemini("gemini-3.8-flash")
+        .gemini_body(req, &mut Losses::new())
+        .unwrap();
+    assert_eq!(
+        v["generationConfig"]["thinkingConfig"],
+        json!({"thinkingLevel": "low", "includeThoughts": true})
+    );
+}
+
+/// AIGW-166/173: Umleitung von Gemini 2.5, Sampling, `xhigh`, `store`.
+#[test]
+fn redirected_models_sampling_xhigh_and_store() {
+    let req = |effort: &str| ChatRequest {
+        messages: vec![Message::text(Role::User, "x")],
+        reasoning: Some(Reasoning {
+            effort: Some(effort.into()),
+            thinking: None,
+        }),
+        sampling: aigw_core::ir::Sampling {
+            temperature: Some(0.3),
+            top_p: Some(0.9),
+            ..Default::default()
+        },
+        ..ChatRequest::default()
+    };
+    // gemini-2.5-pro läuft auf 3.8 Flash: Stufe statt Budget, kein Sampling, store=false.
+    let mut losses = Losses::new();
+    let v = gemini("gemini-2.5-pro")
+        .gemini_body(req("high"), &mut losses)
+        .unwrap();
+    let g = &v["generationConfig"];
+    assert_eq!(g["thinkingConfig"], json!({"thinkingLevel": "high"}));
+    assert!(
+        g.get("temperature").is_none() && g.get("topP").is_none(),
+        "{g}"
+    );
+    assert_eq!(v["store"], false);
+    assert!(
+        losses.items().iter().any(|n| n.contains("temperature")),
+        "{:?}",
+        losses.items()
+    );
+
+    // Gemini 4 Neon: xhigh bleibt.
+    let v = gemini("gemini-4-neon")
+        .gemini_body(req("xhigh"), &mut Losses::new())
+        .unwrap();
+    assert_eq!(
+        v["generationConfig"]["thinkingConfig"],
+        json!({"thinkingLevel": "xhigh"})
+    );
+
+    // Ältere Modelle behalten das Sampling; dropSampling/store sind einstellbar.
+    let v = gemini_with(
+        "gemini-3-pro-preview",
+        json!({"dropSampling": true, "store": true}),
+    )
+    .gemini_body(req("low"), &mut Losses::new())
+    .unwrap();
+    assert!(v["generationConfig"].get("temperature").is_none());
+    assert_eq!(v["store"], true);
+    let v = gemini("gemini-3-pro-preview")
+        .gemini_body(req("low"), &mut Losses::new())
+        .unwrap();
+    assert_eq!(v["generationConfig"]["temperature"], json!(0.3));
 }
 
 #[test]

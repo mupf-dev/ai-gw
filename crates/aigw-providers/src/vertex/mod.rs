@@ -18,8 +18,10 @@
 //! `https://oauth2.googleapis.com/token`), `safetySettings` (Liste, wird übernommen),
 //! `timeouts`. Zugangsdaten: `apiKey` bzw. `serviceAccountJson` (Inhalt der Schlüsseldatei)
 //! oder `clientEmail` + `privateKey` (+ `privateKeyId`), alternativ `accessToken`.
+//! Modellregeln (AIGW-166/173, Modul `rules`): `thinkingStyle`, `dropSampling`, `store`.
 
 pub mod oauth;
+mod rules;
 mod stream;
 
 use std::collections::HashMap;
@@ -90,6 +92,10 @@ pub struct VertexAdapter {
     stream_uri: Uri,
     auth: Auth,
     safety_settings: Option<Value>,
+    /// Modellabhängiges Verhalten (AIGW-166, [`rules`]).
+    rules: rules::GeminiRules,
+    /// `store` je Anfrage (nur Gemini API, AIGW-173).
+    store: Option<bool>,
     caps: Capabilities,
     /// Embeddings (`:batchEmbedContents` bzw. Vertex `:predict`) und Imagen (`:predict`),
     /// AIGW-21.
@@ -309,6 +315,8 @@ impl VertexAdapter {
             stream_uri: parse_uri(&s, &format!("{base}:streamGenerateContent?alt=sse"))?,
             auth,
             safety_settings,
+            rules: rules::GeminiRules::from_settings(&s, api, &spec.provider_model)?,
+            store: rules::store_setting(&s, api)?,
             caps: Capabilities {
                 chat: true,
                 streaming: true,
@@ -381,10 +389,22 @@ impl VertexAdapter {
     }
 
     /// IR → `generateContent`-Body.
-    pub fn gemini_body(&self, req: ChatRequest, losses: &mut Losses) -> Result<Value, ApiError> {
-        let mut body = to_gemini(req, &self.provider_model, losses)?;
-        if let (Some(s), Some(o)) = (&self.safety_settings, body.as_object_mut()) {
-            o.insert("safetySettings".into(), s.clone());
+    pub fn gemini_body(
+        &self,
+        mut req: ChatRequest,
+        losses: &mut Losses,
+    ) -> Result<Value, ApiError> {
+        if self.rules.drop_sampling && crate::claude::clear_sampling(&mut req.sampling) {
+            losses.note("Gemini: temperature/top_p/top_k verworfen (vom Modell nicht unterstützt)");
+        }
+        let mut body = to_gemini(req, &self.rules, losses)?;
+        if let Some(o) = body.as_object_mut() {
+            if let Some(s) = &self.safety_settings {
+                o.insert("safetySettings".into(), s.clone());
+            }
+            if let Some(store) = self.store {
+                o.insert("store".into(), Value::Bool(store));
+            }
         }
         Ok(body)
     }
@@ -906,22 +926,28 @@ impl PartsOut<'_> {
     }
 }
 
-/// Reasoning-Aufwand → `thinkingConfig` (Gemini 2.x: Budget, ab Gemini 3: `thinkingLevel`).
+/// Reasoning → `thinkingConfig`: Stufe (`thinkingLevel`, Gemini 3+ und alle Modelle der
+/// Gemini API) oder Budget (`thinkingBudget`, Gemini 2.x auf Vertex AI), siehe [`rules`].
 fn thinking_config(
     reasoning: aigw_core::ir::Reasoning,
-    model: &str,
+    rules: &rules::GeminiRules,
     losses: &mut Losses,
 ) -> Option<Value> {
-    let legacy = model.contains("gemini-2");
     let mut cfg = Map::new();
+    let mut effort = reasoning.effort;
     if let Some(t) = reasoning.thinking {
         match t.mode.as_str() {
+            "disabled" if rules.level => effort = Some("none".into()),
             "disabled" => {
                 cfg.insert("thinkingBudget".into(), json!(0));
             }
             _ => {
                 if let Some(b) = t.budget_tokens {
-                    cfg.insert("thinkingBudget".into(), json!(b));
+                    if !rules.level {
+                        cfg.insert("thinkingBudget".into(), json!(b));
+                    } else if effort.is_none() {
+                        effort = Some(crate::claude::effort_for_budget(b).to_owned());
+                    }
                 }
                 if t.display.as_deref() != Some("omitted") {
                     cfg.insert("includeThoughts".into(), json!(true));
@@ -929,10 +955,13 @@ fn thinking_config(
             }
         }
     }
-    if let Some(effort) = reasoning.effort
+    if let Some(effort) = effort
         && !cfg.contains_key("thinkingBudget")
     {
-        if legacy {
+        if rules.level {
+            let level = rules.level_for(&effort, losses);
+            cfg.insert("thinkingLevel".into(), json!(level));
+        } else {
             let budget = match effort.as_str() {
                 "none" | "minimal" => 0,
                 "low" => 1024,
@@ -940,24 +969,16 @@ fn thinking_config(
                 _ => 24_576,
             };
             cfg.insert("thinkingBudget".into(), json!(budget));
-        } else {
-            let level = match effort.as_str() {
-                "none" | "minimal" => "minimal",
-                "low" => "low",
-                "medium" => "medium",
-                "high" => "high",
-                other => {
-                    losses.note(format!("Gemini: reasoning effort {other} → high"));
-                    "high"
-                }
-            };
-            cfg.insert("thinkingLevel".into(), json!(level));
         }
     }
     (!cfg.is_empty()).then_some(Value::Object(cfg))
 }
 
-fn to_gemini(req: ChatRequest, model: &str, losses: &mut Losses) -> Result<Value, ApiError> {
+fn to_gemini(
+    req: ChatRequest,
+    rules: &rules::GeminiRules,
+    losses: &mut Losses,
+) -> Result<Value, ApiError> {
     if !req.extra.is_empty() {
         losses.extra("Gemini: Anfrage", &req.extra);
     }
@@ -1083,7 +1104,7 @@ fn to_gemini(req: ChatRequest, model: &str, losses: &mut Losses) -> Result<Value
         }
     }
     if let Some(r) = req.reasoning
-        && let Some(tc) = thinking_config(r, model, losses)
+        && let Some(tc) = thinking_config(r, rules, losses)
     {
         config.insert("thinkingConfig".into(), tc);
     }

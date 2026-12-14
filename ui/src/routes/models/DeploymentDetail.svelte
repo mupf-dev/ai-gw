@@ -22,7 +22,7 @@
   import Button from '../../lib/ui/Button.svelte';
   import Card from '../../lib/ui/Card.svelte';
   import DeploymentFormDialog from './DeploymentFormDialog.svelte';
-  import { DEPLOYMENT_SECTIONS } from './settings';
+  import { deploymentSections } from './settings';
   import SettingsView from './SettingsView.svelte';
 
   let { name }: { name: string } = $props();
@@ -118,7 +118,7 @@
             </AsyncState>
           </Card>
         {/if}
-        <Card><SettingsView settings={d.spec.settings ?? {}} sections={DEPLOYMENT_SECTIONS} /></Card>
+        <Card><SettingsView settings={d.spec.settings ?? {}} sections={deploymentSections(d.spec.provider)} /></Card>
       </Tabs.Content>
       <Tabs.Content value="usage"><UsagePanel filter={{ deployment: name }} logsQuery="deployment={encodeURIComponent(name)}" /></Tabs.Content>
       <Tabs.Content value="audit"><Card flush><AuditTrail query={{ kind: 'deployment', object: name }} showObject={false} /></Card></Tabs.Content>

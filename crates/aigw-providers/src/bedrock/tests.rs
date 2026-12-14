@@ -613,3 +613,95 @@ fn stream_exception_and_truncation() {
         matches!(&ev[0], StreamEvent::Error(e) if e.code.as_deref() == Some("upstream_protocol_error"))
     );
 }
+
+/// AIGW-170: strukturierte Ausgabe (`outputConfig.textFormat`) und `toolSpec.strict`.
+#[test]
+fn structured_output_and_strict_tools() {
+    let req = ChatRequest {
+        messages: vec![Message::text(Role::User, "hi")],
+        response_format: Some(ResponseFormat::JsonSchema {
+            name: Some("daten".into()),
+            description: Some("Extraktion".into()),
+            schema: json!({"type": "object", "properties": {"a": {"type": "string"}},
+                           "required": ["a"], "additionalProperties": false}),
+            strict: Some(true),
+        }),
+        tools: vec![Tool {
+            kind: ToolKind::Function(FunctionTool {
+                name: "f".into(),
+                description: None,
+                parameters: Some(json!({"type": "object", "additionalProperties": false})),
+                strict: Some(true),
+                extra: Map::new(),
+            }),
+            cache_control: None,
+            extra: Map::new(),
+        }],
+        ..ChatRequest::default()
+    };
+    let a = adapter("amazon.nova-pro-v1:0");
+    assert!(a.capabilities().json_schema);
+    let v = a.converse_body(req, &mut Losses::new()).unwrap();
+    let tf = &v["outputConfig"]["textFormat"];
+    assert_eq!(tf["type"], "json_schema");
+    assert_eq!(tf["structure"]["jsonSchema"]["name"], "daten");
+    assert_eq!(tf["structure"]["jsonSchema"]["description"], "Extraktion");
+    // Schema als String.
+    let schema: Value =
+        serde_json::from_str(tf["structure"]["jsonSchema"]["schema"].as_str().unwrap()).unwrap();
+    assert_eq!(schema["required"], json!(["a"]));
+    assert_eq!(v["toolConfig"]["tools"][0]["toolSpec"]["strict"], true);
+
+    // json_object kennt Converse nicht: Hinweis, kein outputConfig.
+    let req = ChatRequest {
+        messages: vec![Message::text(Role::User, "hi")],
+        response_format: Some(ResponseFormat::JsonObject),
+        ..ChatRequest::default()
+    };
+    let mut losses = Losses::new();
+    let v = adapter("m").converse_body(req, &mut losses).unwrap();
+    assert!(v.get("outputConfig").is_none());
+    assert!(losses.items().iter().any(|n| n.contains("json_object")));
+}
+
+/// AIGW-167: Claude-Regeln gelten auch über Bedrock.
+#[test]
+fn claude_rules_on_bedrock() {
+    let req = ChatRequest {
+        messages: vec![Message::text(Role::User, "hi")],
+        sampling: aigw_core::ir::Sampling {
+            temperature: Some(0.5),
+            top_k: Some(5),
+            ..Default::default()
+        },
+        reasoning: Some(Reasoning {
+            effort: None,
+            thinking: Some(Thinking {
+                mode: "enabled".into(),
+                budget_tokens: Some(4096),
+                display: None,
+                extra: Map::new(),
+            }),
+        }),
+        tool_choice: Some(ToolChoice::Required),
+        ..ChatRequest::default()
+    };
+    let v = adapter("us.anthropic.claude-opus-5-5-v1:0")
+        .converse_body(req.clone(), &mut Losses::new())
+        .unwrap();
+    assert!(v["inferenceConfig"].get("temperature").is_none(), "{v}");
+    assert_eq!(
+        v["additionalModelRequestFields"],
+        json!({"thinking": {"type": "adaptive"}})
+    );
+    // Prefill wird abgelehnt.
+    let mut pre = req;
+    pre.messages.push(Message::text(Role::Assistant, "{"));
+    let e = adapter("anthropic.claude-haiku-5-5-v1:0")
+        .converse_body(pre, &mut Losses::new())
+        .unwrap_err();
+    assert_eq!(
+        e.code.as_deref(),
+        Some(crate::claude::PREFILL_NOT_SUPPORTED)
+    );
+}

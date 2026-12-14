@@ -551,6 +551,8 @@ pub const ENTRA_AMBIENT_SCOPES: &[&str] = &[
     "https://cognitiveservices.azure.com/.default",
     "https://cognitiveservices.azure.us/.default",
     "https://cognitiveservices.azure.cn/.default",
+    // Microsoft Foundry (v1-API, AIGW-171).
+    "https://ai.azure.com/.default",
 ];
 
 /// Tenant-/Client-ID (GUID oder Domänenname).

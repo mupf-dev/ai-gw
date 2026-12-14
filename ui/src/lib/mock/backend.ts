@@ -119,7 +119,7 @@ function seed(): Record<Kind, Map<string, Entry>> {
     });
     for (const d of g.deployments) {
       const p = prov(d.provider);
-      const settings: Obj = p === 'azure-openai' ? { apiVersion: '2024-10-21' } : p === 'bedrock' ? { region: d.region } : {};
+      const settings: Obj = p === 'azure-openai' ? { apiVersion: '2024-10-21' } : p === 'bedrock' ? { region: d.region } : p === 'anthropic' ? { modelRules: 'auto' } : {};
       put('deployments', {
         id: uuid(),
         metadata: m(d.id, { region: d.region }),

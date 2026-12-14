@@ -13,7 +13,11 @@
 //! - **Stream:** `application/vnd.amazon.eventstream` ([`eventstream`]) → IR-Ereignisse.
 //!
 //! Einstellungen (`spec.settings`): `region` (Pflicht), `additionalModelRequestFields`
-//! (Objekt, wird übernommen), `guardrailConfig` (Objekt, wird übernommen), `timeouts`.
+//! (Objekt, wird übernommen), `guardrailConfig` (Objekt, wird übernommen), `timeouts`,
+//! `modelRules`/`modelRulesModel` (Claude-Regeln, [`crate::claude`]).
+//!
+//! Strukturierte Ausgabe (AIGW-170): `response_format: json_schema` → `outputConfig.textFormat`,
+//! Tool-`strict` → `toolSpec.strict`.
 
 pub mod eventstream;
 pub mod sigv4;
@@ -23,7 +27,7 @@ use std::sync::Arc;
 
 use aigw_core::ir::{
     ApiError, ChatRequest, ChatResponse, Choice, Content, ErrorClass, MediaSource, Message, Part,
-    PartKind, Role, StopReason, ToolChoice, ToolKind, Usage,
+    PartKind, ResponseFormat, Role, StopReason, ToolChoice, ToolKind, Usage,
 };
 use aigw_core::resource::SecretString;
 use aigw_core::snapshot::DeploymentCtx;
@@ -73,6 +77,8 @@ pub struct BedrockAdapter {
     auth: Auth,
     additional_fields: Option<Map<String, Value>>,
     guardrail: Option<Map<String, Value>>,
+    /// Parameterregeln für Claude-Modelle (AIGW-167, [`crate::claude`]).
+    model_rules: Option<crate::claude::ClaudeRules>,
     caps: Capabilities,
     /// Embedding-Modell (AIGW-21): Familie, `InvokeModel`-URL und `input_type` (Cohere).
     embedding: Option<(EmbeddingFamily, Uri)>,
@@ -212,12 +218,13 @@ impl BedrockAdapter {
             auth,
             additional_fields: s.object("additionalModelRequestFields")?.cloned(),
             guardrail: s.object("guardrailConfig")?.cloned(),
+            model_rules: crate::claude::ClaudeRules::from_settings(&s, &spec.provider_model)?,
             caps: Capabilities {
                 chat: true,
                 streaming: true,
                 tools: true,
                 vision: true,
-                json_schema: false,
+                json_schema: true,
                 reasoning: true,
                 embeddings: embedding_family.is_some(),
                 images: false,
@@ -279,7 +286,14 @@ impl BedrockAdapter {
     }
 
     /// IR → Converse-Body.
-    pub fn converse_body(&self, req: ChatRequest, losses: &mut Losses) -> Result<Value, ApiError> {
+    pub fn converse_body(
+        &self,
+        mut req: ChatRequest,
+        losses: &mut Losses,
+    ) -> Result<Value, ApiError> {
+        if let Some(rules) = &self.model_rules {
+            rules.apply(&mut req, losses)?;
+        }
         to_converse(req, self.is_anthropic(), losses).map(|mut body| {
             if let Some(extra) = &self.additional_fields {
                 let target = body
@@ -852,8 +866,40 @@ fn to_converse(
         );
     }
 
-    if req.response_format.is_some() {
-        losses.note("Bedrock: response_format (Converse kennt keinen JSON-Modus)");
+    // Strukturierte Ausgabe (AIGW-170): `outputConfig.textFormat` mit dem Schema als String
+    // (https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html).
+    match req.response_format {
+        None | Some(ResponseFormat::Text) => {}
+        Some(ResponseFormat::JsonObject) => losses.note(
+            "Bedrock: response_format json_object (Converse kennt nur json_schema; \
+             Schema angeben)",
+        ),
+        Some(ResponseFormat::JsonSchema {
+            name,
+            description,
+            schema,
+            strict: _,
+        }) => {
+            let mut js = Map::new();
+            js.insert(
+                "schema".into(),
+                Value::String(serde_json::to_string(&schema).map_err(internal)?),
+            );
+            js.insert(
+                "name".into(),
+                Value::String(name.unwrap_or_else(|| "response".to_owned())),
+            );
+            if let Some(d) = description {
+                js.insert("description".into(), Value::String(d));
+            }
+            body.insert(
+                "outputConfig".into(),
+                json!({ "textFormat": {
+                    "type": "json_schema",
+                    "structure": { "jsonSchema": js }
+                } }),
+            );
+        }
     }
     if req.parallel_tool_calls == Some(false) {
         losses.note("Bedrock: parallel_tool_calls");
@@ -868,11 +914,11 @@ fn to_converse(
         let cache = tool.cache_control.is_some();
         match tool.kind {
             ToolKind::Function(f) => {
-                if f.strict.is_some() {
-                    losses.note("Bedrock: strict von Tools");
-                }
                 let mut spec = Map::new();
                 spec.insert("name".into(), json!(f.name));
+                if let Some(strict) = f.strict {
+                    spec.insert("strict".into(), json!(strict));
+                }
                 if let Some(d) = f.description {
                     spec.insert("description".into(), json!(d));
                 }

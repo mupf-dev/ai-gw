@@ -47,7 +47,12 @@ pub const AMBIENT_SCOPES: &[&str] = &[
     COGNITIVE_SERVICES_SCOPE,
     "https://cognitiveservices.azure.us/.default",
     "https://cognitiveservices.azure.cn/.default",
+    // Microsoft Foundry: Scope der v1-API in der Microsoft-Doku (AIGW-171).
+    FOUNDRY_SCOPE,
 ];
+/// Scope für Microsoft Foundry (`https://ai.azure.com/.default`), wie in der Doku zur
+/// v1-API (<https://learn.microsoft.com/azure/foundry/openai/api-version-lifecycle>).
+pub const FOUNDRY_SCOPE: &str = "https://ai.azure.com/.default";
 /// Standard-Authority (öffentliche Cloud).
 pub const DEFAULT_AUTHORITY: &str = "https://login.microsoftonline.com";
 /// Scope der Token-Föderation (Managed Identity als Federated Identity Credential).

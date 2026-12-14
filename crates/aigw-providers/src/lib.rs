@@ -23,6 +23,7 @@
 pub mod anthropic;
 pub mod auth;
 pub mod bedrock;
+pub mod claude;
 mod client;
 mod codec;
 pub mod entra;

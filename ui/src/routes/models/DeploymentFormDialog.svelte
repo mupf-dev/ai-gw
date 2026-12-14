@@ -18,7 +18,7 @@
   import Select from '../../lib/ui/Select.svelte';
   import { switchRoot, switchThumb } from '../../lib/ui/styles';
   import SettingsEditor from './SettingsEditor.svelte';
-  import { DEPLOYMENT_SECTIONS } from './settings';
+  import { deploymentSections } from './settings';
 
   let {
     open = $bindable(false),
@@ -262,7 +262,7 @@
       <section class="flex flex-col gap-1.5 sm:col-span-2" aria-label="Einstellungen">
         <h3 class="text-sm font-medium text-fg">Einstellungen</h3>
         <p class="text-xs text-fg-subtle">Anbieterspezifisches unter „Erweitert“: {SETTINGS_HINT[form.provider] ?? 'z. B. {"maxTokensField": "max_completion_tokens"}.'}</p>
-        <SettingsEditor bind:value={form.settings} bind:invalid={settingsInvalid} sections={DEPLOYMENT_SECTIONS} testid="deployment-settings" />
+        <SettingsEditor bind:value={form.settings} bind:invalid={settingsInvalid} sections={deploymentSections(form.provider)} testid="deployment-settings" />
         {#if errors.settings}<p class="text-xs text-danger-fg">{errors.settings}</p>{/if}
       </section>
       <div class="flex items-center gap-3 sm:col-span-2">

@@ -7,6 +7,35 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **Bedrock: strukturierte Ausgabe** (AIGW-170): `response_format: json_schema` →
+  `outputConfig.textFormat` (Schema als String), Tool-`strict` → `toolSpec.strict`; Fähigkeit
+  `json_schema` für Bedrock-Deployments. `json_object` bleibt ein Verlust (Converse kennt ihn nicht).
+- **Modellregeln für Claude** (AIGW-167, Konzept 06 §3a, E53): Neuere Claude-Modelle (Opus ≥ 4.7,
+  Sonnet ≥ 5, Haiku 5.5, Fable/Mythos) lehnen Sampling, Thinking-Budgets, `thinking: disabled`,
+  erzwungene Tool-Wahl bzw. Prefill unabhängig von `anthropic-version` mit 400 ab. Das Gateway passt
+  Anfragen je Modell an (Sampling verworfen, Budget → `adaptive` + `effort`, `any`/`tool` →
+  `auto`, `disabled` → `between_tools` bzw. entfernt) – im Anthropic-Adapter (auch Foundry) und für
+  Claude auf Bedrock. Prefill auf diesen Modellen: eigener `400 prefill_not_supported`.
+  Einstellungen `modelRules: auto|off`, `modelRulesModel`.
+- **Gemini: `store: false`** (AIGW-173, E53): Seit 26.10.2026 speichert Google Anfragen neuer
+  Paid-Projekte standardmäßig; der Adapter sendet für die Gemini API `store: false`
+  (`settings.store: true` erlaubt das Speichern; Vertex AI kennt das Feld nicht).
+- Deployment-Formular und -Detail: Abschnitt **„Modellregeln“** für Anthropic, Bedrock und Gemini.
+- Microsoft-Foundry-Scope `https://ai.azure.com/.default` für Workload/Managed Identity erlaubt
+  (AIGW-171, E54).
+
+### Geändert
+
+- **Gemini nach der Umleitung von 2.5** (AIGW-166, Konzept 06 §3e, E53): Die Gemini API leitet
+  `gemini-2.5-pro`/`gemini-2.5-flash` seit 01.12.2026 auf 3.8 Flash bzw. 3.5 Flash-Lite um. Für die
+  Gemini API und Gemini 3+ sendet der Adapter jetzt immer `thinkingLevel` (bisher `thinkingBudget`
+  für alle „gemini-2…“), verwirft Sampling ab Gemini 3.6, für 3.5 Flash-Lite und die umgeleiteten
+  Modelle und reicht `xhigh` an Gemini 4 durch (bisher → `high`); `minimal` nur, wo unterstützt.
+  Gemini 2.x auf Vertex AI behält `thinkingBudget`. Einstellungen `thinkingStyle: auto|level|budget`,
+  `dropSampling`.
+
 ## [0.12.0] – 2026-12-14
 
 ### Hinzugefügt

@@ -114,8 +114,15 @@ entfernt (OpenAI lehnt es sonst ab). Azure-Deployment-Namen werden auf `[A-Za-z0
 - **Scope** `settings.entraScope`, Standard `https://cognitiveservices.azure.com/.default`
   (Managed Identity: als `resource` ohne `/.default`). Bei Workload/Managed Identity – der
   Identität des Gateways selbst – nur die Cognitive-Services-Scopes der Azure-Clouds
-  (`.azure.com`, `.azure.us`, `.azure.cn`), damit sich über die Admin-API keine Tokens für
-  andere Azure-Dienste (ARM, Key Vault) erzeugen lassen.
+  (`.azure.com`, `.azure.us`, `.azure.cn`) und `https://ai.azure.com/.default` (Microsoft
+  Foundry, Scope der v1-API in der Microsoft-Doku; AIGW-171), damit sich über die Admin-API keine
+  Tokens für andere Azure-Dienste (ARM, Key Vault) erzeugen lassen. Der Standard bleibt
+  `cognitiveservices` (E54).
+- **API-Stil (AIGW-171, E54):** Standard bleibt `apiStyle: deployment` mit `api-version`
+  `2024-10-21`; Microsoft empfiehlt `apiStyle: v1` (`/openai/v1/…`, ohne `api-version`), ein
+  Abschaltdatum für `2024-10-21` nennt die [Lebenszyklus-Seite](https://learn.microsoft.com/azure/foundry/openai/api-version-lifecycle)
+  nicht. Ein stiller Wechsel würde URLs bestehender Deployments ändern (Proxys/API Management,
+  Audio/Bilder), daher nur per Einstellung.
 - **Authority** `settings.entraAuthority` (nur `https://host`, SSRF-Regeln wie Endpunkte),
   Standard `https://login.microsoftonline.com`; Sovereign Clouds z. B.
   `https://login.microsoftonline.us`, `https://login.chinacloudapi.cn`. Bei Workload Identity
@@ -245,6 +252,29 @@ Standardwerte). Ab `anthropicVersion` ≥ `2026-10-21` werden diese drei Felder 
 `RequestOptions::to_wire` ist öffentlich, damit Anthropic-Modelle auf Bedrock/Vertex dieselbe
 Vorbereitung nutzen können.
 
+### Modellregeln (AIGW-167, E53)
+
+Neuere Claude-Modelle lehnen einzelne Parameter **unabhängig von `anthropic-version`** mit `400`
+ab (Doku „Extended thinking“, Abschnitte *Sampling parameters* und *Response prefill and forced
+tool use*, Stand 14.12.2026). `aigw_providers::claude` erkennt Familie und Version aus dem
+Modellnamen (`claude-opus-5-5`, `us.anthropic.claude-haiku-5-5-v1:0`, `claude-opus-4-6@…`) und
+passt die Anfrage an – für den Anthropic-Adapter (auch Foundry) und Claude auf Bedrock:
+
+| Regel | Modelle | Gateway |
+|---|---|---|
+| Sampling ≠ Standard → 400 | Fable/Mythos 5+, Mythos Preview, Opus ≥ 4.7, Sonnet ≥ 5, Haiku ≥ 5.5 | `temperature`/`top_p`/`top_k` verworfen |
+| `thinking: enabled` + `budget_tokens` → 400 | Fable/Mythos 5+, Opus ≥ 4.7, Sonnet ≥ 5, Haiku ≥ 5.5 | `adaptive`, `effort` aus dem Budget (≤ 2 048 low, ≤ 8 192 medium, ≤ 16 384 high, ≤ 24 576 xhigh, sonst max); `reasoningMode: budget` wirkt wie `adaptive` |
+| `thinking: disabled` → 400 | Fable/Mythos, Opus ≥ 5.5 | `thinking` entfernt (Modell denkt adaptiv) |
+| `disabled` nur bis Effort `high` | Opus 5, Haiku ≥ 5.5; Sonnet ≥ 5.5 nur als `between_tools` | Sonnet 5.5: `disabled` → `between_tools`; bei `xhigh`/`max` entfernt |
+| `tool_choice` `any`/`tool` → 400 | Opus ≥ 5.5, Sonnet ≥ 5.5, Fable/Mythos ≥ 5.1 | `auto` (auch OpenAI `required`/benanntes Tool) |
+| Prefill → 400 | alle ab 4.6, Mythos Preview | eigener `400 prefill_not_supported` (`param: messages`) vor dem Upstream |
+
+Unbekannte neuere Versionen einer Familie erben die Regeln der neuesten bekannten. Jeder
+Eingriff landet in `Losses`. `settings.modelRules: off` schaltet die Regeln ab;
+`settings.modelRulesModel` nennt das Modell, wenn `providerModel` keinen Claude-Namen trägt
+(Foundry-Deployment-Name, Bedrock-ARN). Beides ist im Deployment-Formular unter „Modellregeln“
+einstellbar (`modelRulesModel` unter „Erweitert“).
+
 ### Claude in Azure AI Foundry
 
 Foundry stellt Claude über einen Anthropic-kompatiblen Endpunkt bereit; der Anthropic-Adapter
@@ -336,7 +366,8 @@ Eigene Implementierung ohne AWS-SDK; Kryptografie (SHA-256, HMAC) über aws-lc-r
 |---|---|
 | URL | `POST {endpoint}/model/{modelId}/converse` bzw. `/converse-stream`; Standard-Endpunkt `https://bedrock-runtime.{region}.amazonaws.com`. Die Modell-ID (auch Inference-Profile-ID oder ARN) ist **ein** Pfadsegment (`:` → `%3A`, `/` → `%2F`). |
 | Auth | **SigV4** (Dienst `bedrock`, Region aus `settings.region`): Zugangsdaten `accessKeyId`, `secretAccessKey`, optional `sessionToken` (→ `x-amz-security-token`). Alternativ Bedrock-API-Key `apiKey` (`Authorization: Bearer`). |
-| Einstellungen | `region` (Pflicht), `additionalModelRequestFields` (Objekt, wird mit den abgeleiteten Feldern zusammengeführt), `guardrailConfig` (Objekt, unverändert), `timeouts` |
+| Einstellungen | `region` (Pflicht), `additionalModelRequestFields` (Objekt, wird mit den abgeleiteten Feldern zusammengeführt), `guardrailConfig` (Objekt, unverändert), `timeouts`, `modelRules`/`modelRulesModel` (Claude, siehe §3a) |
+| Strukturierte Ausgabe | `response_format: json_schema` → `outputConfig.textFormat {type: json_schema, structure.jsonSchema {schema (als String), name (Standard `response`), description}}`; Tool-`strict` → `toolSpec.strict` (AIGW-170, [AWS-Doku](https://docs.aws.amazon.com/bedrock/latest/userguide/structured-output.html)). `json_object` kennt Converse nicht (Verlust). |
 | Format | `WireFormat::BedrockConverse` (nur Zielformat; `extra` der Clients wird verworfen und als Verlust gemeldet) |
 
 **SigV4** (`bedrock::sigv4`): kanonische Anfrage (Methode, Pfad – jedes Segment wie auf der
@@ -367,7 +398,7 @@ Ableitungsbeispiel der AWS-Doku; der Fake-Upstream prüft die Signatur serversei
 | `max_tokens`, `temperature`, `top_p`, `stop` | `inferenceConfig.{maxTokens,temperature,topP,stopSequences}` |
 | `top_k`, Anthropic-`thinking` | `additionalModelRequestFields.{top_k,thinking}` (nur `anthropic.*`-Modelle) |
 | Tools, `tool_choice` | `toolConfig.tools[].toolSpec{name,description,inputSchema.json}`; `auto` → weglassen, `required` → `{any:{}}`, Tool → `{tool:{name}}`, `none` → Tools weglassen (mit Tool-Verlauf: Verlust-Hinweis) |
-| Verluste | `frequency_penalty`, `presence_penalty`, `seed`, `response_format`, `metadata`/`user`, `parallel_tool_calls: false`, `reasoning_effort`, Audio, Bild-`detail` |
+| Verluste | `frequency_penalty`, `presence_penalty`, `seed`, `response_format: json_object`, `metadata`/`user`, `parallel_tool_calls: false`, `reasoning_effort`, Audio, Bild-`detail` |
 
 Antwort: `output.message.content` → Teile, `stopReason` (`guardrail_intervened`/
 `content_filtered` → `content_filter`), Usage `input = inputTokens + cacheRead + cacheWrite`
@@ -414,6 +445,17 @@ Eine Anbieterart `vertex`, zwei APIs (gleiches Format `generateContent`), ohne G
 (Liste, unverändert übernommen), `timeouts`; `spec.endpoint` ersetzt die Basis-URL (Tests,
 Proxys, Private Service Connect).
 
+**Modellregeln (AIGW-166/173, E53):** Seit 01.12.2026 leitet die Gemini API `gemini-2.5-pro` auf
+`gemini-3.8-flash` und `gemini-2.5-flash` auf `gemini-3.5-flash-lite` um – mit `thinking_level`
+statt `thinking_budget` und ohne Sampling. `vertex::rules` entscheidet nach Modell und API:
+Stufen für die Gemini API und Gemini 3+, Budget für Gemini 2.x auf Vertex AI (`settings.thinkingStyle`
+`auto`/`level`/`budget`); Sampling verwerfen ab Gemini 3.6, 3.5 Flash-Lite und den umgeleiteten
+Modellen (`settings.dropSampling` übersteuert). Neue Projekte im Paid-Tier speichern Anfragen der
+Generate Content API seit 26.10.2026 standardmäßig; der Adapter sendet deshalb `store: false` auf
+oberster Ebene des Bodys (Feld und Ort laut [Logs-Doku](https://ai.google.dev/gemini-api/docs/logs-datasets)
+und offiziellem SDK `google-genai`), `settings.store: true` erlaubt das Speichern. Vertex AI kennt
+das Feld nicht (`settings.store` dort: Konfigurationsfehler).
+
 **Service-Account-Token** (`vertex::oauth`): JWT `{"alg":"RS256","typ":"JWT","kid"}` mit
 `iss`=`client_email`, `scope`=`cloud-platform`, `aud`=Token-URL, `iat`, `exp`=+1 h, signiert mit
 RSASSA-PKCS1-v1_5/SHA-256 (aws-lc-rs, PKCS#8 aus dem PEM); Austausch per
@@ -437,8 +479,10 @@ eigenen, lazily gebauten `UpstreamClient` (die Fabrik kennt den gemeinsamen Clie
 | Reasoning (Text) | `{text, thought: true, thoughtSignature}` |
 | Sampling, `max_tokens`, `stop`, `seed`, Penalties | `generationConfig.{temperature,topP,topK,maxOutputTokens,stopSequences,seed,presencePenalty,frequencyPenalty}` |
 | `response_format` | `responseMimeType: application/json` (+ `responseJsonSchema`) |
-| `reasoning_effort` | Gemini 2.x: `thinkingConfig.thinkingBudget` (minimal 0, low 1024, medium 8192, high 24576); sonst (Gemini 3): `thinkingLevel` |
-| Anthropic-`thinking` | `thinkingBudget` (`disabled` → 0) und `includeThoughts: true` (außer `display: omitted`) |
+| `reasoning_effort` | Stufe `thinkingConfig.thinkingLevel` (Gemini API und Gemini 3+): `none`/`minimal` → `minimal` (nur Flash vor 3.8, sonst `low`), `low`/`medium`/`high`, `xhigh` (nur Gemini 4 außer Carbon/Argon, sonst `high`), `max` → `xhigh` bzw. `high`. Budget `thinkingBudget` nur für Gemini 2.x auf Vertex AI (minimal 0, low 1024, medium 8192, high 24576) |
+| Anthropic-`thinking` | Stufe: Budget → Effort (wie §3a), `disabled` → niedrigste Stufe; Budget-Stil: `thinkingBudget` (`disabled` → 0). Dazu `includeThoughts: true` (außer `display: omitted`) |
+| Sampling (Gemini ≥ 3.6, 3.5 Flash-Lite, umgeleitete 2.5) | verworfen (abgekündigt, künftig 400) |
+| `store` (nur Gemini API) | Body `store: false` (Standard; `settings.store: true` lässt Google speichern) |
 | Tools, `tool_choice` | `tools[{functionDeclarations[{name,description,parametersJsonSchema}]}]`; `functionCallingConfig.mode` `AUTO`/`NONE`/`ANY` (+ `allowedFunctionNames`) |
 | Verluste | `cache_control`, `metadata`/`user`, `parallel_tool_calls`, redacted Reasoning, Dateinamen, Schema-Name/`strict` |
 
