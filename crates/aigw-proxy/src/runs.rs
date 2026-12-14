@@ -16,6 +16,11 @@
 //!   ist ein gesetztes Flag im Speicher nie veraltet), [`RunService::set_flag`].
 //! - Zähler und Ereignisse (Tool-Aufrufe, LLM-Anfragen, Ablehnungen) werden gepuffert und mit
 //!   dem Abgleich geschrieben ([`RunService::sync`]).
+//! - Automatische Läufe (AIGW-163, `runs.auto: session`): Aufrufe ohne `x-aigw-run` ordnet
+//!   [`RunService::auto_run`] im Speicher einem beobachteten Lauf je MCP-Session,
+//!   Gesprächskennung bzw. Key + Client zu (Leerlauf `runs.auto_idle_secs`). Die ID ist
+//!   deterministisch (Key, Art, Kennung, Beginn-Zeitfenster), angelegt wird gepuffert per
+//!   Upsert. Auto-Läufe sind reine Beobachtung: keine Flags, keine Sperre, kein `require_run`.
 
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
@@ -27,7 +32,8 @@ use aigw_core::config::RunsConfig;
 use aigw_core::ir::{ApiError, ErrorKind};
 use aigw_core::resource::Id;
 use aigw_core::runs::{
-    MAX_AGENT_LEN, MAX_REF_LEN, MAX_SUBJECT_LEN, NewRun, RUN_HEADER, RunClaims, RunCounts,
+    AutoSessionKind, MAX_AGENT_LEN, MAX_REF_LEN, MAX_SUBJECT_LEN, NewAutoRun, NewRun, RUN_HEADER,
+    RunClaims, RunCounts,
     RunEvent, RunEventKind, RunFacts, RunFlag, RunSigner, RunStore, RunTokenError, RunTrigger,
     ToolClass, ToolEffect,
 };
@@ -54,6 +60,11 @@ const SYNC_OVERLAP_MS: i64 = 10_000;
 const MAX_PENDING_EVENTS: usize = 100_000;
 /// Aufräumen abgelaufener Läufe höchstens so oft.
 const PURGE_EVERY_MS: i64 = 3_600_000;
+/// Höchstzahl aktiver automatischer Läufe im Speicher einer Instanz (darüber: nicht zugeordnet,
+/// gezählt).
+const MAX_AUTO_RUNS: usize = 100_000;
+/// Höchstlänge einer Kennung, aus der ein automatischer Lauf abgeleitet wird.
+const MAX_AUTO_VALUE: usize = 512;
 
 fn now_ms() -> i64 {
     i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000).unwrap_or(i64::MAX)
@@ -84,6 +95,10 @@ pub struct RunSettings {
     pub sensitive_egress: bool,
     /// Gültigkeit eines Freigabeantrags (Sekunden, AIGW-132).
     pub approval_ttl_secs: u64,
+    /// Automatische Läufe (`runs.auto: session`, AIGW-163).
+    pub auto: bool,
+    /// Leerlauf eines automatischen Laufs (Sekunden).
+    pub auto_idle_secs: u64,
 }
 
 impl From<&RunsConfig> for RunSettings {
@@ -98,6 +113,8 @@ impl From<&RunsConfig> for RunSettings {
             tainted_write: c.tainted_write(),
             sensitive_egress: c.sensitive_egress(),
             approval_ttl_secs: c.approval_ttl_secs,
+            auto: c.auto == aigw_core::config::RunAutoMode::Session,
+            auto_idle_secs: c.auto_idle_secs,
         }
     }
 }
@@ -392,6 +409,12 @@ pub struct RunMetrics {
     pub approvals_rejected: AtomicU64,
     /// Freigegebene Aufrufe ausgeführt (genau einmal je Antrag).
     pub approvals_executed: AtomicU64,
+    /// Automatische Läufe begonnen (AIGW-163; je Instanz).
+    pub auto_started: AtomicU64,
+    /// Aufrufe ohne Zuordnung, weil der Speicher voll war.
+    pub auto_dropped: AtomicU64,
+    /// Aktive automatische Läufe im Speicher.
+    pub auto_active: AtomicU64,
 }
 
 impl RunMetrics {
@@ -449,7 +472,16 @@ impl RunMetrics {
              aigw_run_approvals_total{{event=\"executed\"}} {}\n\
              # HELP aigw_run_approvals_deduplicated_total Erneute Aufrufe zu einem offenen Freigabeantrag.\n\
              # TYPE aigw_run_approvals_deduplicated_total counter\n\
-             aigw_run_approvals_deduplicated_total {}",
+             aigw_run_approvals_deduplicated_total {}\n\
+             # HELP aigw_runs_auto_started_total Begonnene automatische Läufe (AIGW-163).\n\
+             # TYPE aigw_runs_auto_started_total counter\n\
+             aigw_runs_auto_started_total {}\n\
+             # HELP aigw_runs_auto_dropped_total Aufrufe ohne automatischen Lauf (Speicher voll).\n\
+             # TYPE aigw_runs_auto_dropped_total counter\n\
+             aigw_runs_auto_dropped_total {}\n\
+             # HELP aigw_runs_auto_active Aktive automatische Läufe im Speicher.\n\
+             # TYPE aigw_runs_auto_active gauge\n\
+             aigw_runs_auto_active {}",
             g(&self.issued),
             g(&self.rejected_invalid),
             g(&self.rejected_expired),
@@ -469,6 +501,9 @@ impl RunMetrics {
             g(&self.approvals_rejected),
             g(&self.approvals_executed),
             g(&self.approvals_deduplicated),
+            g(&self.auto_started),
+            g(&self.auto_dropped),
+            g(&self.auto_active),
         );
     }
 }
@@ -481,6 +516,56 @@ impl RunMetrics {
 struct Pending {
     counts: HashMap<Id, RunCounts>,
     events: Vec<RunEvent>,
+    /// Automatische Läufe, die seit dem letzten Schreiben begonnen bzw. fortgesetzt wurden.
+    auto: HashMap<Id, NewAutoRun>,
+}
+
+/// Aktiver automatischer Lauf im Speicher (AIGW-163).
+#[derive(Debug, Clone, Copy)]
+struct AutoEntry {
+    id: Id,
+    last_ms: i64,
+}
+
+/// Aufrufer eines automatischen Laufs (aus der Anmeldung; Namen zur Anzeige).
+#[derive(Debug, Clone, Copy)]
+pub struct AutoCaller<'a> {
+    /// Anmeldung.
+    pub auth: &'a AuthContext,
+    /// Client (`x-aigw-client`/`user-agent`, gekürzt).
+    pub client: Option<&'a str>,
+}
+
+/// Hash der Zuordnung: Key, Art, Kennung (die Kennung selbst wird nie gespeichert).
+fn auto_hash(key: Id, kind: AutoSessionKind, value: &str) -> [u8; 32] {
+    let mut h = blake3::Hasher::new_derive_key("aigw auto-run v1");
+    h.update(key.as_bytes());
+    h.update(kind.as_str().as_bytes());
+    h.update(&[0]);
+    h.update(value.as_bytes());
+    *h.finalize().as_bytes()
+}
+
+/// Deterministische Lauf-ID (UUIDv7-Form): Zeitstempel = Beginn des Zeitfensters, Rest aus dem
+/// Hash – Instanzen, die dieselbe Session im selben Fenster zuerst sehen, kommen auf dieselbe
+/// ID (Upsert).
+fn auto_id(hash: &[u8; 32], window_start_ms: i64) -> Id {
+    let mut h = blake3::Hasher::new_derive_key("aigw auto-run id v1");
+    h.update(hash);
+    h.update(&window_start_ms.to_le_bytes());
+    let r = h.finalize();
+    let mut bytes = [0u8; 10];
+    bytes.copy_from_slice(&r.as_bytes()[..10]);
+    uuid::Builder::from_unix_timestamp_millis(u64::try_from(window_start_ms).unwrap_or(0), &bytes)
+        .into_uuid()
+}
+
+fn hex8(b: &[u8]) -> String {
+    let mut s = String::with_capacity(16);
+    for x in b.iter().take(8) {
+        let _ = write!(s, "{x:02x}");
+    }
+    s
 }
 
 const FLAG_TAINTED: u8 = 1;
@@ -490,6 +575,63 @@ fn bit(flag: RunFlag) -> u8 {
     match flag {
         RunFlag::Tainted => FLAG_TAINTED,
         RunFlag::Sensitive => FLAG_SENSITIVE,
+    }
+}
+
+/// Header mit einer Gesprächskennung (Vorrang vor Feldern im Body, AIGW-163).
+pub const SESSION_HEADERS: [&str; 2] = ["x-aigw-session", "x-session-id"];
+/// Schlüssel in `metadata` einer LLM-Anfrage, die ein Gespräch kennzeichnen.
+const SESSION_METADATA: [&str; 3] = ["session_id", "conversation_id", "thread_id"];
+
+fn header_value<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+}
+
+/// Zuordnung einer LLM-Anfrage ohne Laufkennung (AIGW-163): Header `x-aigw-session` bzw.
+/// `x-session-id`, sonst `metadata.session_id|conversation_id|thread_id`, sonst OpenAI `user`
+/// bzw. Anthropic `metadata.user_id` → `conversation`; ohne Kennung Key + Client → `client`.
+pub fn llm_session(
+    headers: &HeaderMap,
+    req: Option<&aigw_core::ir::ChatRequest>,
+    client: Option<&str>,
+) -> (AutoSessionKind, String) {
+    if let Some(v) = SESSION_HEADERS.iter().find_map(|h| header_value(headers, h)) {
+        return (AutoSessionKind::Conversation, v.to_owned());
+    }
+    if let Some(req) = req {
+        let meta = req.metadata.as_ref().and_then(|m| {
+            SESSION_METADATA.iter().find_map(|k| {
+                m.get(*k)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(|v| format!("{k}={v}"))
+            })
+        });
+        if let Some(v) = meta {
+            return (AutoSessionKind::Conversation, v);
+        }
+        if let Some(u) = req.user.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+            return (AutoSessionKind::Conversation, format!("user={u}"));
+        }
+    }
+    (AutoSessionKind::Client, client.unwrap_or("-").to_owned())
+}
+
+/// Zuordnung eines MCP-Aufrufs ohne Laufkennung (AIGW-163): MCP-Session (`Mcp-Session-Id`),
+/// sonst Key + Client.
+pub fn mcp_session(
+    headers: &HeaderMap,
+    session_header: &str,
+    client: Option<&str>,
+) -> (AutoSessionKind, String) {
+    match header_value(headers, session_header) {
+        Some(v) => (AutoSessionKind::McpSession, v.to_owned()),
+        None => (AutoSessionKind::Client, client.unwrap_or("-").to_owned()),
     }
 }
 
@@ -509,6 +651,8 @@ pub struct RunService {
     metrics: Arc<RunMetrics>,
     last_sync_ms: AtomicI64,
     last_purge_ms: AtomicI64,
+    /// Aktive automatische Läufe: Hash der Zuordnung → Lauf (AIGW-163).
+    auto: DashMap<[u8; 32], AutoEntry>,
 }
 
 impl fmt::Debug for RunService {
@@ -583,7 +727,88 @@ impl RunService {
             metrics: Arc::default(),
             last_sync_ms: AtomicI64::new(i64::MIN),
             last_purge_ms: AtomicI64::new(0),
+            auto: DashMap::new(),
         }
+    }
+
+    /// Automatischer Lauf für einen Aufruf ohne Laufkennung (AIGW-163). `None`, wenn
+    /// `runs.auto: off`, ohne API-Key, bei leerer Kennung oder wenn der Speicher voll ist.
+    /// Nur im Speicher; angelegt bzw. verlängert wird gepuffert mit dem nächsten Abgleich.
+    pub fn auto_run(
+        &self,
+        caller: AutoCaller<'_>,
+        kind: AutoSessionKind,
+        value: &str,
+    ) -> Option<Id> {
+        let settings = self.settings.load();
+        if !settings.auto {
+            return None;
+        }
+        let key = caller.auth.key.as_ref()?;
+        let value = value.trim();
+        if value.is_empty() {
+            return None;
+        }
+        let mut cut = value.len().min(MAX_AUTO_VALUE);
+        while !value.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let hash = auto_hash(key.key.id, kind, &value[..cut]);
+        let now = now_ms();
+        let idle = i64::try_from(settings.auto_idle_secs.max(1))
+            .unwrap_or(i64::MAX / 1000)
+            .saturating_mul(1000);
+        let (id, started) = match self.auto.get_mut(&hash) {
+            Some(mut e) if now.saturating_sub(e.last_ms) <= idle => {
+                e.last_ms = now;
+                (e.id, false)
+            }
+            existing => {
+                let replace = existing.is_some();
+                drop(existing);
+                if !replace && self.auto.len() >= MAX_AUTO_RUNS {
+                    RunMetrics::inc(&self.metrics.auto_dropped);
+                    return None;
+                }
+                let id = auto_id(&hash, now - now.rem_euclid(idle));
+                self.auto.insert(hash, AutoEntry { id, last_ms: now });
+                RunMetrics::inc(&self.metrics.auto_started);
+                (id, true)
+            }
+        };
+        let expires = now.saturating_add(idle);
+        if let Ok(mut p) = self.pending.lock() {
+            match p.auto.get_mut(&id) {
+                Some(r) => r.expires_ms = r.expires_ms.max(expires),
+                None => {
+                    p.auto.insert(
+                        id,
+                        NewAutoRun {
+                            id,
+                            api_key_id: key.key.id,
+                            api_key_name: key.key.metadata.name.clone(),
+                            team_id: key.team.as_ref().map(|t| t.id),
+                            team_name: key.team.as_ref().map(|t| t.metadata.name.clone()),
+                            organization_id: key.organization.as_ref().map(|o| o.id),
+                            organization_name: key
+                                .organization
+                                .as_ref()
+                                .map(|o| o.metadata.name.clone()),
+                            client: caller.client.map(str::to_owned),
+                            session_kind: kind,
+                            session_ref: hex8(&hash),
+                            started_ms: now,
+                            expires_ms: expires,
+                            workload: caller.auth.workload.as_deref().cloned(),
+                        },
+                    );
+                }
+            }
+        }
+        if started {
+            tracing::debug!(run_id = %id, kind = kind.as_str(), "Automatischer Lauf begonnen");
+        }
+        Some(id)
     }
 
     /// Meldet Ablehnungen zusätzlich an `hook` (Webhook `run.policy_denied`).
@@ -876,21 +1101,22 @@ impl RunService {
     }
 
     /// LLM-Anfrage im Lauf (Zähler; die Anfrage selbst steht im Request-Log mit `run_id`).
-    pub fn note_llm_call(&self, run: &RunCtx) {
-        self.push(Some(run.id()), |c| c.llm_calls += 1, None);
+    /// Auch für automatische Läufe (AIGW-163).
+    pub fn note_llm_call(&self, run: Id) {
+        self.push(Some(run), |c| c.llm_calls += 1, None);
     }
 
     /// Tool-Aufruf im Lauf: Zähler und Ereignis `tool-call` (Verweis aufs Request-Log).
     pub fn note_tool_call(
         &self,
-        run: &RunCtx,
+        run: Id,
         server: &str,
         tool: &str,
         class: ToolClass,
         request_id: &str,
         outcome: &str,
     ) {
-        let mut ev = RunEvent::new(run.id(), RunEventKind::ToolCall, now_ms());
+        let mut ev = RunEvent::new(run, RunEventKind::ToolCall, now_ms());
         ev.server = Some(server.to_owned());
         ev.tool = Some(tool.to_owned());
         ev.request_id = Some(request_id.to_owned());
@@ -899,7 +1125,7 @@ impl RunService {
             "effect": class.effect.as_str(),
             "outcome": outcome,
         }));
-        self.push(Some(run.id()), |c| c.tool_calls += 1, Some(ev));
+        self.push(Some(run), |c| c.tool_calls += 1, Some(ev));
     }
 
     /// Tool-Aufruf ohne Upstream-Anmeldung (Konzept 20 §15, AIGW-157): Lauf-Ereignis
@@ -907,22 +1133,23 @@ impl RunService {
     /// die Zeitleiste zeigt, warum ein Tool nicht lief.
     pub fn note_authorization_required(
         &self,
-        run: &RunCtx,
+        run: Id,
         server: &str,
         tool: &str,
         request_id: &str,
         data: serde_json::Value,
     ) {
-        let mut ev = RunEvent::new(run.id(), RunEventKind::AuthorizationRequired, now_ms());
+        let mut ev = RunEvent::new(run, RunEventKind::AuthorizationRequired, now_ms());
         ev.server = Some(server.to_owned());
         ev.tool = Some(tool.to_owned());
         ev.request_id = Some(request_id.to_owned());
         ev.data = Some(data);
-        self.push(Some(run.id()), |_| {}, Some(ev));
+        self.push(Some(run), |_| {}, Some(ev));
     }
 
-    /// Ablehnung: Log, Metrik, Webhook, Lauf-Ereignis `denied`.
-    pub fn note_denial(&self, run: Option<&RunCtx>, denial: &RunDenial) {
+    /// Ablehnung: Log, Metrik, Webhook, Lauf-Ereignis `denied` (im ausgestellten bzw.
+    /// automatischen Lauf `run`).
+    pub fn note_denial(&self, run: Option<Id>, denial: &RunDenial) {
         let m = &self.metrics;
         RunMetrics::inc(match denial.decision {
             "run_required" => &m.denied_run_required,
@@ -945,7 +1172,7 @@ impl RunService {
             h(denial);
         }
         let event = run.map(|r| {
-            let mut ev = RunEvent::new(r.id(), RunEventKind::Denied, now_ms());
+            let mut ev = RunEvent::new(r, RunEventKind::Denied, now_ms());
             ev.server = Some(denial.server.clone());
             ev.tool = Some(denial.tool.clone());
             ev.request_id = Some(denial.request_id.clone());
@@ -961,7 +1188,7 @@ impl RunService {
             ev
         });
         if let Some(r) = run {
-            self.push(Some(r.id()), |c| c.denied += 1, event);
+            self.push(Some(r), |c| c.denied += 1, event);
         }
     }
 
@@ -1000,6 +1227,13 @@ impl RunService {
             }
         }
         self.revoked.retain(|_, exp| *exp > now);
+        let idle = i64::try_from(self.settings.load().auto_idle_secs)
+            .unwrap_or(i64::MAX / 1000)
+            .saturating_mul(1000);
+        self.auto.retain(|_, e| now.saturating_sub(e.last_ms) <= idle);
+        self.metrics
+            .auto_active
+            .store(self.auto.len() as u64, Ordering::Relaxed);
         self.metrics
             .revoked_cached
             .store(self.revoked.len() as u64, Ordering::Relaxed);
@@ -1033,6 +1267,17 @@ impl RunService {
             Ok(mut p) => std::mem::take(&mut *p),
             Err(_) => return,
         };
+        if batch.counts.is_empty() && batch.events.is_empty() && batch.auto.is_empty() {
+            return;
+        }
+        // AIGW-163: automatische Läufe zuerst (Fremdschlüssel der Ereignisse).
+        if !batch.auto.is_empty() {
+            let auto: Vec<NewAutoRun> = batch.auto.into_values().collect();
+            if let Err(e) = self.store.upsert_auto_runs(&auto).await {
+                RunMetrics::inc(&self.metrics.sync_errors);
+                tracing::warn!(error = %e, "Läufe: automatische Läufe nicht geschrieben");
+            }
+        }
         if batch.counts.is_empty() && batch.events.is_empty() {
             return;
         }
@@ -1410,6 +1655,216 @@ mod tests {
             profile: aigw_core::config::RunProfile::Strict,
             ..RunsConfig::default()
         })
+    }
+
+    // ---------------------------------------------------------------- AIGW-163
+
+    fn auth_with_key() -> AuthContext {
+        use aigw_core::resource::{ApiKey, ApiKeySpec, ApiKeyState, ApiKeyStatus};
+        AuthContext {
+            key: Some(Arc::new(aigw_core::snapshot::KeyCtx {
+                key: ApiKey {
+                    id: new_id(),
+                    metadata: ObjectMeta::named("k1"),
+                    spec: ApiKeySpec::default(),
+                    status: ApiKeyStatus {
+                        prefix: "x".into(),
+                        state: ApiKeyState::Active,
+                        last_used_at: None,
+                    },
+                },
+                team: None,
+                organization: None,
+                expires_at: None,
+            })),
+            ..AuthContext::default()
+        }
+    }
+
+    async fn service(settings: RunSettings) -> (Arc<RunService>, aigw_store::Store) {
+        let store = aigw_store::Store::connect("sqlite::memory:").await.unwrap();
+        store.migrate().await.unwrap();
+        let signer = RunSigner::new([("k1".to_owned(), [7u8; 32])]);
+        let svc = Arc::new(RunService::new(settings, signer, Arc::new(store.clone())));
+        (svc, store)
+    }
+
+    #[test]
+    fn llm_session_prefers_header_then_metadata_then_user() {
+        let mut h = HeaderMap::new();
+        let mut req = aigw_core::ir::ChatRequest::default();
+        assert_eq!(
+            llm_session(&h, Some(&req), Some("curl/8")),
+            (AutoSessionKind::Client, "curl/8".to_owned())
+        );
+        assert_eq!(
+            llm_session(&h, None, None),
+            (AutoSessionKind::Client, "-".to_owned())
+        );
+        req.user = Some("user_abc_account__session_1".into());
+        assert_eq!(
+            llm_session(&h, Some(&req), None),
+            (
+                AutoSessionKind::Conversation,
+                "user=user_abc_account__session_1".to_owned()
+            )
+        );
+        let mut meta = serde_json::Map::new();
+        meta.insert("conversation_id".into(), serde_json::json!("c-42"));
+        req.metadata = Some(meta);
+        assert_eq!(
+            llm_session(&h, Some(&req), None).1,
+            "conversation_id=c-42"
+        );
+        h.insert("x-session-id", HeaderValue::from_static("s-1"));
+        assert_eq!(llm_session(&h, Some(&req), None).1, "s-1");
+        h.insert("x-aigw-session", HeaderValue::from_static("s-2"));
+        assert_eq!(llm_session(&h, Some(&req), None).1, "s-2");
+        let mut m = HeaderMap::new();
+        assert_eq!(
+            mcp_session(&m, "mcp-session-id", Some("cursor")),
+            (AutoSessionKind::Client, "cursor".to_owned())
+        );
+        m.insert("mcp-session-id", HeaderValue::from_static("abc"));
+        assert_eq!(
+            mcp_session(&m, "mcp-session-id", Some("cursor")),
+            (AutoSessionKind::McpSession, "abc".to_owned())
+        );
+    }
+
+    #[test]
+    fn auto_id_is_deterministic_per_window() {
+        let k = new_id();
+        let h = auto_hash(k, AutoSessionKind::McpSession, "abc");
+        assert_eq!(auto_id(&h, 1_800_000), auto_id(&h, 1_800_000));
+        assert_ne!(auto_id(&h, 1_800_000), auto_id(&h, 3_600_000));
+        assert_ne!(
+            h,
+            auto_hash(k, AutoSessionKind::Conversation, "abc"),
+            "Art gehört zum Hash"
+        );
+        assert_ne!(h, auto_hash(new_id(), AutoSessionKind::McpSession, "abc"));
+        let id = auto_id(&h, 1_800_000);
+        assert_eq!(id.get_version_num(), 7);
+        let (s, _) = id.get_timestamp().unwrap().to_unix();
+        assert_eq!(s, 1_800);
+    }
+
+    #[tokio::test]
+    async fn auto_runs_are_observed_and_written_buffered() {
+        let (svc, store) = service(RunSettings::default()).await;
+        let auth = auth_with_key();
+        let caller = AutoCaller {
+            auth: &auth,
+            client: Some("cursor/1.7"),
+        };
+        // Ohne Key bzw. ohne Kennung: kein Lauf.
+        let anon = AuthContext::default();
+        assert!(
+            svc.auto_run(
+                AutoCaller {
+                    auth: &anon,
+                    client: None
+                },
+                AutoSessionKind::Client,
+                "-"
+            )
+            .is_none()
+        );
+        assert!(svc.auto_run(caller, AutoSessionKind::McpSession, "  ").is_none());
+
+        let a = svc
+            .auto_run(caller, AutoSessionKind::McpSession, "sess-1")
+            .unwrap();
+        assert_eq!(
+            svc.auto_run(caller, AutoSessionKind::McpSession, "sess-1"),
+            Some(a),
+            "gleiche Session → gleicher Lauf"
+        );
+        let b = svc
+            .auto_run(caller, AutoSessionKind::McpSession, "sess-2")
+            .unwrap();
+        assert_ne!(a, b);
+        // Noch nichts geschrieben (kein synchroner DB-Zugriff im Hot Path).
+        assert!(store.get_run(a).await.unwrap().is_none());
+
+        svc.note_tool_call(
+            a,
+            "jira",
+            "get_issue",
+            ToolClass::default(),
+            "0190c0de-2222-7000-8000-000000000001",
+            "ok",
+        );
+        svc.note_llm_call(a);
+        svc.note_denial(
+            Some(a),
+            &RunDenial {
+                run_id: None,
+                api_key_id: auth.api_key_id(),
+                team_id: None,
+                organization_id: None,
+                server: "jira".into(),
+                tool: "delete_issue".into(),
+                decision: "blocked",
+                code: "tool_blocked",
+                rule: "tool-policy:x".into(),
+                source: "untrusted",
+                effect: "write",
+                tainted: false,
+                sensitive: false,
+                request_id: "0190c0de-2222-7000-8000-000000000002".into(),
+            },
+        );
+        svc.flush().await;
+        let row = store.get_run(a).await.unwrap().unwrap();
+        assert_eq!(row.origin, aigw_core::runs::RunOrigin::Auto);
+        assert_eq!(row.session_kind, Some(AutoSessionKind::McpSession));
+        assert_eq!(row.agent.as_deref(), Some("cursor/1.7"));
+        assert_eq!((row.tool_calls, row.llm_calls, row.denied), (1, 1, 1));
+        let kinds: Vec<_> = store
+            .run_events(a, 10)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.kind)
+            .collect();
+        assert_eq!(kinds, vec![RunEventKind::ToolCall, RunEventKind::Denied]);
+        // Die Session-Kennung selbst steht nicht in der Datenbank.
+        assert_ne!(row.session_ref.as_deref(), Some("sess-1"));
+        assert_eq!(row.session_ref.as_deref().map(str::len), Some(16));
+        let m = svc.metrics();
+        assert_eq!(m.auto_started.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
+    async fn auto_runs_off_and_idle_window() {
+        let (svc, _store) = service(RunSettings {
+            auto: false,
+            ..RunSettings::default()
+        })
+        .await;
+        let auth = auth_with_key();
+        let caller = AutoCaller {
+            auth: &auth,
+            client: None,
+        };
+        assert!(svc.auto_run(caller, AutoSessionKind::McpSession, "s").is_none());
+        svc.set_settings(RunSettings {
+            auto: true,
+            auto_idle_secs: 60,
+            ..RunSettings::default()
+        });
+        let a = svc.auto_run(caller, AutoSessionKind::McpSession, "s").unwrap();
+        // Leerlauf überschritten → neuer Lauf.
+        let h = auto_hash(auth.api_key_id().unwrap(), AutoSessionKind::McpSession, "s");
+        svc.auto.get_mut(&h).unwrap().last_ms -= 61_000;
+        let b = svc.auto_run(caller, AutoSessionKind::McpSession, "s").unwrap();
+        assert_ne!(a, b);
+        // Abgleich räumt Leerläufer aus dem Speicher.
+        svc.auto.get_mut(&h).unwrap().last_ms -= 61_000;
+        svc.sync().await;
+        assert!(svc.auto.is_empty());
     }
 
     #[test]

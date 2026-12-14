@@ -61,6 +61,8 @@ pub(crate) struct Pipeline<'a> {
     /// Vorab geprüfter Key (Playground der Admin-UI, AIGW-54): ersetzt die Prüfung des
     /// Headers, alle übrigen Schritte (Freigaben, Limits, Budgets, Plugins) bleiben gleich.
     preset: Option<AuthContext>,
+    /// Anfrage ohne Laufkennung: automatischer Lauf nach dem Lesen des Bodys (AIGW-163).
+    auto_pending: bool,
 }
 
 impl<'a> Pipeline<'a> {
@@ -89,6 +91,7 @@ impl<'a> Pipeline<'a> {
             format: ErrorFormat::OpenAi,
             ingress,
             preset: None,
+            auto_pending: false,
         }
     }
 
@@ -142,9 +145,10 @@ impl<'a> Pipeline<'a> {
                 match runs.verify(headers, &auth) {
                     Ok(Some(run)) => {
                         self.rec.set_run(run.id());
-                        runs.note_llm_call(&run);
+                        runs.note_llm_call(run.id());
                     }
-                    Ok(None) => {}
+                    // AIGW-163: ohne Laufkennung → automatischer Lauf ([`Self::observe_run`]).
+                    Ok(None) => self.auto_pending = true,
                     Err(r) => {
                         crate::trace::fail(&span, r.code());
                         self.rec.set_key(&auth);
@@ -157,6 +161,28 @@ impl<'a> Pipeline<'a> {
         self.rec.set_key(&auth);
         self.auth = Some(auth.clone());
         Ok(auth)
+    }
+
+    /// Automatischer Lauf (AIGW-163) für eine Anfrage ohne Laufkennung: Zuordnung über die
+    /// Gesprächskennung (`req`, Header) bzw. Key + Client. Nur Beobachtung (Request-Log
+    /// `run_id`, Zähler) – keine Entscheidung hängt daran. Höchstens einmal je Anfrage.
+    pub(crate) fn observe_run(&mut self, headers: &HeaderMap, req: Option<&ChatRequest>) {
+        if !std::mem::take(&mut self.auto_pending) {
+            return;
+        }
+        let (Some(runs), Some(auth)) = (&self.st.runs, &self.auth) else {
+            return;
+        };
+        let client = self.st.tools.client(headers);
+        let (kind, value) = crate::runs::llm_session(headers, req, client.as_deref());
+        let caller = crate::runs::AutoCaller {
+            auth,
+            client: client.as_deref(),
+        };
+        if let Some(id) = runs.auto_run(caller, kind, &value) {
+            self.rec.set_run(id);
+            runs.note_llm_call(id);
+        }
     }
 
     /// Body übernehmen (Grenze `limit`; größer → `413`) und ggf. mitschneiden.

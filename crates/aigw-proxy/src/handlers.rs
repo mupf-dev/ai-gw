@@ -360,6 +360,7 @@ async fn chat_inner(
     // Tokenizer der Modellgruppe (F46); `route` prüft die Freigabe verbindlich.
     let group = auth.authorize_model(&req.model)?;
     p.rec.set_request(&req);
+    p.observe_run(headers, Some(&req));
     // Tool-Richtlinien und Tool-Inventar (AIGW-87): nach der Modellfreigabe, vor Limits und
     // Plugin-Kette – entfernte Tools zählen nicht zur Schätzung, Guardrails sehen sie nicht.
     let tool_group = group

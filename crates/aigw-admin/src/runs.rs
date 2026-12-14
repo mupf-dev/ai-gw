@@ -21,7 +21,7 @@
 #![allow(unused_qualifications)]
 
 use aigw_core::resource::{Id, TeamSpec};
-use aigw_core::runs::{RunEvent, RunEventKind, TriggerKind};
+use aigw_core::runs::{AutoSessionKind, RunEvent, RunEventKind, RunOrigin, TriggerKind};
 use aigw_store::AuditEvent;
 use aigw_store::runs::{RunListQuery, RunRevokeTarget, RunRow, RunScope, RunStatusFilter};
 use axum::Json;
@@ -157,6 +157,15 @@ pub struct Run {
     pub last_call_at: Option<String>,
     /// OpenTelemetry-Trace des Laufs (32 Hex-Zeichen = `run_id` ohne Bindestriche, AIGW-139).
     pub trace_id: String,
+    /// Herkunft (AIGW-163): `token` = ausgestellte Laufkennung, `auto` = automatischer,
+    /// beobachteter Lauf ohne Laufkennung (nicht sperrbar, ohne Einfluss auf Entscheidungen).
+    pub origin: RunOrigin,
+    /// Zuordnung eines automatischen Laufs (`mcp-session`, `conversation`, `client`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_kind: Option<AutoSessionKind>,
+    /// Gekürzter Hash der Session-/Gesprächskennung (nie die Kennung selbst).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_ref: Option<String>,
 }
 
 impl Run {
@@ -197,6 +206,9 @@ impl Run {
             denied: r.denied,
             last_call_at: r.last_call_at.map(rfc3339),
             trace_id: aigw_core::runs::run_trace_id_hex(r.id),
+            origin: r.origin,
+            session_kind: r.session_kind,
+            session_ref: r.session_ref,
         }
     }
 }
@@ -318,6 +330,8 @@ pub struct RunQuery {
     pub to: Option<String>,
     /// Nur Läufe mit (`true`) bzw. ohne (`false`) Ablehnungen.
     pub denied: Option<bool>,
+    /// Herkunft: `token` (ausgestellt) bzw. `auto` (automatisch, AIGW-163).
+    pub origin: Option<RunOrigin>,
 }
 
 /// Sperre eines Laufs.
@@ -520,6 +534,7 @@ pub(crate) async fn list_runs(
                 .map(|v| crate::analytics::parse_time("to", v))
                 .transpose()?,
             denied: q.denied,
+            origin: q.origin,
             scopes: scopes(&p),
             before: q.cursor.as_deref().map(decode_cursor).transpose()?,
             limit: limit + 1,
@@ -630,6 +645,13 @@ pub(crate) async fn revoke_run(
     body: Option<Json<RevokeRun>>,
 ) -> ApiResult {
     let row = load(&st, &p, &id, Permission::Write).await?;
+    // AIGW-163: Automatische Läufe tragen keine Laufkennung – eine Sperre hätte keine Wirkung.
+    if row.origin == RunOrigin::Auto {
+        return Err(Problem::conflict(
+            "Automatische Läufe sind nicht sperrbar (keine Laufkennung); Key sperren oder \
+             Tool-Richtlinie setzen",
+        ));
+    }
     let req = body.map(|Json(b)| b).unwrap_or_default();
     check_reason(req.reason.as_deref())?;
     let now = now_ms();

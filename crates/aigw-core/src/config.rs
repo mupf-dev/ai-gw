@@ -131,6 +131,25 @@ pub struct RunsConfig {
     /// Gültigkeit eines Freigabeantrags in Sekunden (AIGW-132; Standard 24 h, höchstens 7
     /// Tage; nie länger als der Lauf). Bis dahin muss entschieden und ausgeführt sein.
     pub approval_ttl_secs: u64,
+    /// Automatische (beobachtete) Läufe ohne Laufkennung (AIGW-163): `session` (Standard)
+    /// ordnet Aufrufe ohne `x-aigw-run` einem Lauf je MCP-Session, Gesprächskennung bzw.
+    /// Key + Client zu; `off` schaltet das ab. Auto-Läufe sind reine Beobachtung – sie
+    /// erfüllen `require_run` nicht und ändern keine Entscheidung.
+    pub auto: RunAutoMode,
+    /// Leerlauf, nach dem ein automatischer Lauf endet und der nächste Aufruf einen neuen
+    /// beginnt (Sekunden; 60 s bis 24 h, Standard 30 min).
+    pub auto_idle_secs: u64,
+}
+
+/// Automatische Läufe (`runs.auto`, AIGW-163).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RunAutoMode {
+    /// Je Session ein beobachteter Lauf (Standard).
+    #[default]
+    Session,
+    /// Keine automatischen Läufe.
+    Off,
 }
 
 impl Default for RunsConfig {
@@ -145,6 +164,8 @@ impl Default for RunsConfig {
             require_run: None,
             rules: RunRulesConfig::default(),
             approval_ttl_secs: 24 * 3600,
+            auto: RunAutoMode::Session,
+            auto_idle_secs: 30 * 60,
         }
     }
 }
@@ -163,6 +184,9 @@ impl RunsConfig {
         }
         if !(60..=7 * 24 * 3600).contains(&self.approval_ttl_secs) {
             return Err("runs.approval_ttl_secs: 60 Sekunden bis 7 Tage".into());
+        }
+        if !(60..=24 * 3600).contains(&self.auto_idle_secs) {
+            return Err("runs.auto_idle_secs: 60 Sekunden bis 24 Stunden".into());
         }
         Ok(())
     }

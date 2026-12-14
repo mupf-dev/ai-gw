@@ -46,6 +46,9 @@ pub const OVERRIDABLE: &[&str] = &[
     "runs.sync_interval_ms",
     "runs.require_run",
     "runs.rules.sensitive_egress",
+    // AIGW-163: automatische (beobachtete) Läufe.
+    "runs.auto",
+    "runs.auto_idle_secs",
     "mcp.builtin.approval_status.max_waiters",
     "mcp.builtin.approval_status.max_waiters_per_key",
     "mcp.builtin.approval_status.poll_interval_ms",
@@ -114,6 +117,7 @@ const SHOW: &[&str] = &[
     "observe.payload",
     "observe.otlp.service_name",
     "runs.profile",
+    "runs.auto",
     "egress.listen",
     "egress.allow",
     "egress.deny",

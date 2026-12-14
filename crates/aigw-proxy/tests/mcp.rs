@@ -1647,6 +1647,96 @@ fn now_ms() -> i64 {
     i64::try_from(time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000).unwrap()
 }
 
+/// AIGW-163: Ohne Laufkennung landet jeder `tools/call` einer MCP-Session in einem automatischen
+/// Lauf (je Session einer; Zähler, Ereignisse inkl. Ablehnung, Request-Log mit `run_id`) –
+/// Entscheidungen bleiben unverändert (`requireRun` gilt weiter als nicht erfüllt), der
+/// Ablehnungs-Webhook trägt keine Lauf-ID. Mit Laufkennung entsteht kein Auto-Lauf.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_runs_per_mcp_session() {
+    use aigw_core::runs::{AutoSessionKind, RunEventKind, RunOrigin};
+    let (env, runs, store, denials) = run_env(aigw_core::config::RunProfile::Compat).await;
+    let mut a = McpClient::new(&env, "/mcp", Some(KEY_A));
+    a.initialize().await;
+    for t in ["gh__echo", "gh__fail"] {
+        let r = a.call("tools/call", tool_call(t)).await;
+        assert!(r.get("result").is_some(), "{t}: {r}");
+    }
+    let mut b = McpClient::new(&env, "/mcp", Some(KEY_A));
+    b.initialize().await;
+    let r = b.call("tools/call", tool_call("gh__echo")).await;
+    assert!(r.get("result").is_some(), "{r}");
+    // requireRun: weiterhin abgelehnt – die Ablehnung steht im Auto-Lauf der Session.
+    let mut snap = (*env.snapshot.load()).clone();
+    let mut g = (*snap.mcp_grants[0]).clone();
+    g.spec.require_run = true;
+    snap.mcp_grants[0] = Arc::new(g);
+    snap.version += 1;
+    env.snapshot.store(snap);
+    let r = b.call("tools/call", tool_call("gh__echo")).await;
+    assert_eq!(r["error"]["data"]["code"], "run_required", "{r}");
+    {
+        let d = denials.lock().unwrap();
+        assert_eq!(d.len(), 1);
+        assert!(d[0]["runId"].is_null(), "Webhook nur mit ausgestellten Läufen: {}", d[0]);
+    }
+    runs.sync().await;
+
+    let list = store
+        .list_runs(&aigw_store::runs::RunListQuery {
+            origin: Some(RunOrigin::Auto),
+            limit: 10,
+            now_ms: now_ms(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(list.len(), 2, "je MCP-Session ein Lauf");
+    for r in &list {
+        assert_eq!(r.session_kind, Some(AutoSessionKind::McpSession));
+        assert_eq!(r.api_key_name, "key-a");
+    }
+    let ra = list.iter().find(|r| r.tool_calls == 2).expect("Lauf der Session a");
+    let rb = list.iter().find(|r| r.id != ra.id).unwrap();
+    assert_eq!((rb.tool_calls, rb.denied), (1, 1));
+    let kinds: Vec<_> = store
+        .run_events(rb.id, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|e| e.kind)
+        .collect();
+    assert_eq!(kinds, vec![RunEventKind::ToolCall, RunEventKind::Denied]);
+    // Request-Log: tools/call mit run_id des Auto-Laufs.
+    let recs = env.records.0.lock().unwrap().clone();
+    assert_eq!(
+        recs.iter().filter(|r| r.run_id == Some(ra.id)).count(),
+        2,
+        "beide tools/call der Session a im Lauf"
+    );
+
+    // Mit Laufkennung: kein weiterer Auto-Lauf.
+    let (st, issued) = post_json(&env, "/v1/runs", KEY_A, None, json!({})).await;
+    assert_eq!(st, StatusCode::CREATED);
+    a.run = Some(issued["token"].as_str().unwrap().to_owned());
+    let r = a.call("tools/call", tool_call("gh__echo")).await;
+    assert!(r.get("result").is_some(), "{r}");
+    runs.sync().await;
+    let all = store
+        .list_runs(&aigw_store::runs::RunListQuery {
+            limit: 10,
+            now_ms: now_ms(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(all.len(), 3);
+    assert_eq!(
+        all.iter().filter(|r| r.origin == RunOrigin::Auto).count(),
+        2
+    );
+}
+
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn approval_bound_to_argument_hash_executes_once() {
     let (env, runs, store, _denials, events) =

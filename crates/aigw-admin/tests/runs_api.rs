@@ -675,3 +675,101 @@ async fn admin_issues_run_token() {
         .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
+
+/// AIGW-163: automatische Läufe in der Admin-API – Herkunft und Session-Zuordnung in Liste und
+/// Detail, Filter `origin`, Sperren nicht möglich (`409`), Not-Aus lässt sie aus.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn auto_runs_listed_and_not_revocable() {
+    use aigw_core::runs::{AutoSessionKind, NewAutoRun, RunStore};
+    let store = Store::connect("sqlite::memory:").await.unwrap();
+    let env = start(store.clone()).await;
+    for (path, body) in [
+        (
+            "/organizations",
+            json!({"metadata": {"name": "o"}, "spec": {}}),
+        ),
+        (
+            "/api-keys",
+            json!({"metadata": {"name": "k1"}, "spec": {"organization": "o"}}),
+        ),
+    ] {
+        let (s, v) = env.call(Method::POST, path, Some(body)).await;
+        assert_eq!(s, StatusCode::CREATED, "{path}: {v}");
+    }
+    let (_, key) = env.call(Method::GET, "/api-keys/k1", None).await;
+    let key_id: aigw_core::resource::Id = key["id"].as_str().unwrap().parse().unwrap();
+    let now = now_s() * 1000;
+    let auto = NewAutoRun {
+        id: new_id(),
+        api_key_id: key_id,
+        api_key_name: "k1".into(),
+        team_id: None,
+        team_name: None,
+        organization_id: None,
+        organization_name: Some("o".into()),
+        client: Some("cursor/1.7".into()),
+        session_kind: AutoSessionKind::McpSession,
+        session_ref: "9f3a1c07d2e84b16".into(),
+        started_ms: now,
+        expires_ms: now + 1_800_000,
+        workload: None,
+    };
+    RunStore::upsert_auto_runs(&store, std::slice::from_ref(&auto))
+        .await
+        .unwrap();
+    let tok = NewRun {
+        claims: RunClaims {
+            run_id: new_id(),
+            api_key_id: key_id,
+            team_id: None,
+            subject: None,
+            agent: Some("claude-code".into()),
+            trigger_kind: TriggerKind::Manual,
+            trigger_ref: None,
+            trusted: true,
+            issued_at: now_s(),
+            expires_at: now_s() + 3600,
+        },
+        api_key_name: "k1".into(),
+        team_name: None,
+        organization_id: None,
+        organization_name: Some("o".into()),
+        workload: None,
+    };
+    store.create_run(&tok).await.unwrap();
+
+    let (s, v) = env.call(Method::GET, "/runs?origin=auto", None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["origin"], "auto");
+    assert_eq!(items[0]["sessionKind"], "mcp-session");
+    assert_eq!(items[0]["sessionRef"], "9f3a1c07d2e84b16");
+    assert_eq!(items[0]["agent"], "cursor/1.7");
+    assert_eq!(items[0]["status"], "active");
+    let (_, v) = env.call(Method::GET, "/runs?origin=token", None).await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 1);
+    assert_eq!(v["items"][0]["origin"], "token");
+    assert!(v["items"][0].get("sessionKind").is_none());
+    let (s, v) = env.call(Method::GET, "/runs?origin=quatsch", None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+
+    let (s, v) = env
+        .call(Method::GET, &format!("/runs/{}", auto.id), None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["origin"], "auto");
+    let (s, v) = env
+        .call(
+            Method::POST,
+            &format!("/runs/{}/revoke", auto.id),
+            Some(json!({})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let (s, v) = env
+        .call(Method::POST, "/runs:revoke-all", Some(json!({"apiKey": "k1"})))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["revoked"], 1, "nur der ausgestellte Lauf: {v}");
+}

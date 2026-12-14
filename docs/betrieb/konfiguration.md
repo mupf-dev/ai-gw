@@ -65,7 +65,7 @@ Datenbank, Migration 0021):
 
 | Abschnitt | Felder |
 |---|---|
-| `runs` | `enabled`, `default_ttl_secs`, `max_ttl_secs`, `sync_interval_ms`, `require_run`, `rules.sensitive_egress` |
+| `runs` | `enabled`, `default_ttl_secs`, `max_ttl_secs`, `sync_interval_ms`, `require_run`, `rules.sensitive_egress`, `auto`, `auto_idle_secs` |
 | `mcp.builtin.approval_status` | `max_waiters`, `max_waiters_per_key`, `poll_interval_ms` |
 | `mcp` (AIGW-160) | `max_sessions_per_user` |
 | `mcp.upstream` (AIGW-160) | `max_identity_connections`, `max_identity_connections_per_server`, `identity_idle_secs` |
@@ -844,6 +844,8 @@ Abschnitt `runs:` (Beispiel in `config/aigw.example.yaml`, Konzept
 | `profile` | `compat` | `strict`: eingebaute Regeln, Laufkennung Pflicht, Tool-Richtlinien auch auf `/mcp` |
 | `require_run` | nach Profil | `tools/call` nur mit Laufkennung |
 | `rules.tainted_write` / `rules.sensitive_egress` | nach Profil | eingebaute Regeln einzeln |
+| `auto` | `session` | Automatische, beobachtete Läufe für Aufrufe ohne Laufkennung (AIGW-163): je MCP-Session, Gesprächskennung bzw. Key + Client; `off` schaltet ab. Erfüllen `require_run` nicht, nicht sperrbar |
+| `auto_idle_secs` | `1800` | Leerlauf bis zum Ende eines automatischen Laufs (60 s – 24 h) |
 | `approval_ttl_secs` | `86400` | Gültigkeit eines Freigabeantrags (AIGW-132; 60 s – 7 Tage, höchstens bis zum Ablauf des Laufs) |
 
 Die Laufkennung wird mit einem aus dem Master-Key abgeleiteten Schlüssel signiert – alle

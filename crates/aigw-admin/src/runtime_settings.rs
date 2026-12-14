@@ -175,6 +175,8 @@ const RESTART_ONLY: &[&str] = &[
     "runs.sync_interval_ms",
     "runs.require_run",
     "runs.rules.sensitive_egress",
+    "runs.auto",
+    "runs.auto_idle_secs",
     "mcp.builtin.web_fetch.allow_private_targets",
     "mcp.builtin.approval_status.max_waiters",
     "mcp.builtin.approval_status.max_waiters_per_key",

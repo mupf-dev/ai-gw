@@ -4,9 +4,11 @@
   // Läufe (AIGW-136/139): Agentenläufe mit Laufkennung – Suche nach Auslöser-Bezug (z. B. „alle Läufe zu Story X“,
   // Präfix mit *), Agent, Subjekt, Key; Filter Zustand, Flags, Zeitraum; Team/Organisation aus dem Kontext.
   // Flags als Badges, Sperren je Lauf und Not-Aus je Key/Team (mit Bestätigung). Detail mit Zeitleiste: /runs/{id}.
+  // AIGW-163: automatische (beobachtete) Läufe je Session gekennzeichnet und filterbar; die Liste aktualisiert sich live.
   import { untrack } from 'svelte';
   import { apiKeys, type ApiKey } from '../lib/api/resources';
-  import { issueRun, revokeAllRuns, revokeRun, runs, runStatus, type Run, type RunQuery } from '../lib/api/runs';
+  import { issueRun, revokeAllRuns, revokeRun, runOriginText, runs, runStatus, type Run, type RunQuery } from '../lib/api/runs';
+  import { autoRefresh } from '../lib/admin/autoRefresh';
   import AsyncState from '../lib/admin/AsyncState.svelte';
   import ConfirmDialog from '../lib/admin/ConfirmDialog.svelte';
   import { formErrorOf } from '../lib/admin/errors.svelte';
@@ -36,6 +38,7 @@
     status: p.get('status') ?? '',
     flag: p.get('flag') ?? '',
     period: p.get('period') ?? '',
+    origin: p.get('origin') ?? '',
     ...(Object.fromEntries(TEXT.map((k) => [k, p.get(k) ?? ''])) as Record<TextField, string>),
   });
   let field = $state<TextField>(TEXT.find((k) => p.get(k)) ?? 'triggerRef');
@@ -49,6 +52,7 @@
     denied: f.flag === 'denied' ? true : undefined,
     from: PERIOD_H[f.period] ? new Date(Date.now() - PERIOD_H[f.period] * 3_600_000).toISOString() : undefined,
     team: ctx.teamId || undefined,
+    origin: (f.origin || undefined) as RunQuery['origin'],
     ...Object.fromEntries(TEXT.map((k) => [k, f[k].trim() || undefined])),
   });
   const list = new Paged<Run>((_q, limit, cursor) => runs(query(), limit, cursor), () => ({}), { pageSize: 50 });
@@ -66,11 +70,15 @@
       void list.first();
     });
   });
+  // Live: erste Seite alle 5 s neu laden (nur bei sichtbarem Tab, nicht während eines Ladevorgangs).
+  let live = $state(true);
+  $effect(() => autoRefresh(() => list.reload(), undefined, () => live && list.index === 0 && !list.loading));
+
   function applyText() {
     for (const k of TEXT) f[k] = k === field ? text : '';
   }
   function reset() {
-    f = { status: '', flag: '', period: '', ...(Object.fromEntries(TEXT.map((k) => [k, ''])) as Record<TextField, string>) };
+    f = { status: '', flag: '', period: '', origin: '', ...(Object.fromEntries(TEXT.map((k) => [k, ''])) as Record<TextField, string>) };
     text = '';
   }
 
@@ -197,10 +205,10 @@
   }
 
   const columns: Column<Run>[] = [
-    { id: 'time', label: 'Ausgestellt', cell: timeCell },
+    { id: 'time', label: 'Beginn', cell: timeCell },
     { id: 'status', label: 'Zustand', cell: statusCell },
     { id: 'agent', label: 'Agent / Subjekt', cell: agentCell, from: 'md' },
-    { id: 'trigger', label: 'Auslöser', cell: triggerCell },
+    { id: 'trigger', label: 'Auslöser / Session', cell: triggerCell },
     { id: 'key', label: 'Key / Team', cell: keyCell, from: 'lg' },
     { id: 'calls', label: 'Aufrufe', cell: callsCell, align: 'right', from: 'sm' },
     { id: 'actions', label: 'Aktionen', cell: actionsCell, align: 'right' },
@@ -216,6 +224,7 @@
   {@const st = runStatus(r)}
   <span class="flex flex-wrap items-center gap-1" data-testid="run-flags">
     <Badge tone={st.tone} dot>{st.label}</Badge>
+    {#if r.origin === 'auto'}<Badge tone="info" icon="eye">auto</Badge>{/if}
     {#if r.tainted}<Badge tone="warning" icon="alert">tainted</Badge>{/if}
     {#if r.sensitive}<Badge tone="warning" icon="lock">sensitive</Badge>{/if}
     {#if r.denied > 0}<Badge tone="danger" icon="ban">{num(r.denied)} abgelehnt</Badge>{/if}
@@ -226,8 +235,9 @@
   <span class="block text-xs text-fg-muted">{r.subject ?? ''}</span>
 {/snippet}
 {#snippet triggerCell(r: Run)}
-  <span class="block font-mono text-sm">{r.trigger.ref ?? '–'}</span>
-  <span class="block text-xs text-fg-muted">{r.trigger.kind}{r.trigger.trusted ? '' : ' · nicht vertrauenswürdig'}</span>
+  {@const o = runOriginText(r)}
+  <span class={['block text-sm', r.origin !== 'auto' && 'font-mono']}>{o.title}</span>
+  <span class="block text-xs text-fg-muted">{o.sub}</span>
 {/snippet}
 {#snippet keyCell(r: Run)}
   <span class="block font-mono text-sm text-fg-muted">{r.apiKey}</span>
@@ -235,13 +245,14 @@
 {/snippet}
 {#snippet callsCell(r: Run)}<span class="num text-sm" title="LLM-Anfragen / Tool-Aufrufe">{num(r.llmCalls)} / {num(r.toolCalls)}</span>{/snippet}
 {#snippet actionsCell(r: Run)}
-  {#if r.status === 'active' && writable(r)}
+  {#if r.status === 'active' && r.origin !== 'auto' && writable(r)}
     <Button size="sm" variant="ghost" icon="ban" onclick={() => askRevoke(r)} data-testid="run-revoke">Sperren</Button>
   {/if}
 {/snippet}
 
-<PageHeader title="Läufe" description="Agentenläufe mit Laufkennung – Zustand, Flags, Aufrufe. Ein Lauf ist über seine Zeitleiste lückenlos nachvollziehbar; Team aus dem Kontext oben.">
+<PageHeader title="Läufe" description="Agentenläufe – mit Laufkennung oder automatisch je Session (runs.auto). Zustand, Flags, Aufrufe; jeder Lauf ist über seine Zeitleiste lückenlos nachvollziehbar. Team aus dem Kontext oben.">
   {#snippet actions()}
+    <Button variant={live ? 'secondary' : 'ghost'} icon={live ? 'activity' : 'clock'} aria-pressed={live} onclick={() => (live = !live)} data-testid="runs-live">{live ? 'Live' : 'Pausiert'}</Button>
     <Button icon="refresh" onclick={() => list.first()} loading={list.loading}>Aktualisieren</Button>
     {#if canWriteSomething()}
       <Button variant="primary" icon="plus" onclick={openIssue} data-testid="runs-issue">Laufkennung ausstellen</Button>
@@ -256,6 +267,9 @@
       <Select size="sm" label="Zustand" bind:value={f.status} items={[{ value: '', label: 'Alle Zustände' }, { value: 'active', label: 'aktiv' }, { value: 'revoked', label: 'gesperrt' }, { value: 'expired', label: 'abgelaufen' }]} />
     </div>
     <div class="w-40">
+      <Select size="sm" label="Herkunft" bind:value={f.origin} items={[{ value: '', label: 'Alle Läufe' }, { value: 'token', label: 'mit Laufkennung' }, { value: 'auto', label: 'automatisch (Session)' }]} />
+    </div>
+    <div class="w-40">
       <Select size="sm" label="Flags" bind:value={f.flag} items={[{ value: '', label: 'Flags: alle' }, { value: 'tainted', label: 'tainted' }, { value: 'sensitive', label: 'sensitive' }, { value: 'denied', label: 'mit Ablehnungen' }]} />
     </div>
     <div class="w-36">
@@ -268,7 +282,7 @@
   <AsyncState loader={list}>
     {#snippet children(rows)}
       <DataTable {rows} {columns} server={list} filtered={Object.values(f).some(Boolean)} key={(r) => r.id} caption="Läufe" dense testid="runs-table" onrowclick={(r) => navigate(`/runs/${r.id}`)} resetFilters={reset}>
-        {#snippet empty()}<EmptyState icon="activity" title="Noch keine Läufe" text="Agenten holen sich mit POST /v1/runs (oder aigw run-token) eine Laufkennung und senden sie als Header x-aigw-run – dann erscheinen ihre Läufe hier." />{/snippet}
+        {#snippet empty()}<EmptyState icon="activity" title="Noch keine Läufe" text="Sobald Anwendungen über das Gateway Modelle oder MCP-Tools aufrufen, erscheint je Session automatisch ein Lauf (runs.auto). Agenten mit eigener Laufkennung (POST /v1/runs, Header x-aigw-run) sind zusätzlich sperrbar." />{/snippet}
       </DataTable>
     {/snippet}
   </AsyncState>

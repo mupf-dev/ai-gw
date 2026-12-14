@@ -397,7 +397,9 @@ impl ToolInventory {
         }
     }
 
-    fn client(&self, headers: &HeaderMap) -> Option<Box<str>> {
+    /// Client einer Anfrage (`tools.client_headers`, sonst `user-agent`; gekürzt) – auch für
+    /// automatische Läufe (AIGW-163).
+    pub(crate) fn client(&self, headers: &HeaderMap) -> Option<Box<str>> {
         let v = self
             .client_headers
             .iter()

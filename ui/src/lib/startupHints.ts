@@ -14,6 +14,9 @@ export const STARTUP_HINTS: Record<string, string> = {
   'observe.otlp.metrics.enabled': 'GenAI- und MCP-Metriken nach OpenTelemetry Semantic Conventions an {endpoint}/v1/metrics; Prometheus /metrics bleibt unabhängig.',
   'observe.otlp.metrics.interval_ms': 'Export-Intervall der OTLP-Metriken (1000–3600000 ms).',
   'observe.otlp.metrics.max_series': 'Höchstzahl Attributkombinationen je Metrik (1–100000); darüber zählt eine Sammelreihe.',
+  'runs.auto':
+    'session: Aufrufe ohne Laufkennung (x-aigw-run) landen automatisch in einem beobachteten Lauf je MCP-Session, Gesprächskennung bzw. Key + Client – sichtbar unter „Läufe“. Nur Beobachtung: erfüllt require_run nicht. off: nur ausdrücklich ausgestellte Läufe.',
+  'runs.auto_idle_secs': 'Leerlauf, nach dem ein automatischer Lauf endet (60–86400 s); der nächste Aufruf beginnt einen neuen.',
 };
 
 /** Hinweis zu einem Startwert (`undefined` = keiner). */

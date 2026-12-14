@@ -200,6 +200,9 @@ struct Caller {
     view: View,
     /// Geprüfte Laufkennung (`x-aigw-run`, AIGW-129).
     run: Option<Arc<RunCtx>>,
+    /// Lauf für Ereignisse und Request-Log: der ausgestellte Lauf bzw. – ohne Laufkennung –
+    /// der automatische Lauf der MCP-Session (AIGW-163, erst bei `tools/call` ermittelt).
+    observed: Option<aigw_core::resource::Id>,
 }
 
 fn authenticate(
@@ -283,6 +286,7 @@ fn authenticate(
             access,
             scope,
         },
+        observed: run.as_ref().map(|r| r.id()),
         run,
     })
 }
@@ -730,7 +734,7 @@ fn note_auth_required(
     auth: Option<&aigw_mcp::AuthChoice>,
     request_id: &str,
 ) {
-    let (Some(runs), Some(run)) = (&st.proxy.runs, &caller.run) else {
+    let (Some(runs), Some(run)) = (&st.proxy.runs, caller.observed) else {
         return;
     };
     let mut data = json!({"code": err.kind().unwrap_or("auth_required")});
@@ -847,6 +851,22 @@ async fn tool_call(
     id: RequestId,
     params: Value,
 ) -> Response {
+    // AIGW-163: ohne Laufkennung → automatischer Lauf der MCP-Session (nur Beobachtung).
+    let mut caller = caller;
+    if caller.run.is_none()
+        && let Some(runs) = &st.proxy.runs
+    {
+        let client = st.proxy.tools.client(headers);
+        let (kind, value) = crate::runs::mcp_session(headers, SESSION_HEADER, client.as_deref());
+        caller.observed = runs.auto_run(
+            crate::runs::AutoCaller {
+                auth: &caller.auth,
+                client: client.as_deref(),
+            },
+            kind,
+            &value,
+        );
+    }
     let mut rec = Recorder::new(
         Arc::clone(&st.proxy.observer),
         rid.0.clone(),
@@ -862,8 +882,8 @@ async fn tool_call(
     rec.set_span(span.clone());
     rec.set_key(&caller.auth);
     rec.set_rpc_id(&id);
-    if let Some(r) = &caller.run {
-        rec.set_run(r.id());
+    if let Some(r) = caller.observed {
+        rec.set_run(r);
     }
     rec.set_request_payload(headers, &body);
     drop(body);
@@ -1215,6 +1235,8 @@ impl GateReply {
 struct Gate {
     runs: Arc<RunService>,
     run: Option<Arc<RunCtx>>,
+    /// Lauf für Ereignisse (ausgestellt oder automatisch, AIGW-163).
+    observed: Option<aigw_core::resource::Id>,
     class: aigw_core::runs::ToolClass,
     /// Lauf ist `sensitive` (für eingebaute Werkzeuge, `CallCtx`).
     sensitive: bool,
@@ -1224,7 +1246,7 @@ struct Gate {
 
 impl Gate {
     fn after(&self, server: &str, tool: &str, request_id: &str, outcome: &str) {
-        if let Some(run) = &self.run {
+        if let Some(run) = self.observed {
             self.runs
                 .note_tool_call(run, server, tool, self.class, request_id, outcome);
         }
@@ -1411,7 +1433,7 @@ async fn run_gate(
             ToolDecision::Allow => ("", String::new()),
         };
         runs.note_denial(
-            run.as_deref(),
+            caller.observed,
             &RunDenial {
                 run_id: run.as_ref().map(|r| r.id()),
                 api_key_id: caller.auth.api_key_id(),
@@ -1454,6 +1476,7 @@ async fn run_gate(
     }
     Ok(Gate {
         runs: Arc::clone(runs),
+        observed: caller.observed,
         run,
         class,
         sensitive: facts.sensitive,

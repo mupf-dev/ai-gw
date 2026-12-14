@@ -2434,6 +2434,11 @@ export interface components {
             kind: components["schemas"]["AuthKind"];
         };
         /**
+         * @description Woran ein automatischer Lauf hängt (AIGW-163).
+         * @enum {string}
+         */
+        AutoSessionKind: "mcp-session" | "conversation" | "client";
+        /**
          * @description Bereitstellungsart eines Azure-Deployments (bestimmt die Meter).
          * @enum {string}
          */
@@ -5279,6 +5284,11 @@ export interface components {
             llmCalls: number;
             /** @description Organisation. */
             organization?: string | null;
+            /**
+             * @description Herkunft (AIGW-163): `token` = ausgestellte Laufkennung, `auto` = automatischer,
+             *     beobachteter Lauf ohne Laufkennung (nicht sperrbar, ohne Einfluss auf Entscheidungen).
+             */
+            origin: components["schemas"]["RunOrigin"];
             /** @description Grund der Sperre. */
             revokeReason?: string | null;
             /** @description Gesperrt. */
@@ -5289,6 +5299,9 @@ export interface components {
             sensitive: boolean;
             /** @description Seit. */
             sensitiveAt?: string | null;
+            sessionKind?: components["schemas"]["AutoSessionKind"] | null;
+            /** @description Gekürzter Hash der Session-/Gesprächskennung (nie die Kennung selbst). */
+            sessionRef?: string | null;
             /** @description Zustand. */
             status: components["schemas"]["RunStatus"];
             /** @description Mensch, in dessen Auftrag. */
@@ -5365,6 +5378,11 @@ export interface components {
             /** @description Fortsetzung. */
             nextCursor?: string | null;
         };
+        /**
+         * @description Herkunft eines Laufs (AIGW-163).
+         * @enum {string}
+         */
+        RunOrigin: "token" | "auto";
         /**
          * @description Zustand eines Laufs.
          * @enum {string}
@@ -14065,6 +14083,8 @@ export interface operations {
                 to?: string;
                 /** @description Nur Läufe mit (`true`) bzw. ohne (`false`) Ablehnungen. */
                 denied?: boolean;
+                /** @description Herkunft: `token` (ausgestellt) bzw. `auto` (automatisch, AIGW-163). */
+                origin?: components["schemas"]["RunOrigin"];
             };
             header?: never;
             path?: never;

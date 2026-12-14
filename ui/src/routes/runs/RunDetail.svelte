@@ -7,7 +7,8 @@
   // Art, Filter, Sprung in den Log-Explorer, Taint-Quellen hervorgehoben, Export JSON/NDJSON (auditiert).
   import { Tabs } from 'bits-ui';
   import { amount } from '../../lib/api/observe';
-  import { kindStyle, revokeRun, run as loadRun, runStatus, runTrace, runTraceExport, TRACE_FILTERS, type RunDetail, type RunTraceEntry } from '../../lib/api/runs';
+  import { kindStyle, revokeRun, run as loadRun, runOriginText, runStatus, runTrace, runTraceExport, SESSION_KIND_LABEL, TRACE_FILTERS, type RunDetail, type RunTraceEntry } from '../../lib/api/runs';
+  import { autoRefresh } from '../../lib/admin/autoRefresh';
   import AsyncState from '../../lib/admin/AsyncState.svelte';
   import ConfirmDialog from '../../lib/admin/ConfirmDialog.svelte';
   import DetailLayout from '../../lib/admin/DetailLayout.svelte';
@@ -55,6 +56,17 @@
     void filter;
     void load();
   });
+  // AIGW-163: aktiver Lauf → Zeitleiste und Zähler live (nur solange alle Einträge geladen sind).
+  $effect(() =>
+    autoRefresh(
+      () => {
+        void detail.reload();
+        void load();
+      },
+      undefined,
+      () => detail.data?.status === 'active' && next === null && !loading,
+    ),
+  );
   const trace = {
     get data() {
       return error ? null : items;
@@ -159,7 +171,7 @@
       back="/runs"
       backLabel="Alle Läufe"
       title={d.agent ?? d.id}
-      subtitle="{d.trigger.kind}{d.trigger.ref ? ` ${d.trigger.ref}` : ''} · Key {d.apiKey}{d.team ? ` · Team ${d.team}` : ''} · ausgestellt {dateTime(Date.parse(d.createdAt))}"
+      subtitle="{d.origin === 'auto' ? `automatisch · ${runOriginText(d).title}` : `${d.trigger.kind}${d.trigger.ref ? ` ${d.trigger.ref}` : ''}`} · Key {d.apiKey}{d.team ? ` · Team ${d.team}` : ''} · {d.origin === 'auto' ? 'Beginn' : 'ausgestellt'} {dateTime(Date.parse(d.createdAt))}"
       tabs={[
         { value: 'timeline', label: 'Zeitleiste' },
         { value: 'overview', label: 'Übersicht' },
@@ -168,6 +180,7 @@
     >
       {#snippet badge()}
         <Badge tone={st.tone} dot>{st.label}</Badge>
+        {#if d.origin === 'auto'}<Badge tone="info" icon="eye">auto</Badge>{/if}
         {#if d.tainted}<Badge tone="warning" icon="alert">tainted</Badge>{/if}
         {#if d.sensitive}<Badge tone="warning" icon="lock">sensitive</Badge>{/if}
         {#if d.denied > 0}<Badge tone="danger" icon="ban">{num(d.denied)} abgelehnt</Badge>{/if}
@@ -175,7 +188,7 @@
       {#snippet actions()}
         <Button size="sm" icon="download" loading={exporting} onclick={() => exportTrace('ndjson')} data-testid="run-export">Export NDJSON</Button>
         <Button size="sm" variant="ghost" icon="download" disabled={exporting} onclick={() => exportTrace('json')} data-testid="run-export-json">JSON</Button>
-        {#if d.status === 'active' && canWriteKey(d.team, d.organization)}
+        {#if d.status === 'active' && d.origin !== 'auto' && canWriteKey(d.team, d.organization)}
           <Button size="sm" variant="danger" icon="ban" onclick={() => ((reason = ''), (revokeOpen = true))} data-testid="run-detail-revoke">Sperren</Button>
         {/if}
       {/snippet}
@@ -260,11 +273,19 @@
               <dd class="font-mono">{d.agent ?? '–'}</dd>
               <dt class="text-fg-muted">Subjekt</dt>
               <dd>{d.subject ?? '–'}</dd>
-              <dt class="text-fg-muted">Auslöser</dt>
-              <dd>{d.trigger.kind}{d.trigger.ref ? ` · ${d.trigger.ref}` : ''} · {d.trigger.trusted ? 'vertrauenswürdig' : 'nicht vertrauenswürdig'}</dd>
+              {#if d.origin === 'auto'}
+                <dt class="text-fg-muted">Herkunft</dt>
+                <dd data-testid="run-origin-info">
+                  automatisch je {d.sessionKind ? SESSION_KIND_LABEL[d.sessionKind] : 'Session'}{d.sessionRef ? ` · #${d.sessionRef}` : ''}
+                  <span class="block text-xs text-fg-muted">Ohne Laufkennung – nur Beobachtung, nicht sperrbar. Endet nach Leerlauf (runs.auto_idle_secs).</span>
+                </dd>
+              {:else}
+                <dt class="text-fg-muted">Auslöser</dt>
+                <dd>{d.trigger.kind}{d.trigger.ref ? ` · ${d.trigger.ref}` : ''} · {d.trigger.trusted ? 'vertrauenswürdig' : 'nicht vertrauenswürdig'}</dd>
+              {/if}
               <dt class="text-fg-muted">Key / Team</dt>
               <dd class="font-mono">{d.apiKey}{d.team ? ` · ${d.team}` : ''}{d.organization ? ` · ${d.organization}` : ''}</dd>
-              <dt class="text-fg-muted">Gültig bis</dt>
+              <dt class="text-fg-muted">{d.origin === 'auto' ? 'Endet ohne Aufruf' : 'Gültig bis'}</dt>
               <dd>{dateTime(Date.parse(d.expiresAt))}</dd>
               {#if d.revokedAt}
                 <dt class="text-fg-muted">Gesperrt</dt>

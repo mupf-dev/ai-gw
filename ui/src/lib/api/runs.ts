@@ -11,6 +11,8 @@ export type RunDetail = Schemas['RunDetail'];
 export type RunTrace = Schemas['RunTrace'];
 export type RunTraceEntry = Schemas['RunTraceEntry'];
 export type RunStatus = Schemas['RunStatus'];
+export type RunOrigin = Schemas['RunOrigin'];
+export type AutoSessionKind = Schemas['AutoSessionKind'];
 
 export interface RunQuery {
   apiKey?: string;
@@ -24,6 +26,23 @@ export interface RunQuery {
   subject?: string;
   from?: string;
   to?: string;
+  /** Herkunft: ausgestellt (`token`) bzw. automatisch (`auto`, AIGW-163). */
+  origin?: RunOrigin;
+}
+
+/** Zuordnung automatischer Läufe (AIGW-163) für die Anzeige. */
+export const SESSION_KIND_LABEL: Record<AutoSessionKind, string> = {
+  'mcp-session': 'MCP-Session',
+  conversation: 'Gespräch',
+  client: 'Key + Client',
+};
+
+/** Auslöser bzw. Zuordnung eines Laufs, kurz (Liste, Detail). */
+export function runOriginText(r: Pick<Run, 'origin' | 'sessionKind' | 'sessionRef' | 'trigger'>): { title: string; sub: string } {
+  if (r.origin === 'auto') {
+    return { title: r.sessionKind ? SESSION_KIND_LABEL[r.sessionKind] : 'automatisch', sub: `automatisch${r.sessionRef ? ` · #${r.sessionRef}` : ''}` };
+  }
+  return { title: r.trigger.ref ?? '–', sub: `${r.trigger.kind}${r.trigger.trusted ? '' : ' · nicht vertrauenswürdig'}` };
 }
 
 export const runs = (q: RunQuery, limit = 50, cursor?: string): Promise<Page<Run>> =>

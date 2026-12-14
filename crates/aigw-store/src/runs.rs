@@ -16,8 +16,8 @@ use std::fmt::Write as _;
 use aigw_core::approvals::{ApprovalMatch, NewApproval};
 use aigw_core::resource::Id;
 use aigw_core::runs::{
-    BoxFuture, NewRun, RunCounts, RunEvent, RunEventKind, RunFlag, RunStateRow, RunStore,
-    TriggerKind,
+    AutoSessionKind, BoxFuture, NewAutoRun, NewRun, RunCounts, RunEvent, RunEventKind, RunFlag,
+    RunOrigin, RunStateRow, RunStore, TriggerKind,
 };
 use uuid::Uuid;
 
@@ -79,6 +79,12 @@ pub struct RunRow {
     pub denied: i64,
     /// Letzter Aufruf (Unix-ms).
     pub last_call_at: Option<i64>,
+    /// Herkunft (`token` | `auto`, AIGW-163).
+    pub origin: RunOrigin,
+    /// Zuordnung eines automatischen Laufs.
+    pub session_kind: Option<AutoSessionKind>,
+    /// Gekürzter Hash der Session-/Gesprächskennung (automatischer Lauf).
+    pub session_ref: Option<String>,
 }
 
 /// Zustandsfilter der Liste.
@@ -126,6 +132,8 @@ pub struct RunListQuery {
     pub to_ms: Option<i64>,
     /// Nur Läufe mit (`true`) bzw. ohne (`false`) Ablehnungen.
     pub denied: Option<bool>,
+    /// Herkunft (`token` | `auto`, AIGW-163).
+    pub origin: Option<RunOrigin>,
     /// Eingeschränkte Rolle: nur diese Bereiche (`None` = alle).
     pub scopes: Option<Vec<RunScope>>,
     /// Cursor: (created_at, id) des letzten Eintrags der vorigen Seite.
@@ -148,7 +156,8 @@ pub enum RunRevokeTarget {
 const RUN_COLUMNS: &str = "id, api_key_id, api_key_name, team_id, team_name, organization_id, \
     organization_name, subject, agent, trigger_kind, trigger_ref, trigger_trusted, workload, \
     created_at, expires_at, revoked_at, revoked_by, revoke_reason, tainted, tainted_at, \
-    sensitive, sensitive_at, tool_calls, llm_calls, denied, last_call_at";
+    sensitive, sensitive_at, tool_calls, llm_calls, denied, last_call_at, origin, session_kind, \
+    session_ref";
 
 fn run_from_row(r: &DbRow) -> Result<RunRow, StoreError> {
     let kind = r.text("trigger_kind")?;
@@ -180,6 +189,18 @@ fn run_from_row(r: &DbRow) -> Result<RunRow, StoreError> {
         llm_calls: r.i64("llm_calls")?,
         denied: r.i64("denied")?,
         last_call_at: r.opt_ms("last_call_at")?,
+        origin: {
+            let o = r.text("origin")?;
+            RunOrigin::parse(&o).ok_or_else(|| StoreError::Corrupt(format!("run.origin: {o:?}")))?
+        },
+        session_kind: r
+            .opt_text("session_kind")?
+            .map(|k| {
+                AutoSessionKind::parse(&k)
+                    .ok_or_else(|| StoreError::Corrupt(format!("run.session_kind: {k:?}")))
+            })
+            .transpose()?,
+        session_ref: r.opt_text("session_ref")?,
     })
 }
 
@@ -267,6 +288,50 @@ impl Store {
             let mut t = RunEvent::new(c.run_id, RunEventKind::Tainted, created);
             t.data = Some(serde_json::json!({"source": "trigger"}));
             event_query(&t)?.execute(&mut tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Legt automatische Läufe an bzw. verlängert sie (siehe [`RunStore::upsert_auto_runs`]).
+    pub async fn upsert_auto_runs(&self, runs: &[NewAutoRun]) -> Result<(), StoreError> {
+        if runs.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.pool.begin().await?;
+        for r in runs {
+            Q::new(
+                "INSERT INTO run (id, api_key_id, api_key_name, team_id, team_name, \
+                 organization_id, organization_name, agent, trigger_kind, trigger_trusted, \
+                 workload, created_at, expires_at, origin, session_kind, session_ref) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) \
+                 ON CONFLICT (id) DO UPDATE SET expires_at = CASE \
+                 WHEN run.expires_at < excluded.expires_at THEN excluded.expires_at \
+                 ELSE run.expires_at END",
+            )
+            .bind(Val::uuid(r.id))
+            .bind(Val::uuid(r.api_key_id))
+            .bind(Val::text(r.api_key_name.clone()))
+            .bind(Val::Uuid(r.team_id))
+            .bind(Val::Text(r.team_name.clone()))
+            .bind(Val::Uuid(r.organization_id))
+            .bind(Val::Text(r.organization_name.clone()))
+            .bind(Val::Text(r.client.clone()))
+            .bind(Val::text(TriggerKind::Manual.as_str()))
+            .bind(Val::bool(true))
+            .bind(Val::Json(
+                r.workload
+                    .as_ref()
+                    .map(serde_json::to_value)
+                    .transpose()?,
+            ))
+            .bind(Val::ms(r.started_ms))
+            .bind(Val::ms(r.expires_ms))
+            .bind(Val::text(RunOrigin::Auto.as_str()))
+            .bind(Val::text(r.session_kind.as_str()))
+            .bind(Val::text(r.session_ref.clone()))
+            .execute(&mut tx)
+            .await?;
         }
         tx.commit().await?;
         Ok(())
@@ -461,6 +526,9 @@ impl Store {
             Some(false) => sql.push_str(" AND denied = 0"),
             None => {}
         }
+        if let Some(o) = q.origin {
+            let _ = write!(sql, " AND origin = {}", query.arg(Val::text(o.as_str())));
+        }
         if let Some(scopes) = &q.scopes {
             if scopes.is_empty() {
                 return Ok(Vec::new());
@@ -576,7 +644,8 @@ impl Store {
         Ok(Some(true))
     }
 
-    /// Not-Aus: sperrt alle aktiven Läufe eines Keys bzw. Teams. Liefert die IDs.
+    /// Not-Aus: sperrt alle aktiven Läufe eines Keys bzw. Teams (nur ausgestellte – automatische
+    /// Läufe tragen keine Laufkennung, AIGW-163). Liefert die IDs.
     pub async fn revoke_runs(
         &self,
         target: RunRevokeTarget,
@@ -590,7 +659,8 @@ impl Store {
         };
         let mut tx = self.pool.begin().await?;
         let ids: Vec<Id> = Q::new(format!(
-            "SELECT id FROM run WHERE {col} = $1 AND revoked_at IS NULL AND expires_at > $2"
+            "SELECT id FROM run WHERE {col} = $1 AND revoked_at IS NULL AND expires_at > $2 \
+             AND origin = 'token'"
         ))
         .bind(Val::uuid(id))
         .bind(Val::ms(now_ms))
@@ -824,6 +894,10 @@ impl RunStore for Store {
         events: Vec<RunEvent>,
     ) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move { self.record_run_batch(&counts, &events).await.map_err(err) })
+    }
+
+    fn upsert_auto_runs<'a>(&'a self, runs: &'a [NewAutoRun]) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move { Store::upsert_auto_runs(self, runs).await.map_err(err) })
     }
 
     fn revoked_since(&self, since_ms: i64) -> BoxFuture<'_, Result<Vec<(Id, i64)>, String>> {

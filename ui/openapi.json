@@ -11697,6 +11697,15 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "origin",
+            "in": "query",
+            "description": "Herkunft: `token` (ausgestellt) bzw. `auto` (automatisch, AIGW-163).",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RunOrigin"
+            }
           }
         ],
         "responses": {
@@ -18102,6 +18111,15 @@
             "description": "Art."
           }
         }
+      },
+      "AutoSessionKind": {
+        "type": "string",
+        "description": "Woran ein automatischer Lauf hängt (AIGW-163).",
+        "enum": [
+          "mcp-session",
+          "conversation",
+          "client"
+        ]
       },
       "AzureDeploymentType": {
         "type": "string",
@@ -25290,7 +25308,8 @@
           "toolCalls",
           "llmCalls",
           "denied",
-          "traceId"
+          "traceId",
+          "origin"
         ],
         "properties": {
           "agent": {
@@ -25346,6 +25365,10 @@
             ],
             "description": "Organisation."
           },
+          "origin": {
+            "$ref": "#/components/schemas/RunOrigin",
+            "description": "Herkunft (AIGW-163): `token` = ausgestellte Laufkennung, `auto` = automatischer,\nbeobachteter Lauf ohne Laufkennung (nicht sperrbar, ohne Einfluss auf Entscheidungen)."
+          },
           "revokeReason": {
             "type": [
               "string",
@@ -25377,6 +25400,24 @@
               "null"
             ],
             "description": "Seit."
+          },
+          "sessionKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutoSessionKind",
+                "description": "Zuordnung eines automatischen Laufs (`mcp-session`, `conversation`, `client`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sessionRef": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Gekürzter Hash der Session-/Gesprächskennung (nie die Kennung selbst)."
           },
           "status": {
             "$ref": "#/components/schemas/RunStatus",
@@ -25591,6 +25632,14 @@
             "description": "Fortsetzung."
           }
         }
+      },
+      "RunOrigin": {
+        "type": "string",
+        "description": "Herkunft eines Laufs (AIGW-163).",
+        "enum": [
+          "token",
+          "auto"
+        ]
       },
       "RunStatus": {
         "type": "string",

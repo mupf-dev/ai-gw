@@ -16,6 +16,19 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   `tool.suspicious`. Aufrufe über `/mcp tools/call` zählen beim Eintrag (Aufrufe, blockiert).
 - **Seite „Tools“ live:** Das Inventar lädt bei sichtbarem Tab alle 5 s nach (Pausieren möglich);
   Spalte „Zuletzt gesehen“ mit relativer Zeit und Aufrufzähler.
+- **Automatische Läufe je Session** (AIGW-163, Konzept 19 §17, E52): Aufrufe ohne Laufkennung
+  (`x-aigw-run`) erscheinen unter „Läufe“ – je MCP-Session, je Gesprächskennung einer LLM-Anfrage
+  (`x-aigw-session`/`x-session-id`, `metadata.session_id|conversation_id|thread_id`, `user` bzw.
+  `metadata.user_id`) oder je Key + Client, mit Zeitleiste aus Tool-Aufrufen, LLM-Anfragen und
+  Ablehnungen. `runs.auto: session|off` (Standard `session`) und `runs.auto_idle_secs` (Standard
+  1800) per YAML, Umgebung oder Startup-Override. Reine Beobachtung: keine Flags, nicht sperrbar,
+  erfüllt `require_run` nicht. Gepuffert geschrieben (Upsert, deterministische Lauf-ID), gespeichert
+  wird nur ein Hash der Kennung. Migration 0027 (`run.origin`, `session_kind`, `session_ref`).
+- Admin-API: `GET /admin/api/v1/runs?origin=auto|token`, Felder `origin`, `sessionKind`,
+  `sessionRef`; Sperren eines Auto-Laufs → `409`.
+- Admin-UI „Läufe“: Badge „auto“, Filter „Herkunft“, Liste und Zeitleiste aktiver Läufe
+  aktualisieren sich live (alle 5 s bei sichtbarem Tab, abschaltbar).
+- Metriken `aigw_runs_auto_started_total`, `aigw_runs_auto_dropped_total`, `aigw_runs_auto_active`.
 
 ### Geändert
 
@@ -26,6 +39,7 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   nur mit dem vollen Namen `<server>__<tool>`. Andere Richtlinien ohne `appliesTo`/`when` wirken
   wie bisher nur im Profil `strict` auf `/mcp`; `tools/list` blendet dann auch deren Sperren aus.
   Tools mit `require-approval` bleiben gelistet (Freigabe je Aufruf, AIGW-132).
+- Not-Aus (`runs:revoke-all`) sperrt nur ausgestellte Läufe.
 
 ## [0.11.0] – 2026-12-10
 

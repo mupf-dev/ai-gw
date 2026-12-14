@@ -180,6 +180,7 @@ async fn embeddings_inner(
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Vec<u8>, UpstreamError> {
     let auth = p.authenticate(headers)?;
+    p.observe_run(headers, None);
     let limit = p.state().config.max_body_bytes;
     let body = p.body(headers, body, limit)?;
     let req = embeddings::decode_embeddings_request(&body)?;
@@ -271,6 +272,7 @@ async fn images_inner(
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Vec<u8>, UpstreamError> {
     let auth = p.authenticate(headers)?;
+    p.observe_run(headers, None);
     let limit = p.state().config.max_body_bytes;
     let body = p.body(headers, body, limit)?;
     let req = images::decode_image_request(&body)?;
@@ -371,6 +373,7 @@ async fn audio_text_inner(
     task: AudioTask,
 ) -> Result<(&'static str, Vec<u8>), UpstreamError> {
     let auth = p.authenticate(headers)?;
+    p.observe_run(headers, None);
     let limit = p.state().config.max_audio_bytes;
     let body = p.body(headers, body, limit)?;
     let req = audio::decode_transcription_request(content_type(headers), &body, task)?;
@@ -446,6 +449,7 @@ async fn speech_inner(
     body: Result<Bytes, BytesRejection>,
 ) -> Result<SpeechStream, UpstreamError> {
     let auth = p.authenticate(headers)?;
+    p.observe_run(headers, None);
     let limit = p.state().config.max_body_bytes;
     let body = p.body(headers, body, limit)?;
     let req = audio::decode_speech_request(&body)?;
@@ -541,6 +545,7 @@ async fn responses_inner(
     }
     crate::handlers::validate_choices(&req)?;
     p.rec.set_request(&req);
+    p.observe_run(headers, Some(&req));
     // Prompt-Tokens mit dem Tokenizer der Modellgruppe (F46); die Freigabe prüft `route`.
     let group = auth.authorize_model(&req.model).ok().flatten();
     // Tool-Richtlinien und Tool-Inventar (AIGW-87) wie im Chat-Pfad.

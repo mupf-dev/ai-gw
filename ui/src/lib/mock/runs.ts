@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 //
 // Mock-Daten der Läufe (AIGW-139) und Freigaben (AIGW-132, Screenshots AIGW-141) für die fiktive Acme GmbH:
-// sechs Läufe (aktiv, tainted/sensitive, gesperrt, abgelaufen), Zeitleiste aus allen Ereignisarten (LLM, Tool,
+// sechs Läufe mit Laufkennung (aktiv, tainted/sensitive, gesperrt, abgelaufen) und zwei automatische Läufe je
+// Session (AIGW-163: MCP-Session, Gespräch), Zeitleiste aus allen Ereignisarten (LLM, Tool,
 // Egress, Ablehnung, Freigabe beantragt/entschieden/ausgeführt) und Freigabeanträge (offen und erledigt).
 // Sperren, Not-Aus und Entscheidungen wirken im Speicher des Tabs.
 type Obj = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -33,9 +34,34 @@ function base(): Obj[] {
     llmCalls: 0,
     denied: 0,
     traceId: hex(id),
+    origin: 'token',
     ...o,
   });
+  // AIGW-163: automatische Läufe (ohne Laufkennung, nur Beobachtung).
+  const auto = (id: string, created: number, o: Obj): Obj =>
+    mk(id, created, { subject: null, trigger: { kind: 'manual', trusted: true }, origin: 'auto', expiresAt: iso(Date.now() + 0.4 * H), ...o });
   return [
+    auto(RID(8), now - 0.1 * H, {
+      apiKey: 'support-bot-prod',
+      apiKeyId: '0190c0de-0000-7000-8000-0000000000a3',
+      team: 'support',
+      agent: 'cursor/1.7',
+      sessionKind: 'mcp-session',
+      sessionRef: '9f3a1c07d2e84b16',
+      toolCalls: 4,
+      llmCalls: 0,
+      lastCallAt: iso(now - 0.02 * H),
+    }),
+    auto(RID(9), now - 0.7 * H, {
+      apiKey: 'invoice-agent',
+      apiKeyId: '0190c0de-0000-7000-8000-0000000000a2',
+      team: 'data-science',
+      agent: 'OpenAI/Python 1.54.0',
+      sessionKind: 'conversation',
+      sessionRef: '41be0c9a7f6d2235',
+      llmCalls: 6,
+      lastCallAt: iso(now - 0.3 * H),
+    }),
     mk(RID(4), now - 0.2 * H, {
       subject: 'b.kaya@acme.example',
       trigger: { kind: 'ticket', ref: 'OPS-1241', trusted: false },
@@ -195,6 +221,19 @@ function trace(r: Obj): Obj[] {
   const llm = (n: number, m: number, o: Obj = {}) => ({ ...e(n, 'llm', m, { source: 'request-log', requestId: reqId(n) }), request: req(reqId(n), m, o) });
   const appr = approvalList().find((a) => a.runId === r.id);
   const pr = { server: 'github', tool: 'create_pull_request' };
+  if (r.origin === 'auto') {
+    // AIGW-163: automatischer Lauf – keine Ausstellung, nur Aufrufe.
+    const calls: Obj[] =
+      r.sessionKind === 'mcp-session'
+        ? [
+            e(1, 'tool-call', 0, { server: 'jira', tool: 'search_issues', requestId: reqId(31), data: { source: 'untrusted', effect: 'read', outcome: 'ok' }, request: mcp(31, 0, 290) }),
+            e(2, 'tool-call', 1, { server: 'jira', tool: 'get_issue', requestId: reqId(32), data: { source: 'untrusted', effect: 'read', outcome: 'ok' }, request: mcp(32, 1, 180) }),
+            e(3, 'denied', 2, { server: 'servicedesk', tool: 'delete_ticket', requestId: reqId(33), data: { decision: 'blocked', code: 'tool_blocked', rule: 'tool-policy:no-delete', source: 'untrusted', effect: 'write', tainted: false, sensitive: false } }),
+            e(4, 'tool-call', 3, { server: 'servicedesk', tool: 'create_ticket', requestId: reqId(34), data: { source: 'internal', effect: 'write', outcome: 'ok' }, request: mcp(34, 3, 640) }),
+          ]
+        : [llm(41, 0), llm(42, 2, { inputTokens: 2410, outputTokens: 188 }), llm(43, 5, { inputTokens: 3120, outputTokens: 402 })];
+    return calls.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  }
   const items: Obj[] = [
     e(1, 'issued', 0, { data: { trigger: r.trigger, expiresAt: Date.parse(r.expiresAt) } }),
     ...(r.trigger.trusted ? [] : [e(2, 'tainted', 0, { data: { source: 'trigger' } })]),
@@ -495,7 +534,7 @@ export function runsMock(method: string, parts: string[], q: URLSearchParams, te
   const [a, id, sub, sub2] = parts;
   if (a === 'runs:revoke-all' && method === 'POST') {
     const b = JSON.parse(text || '{}') as { apiKey?: string; team?: string; reason?: string };
-    const hit = runs().filter((r) => r.status === 'active' && ((b.team && r.team === b.team) || (b.apiKey && r.apiKey === b.apiKey)));
+    const hit = runs().filter((r) => r.status === 'active' && r.origin !== 'auto' && ((b.team && r.team === b.team) || (b.apiKey && r.apiKey === b.apiKey)));
     for (const r of hit) Object.assign(r, { status: 'revoked', revokedAt: iso(Date.now()), revokedBy: 'mock', revokeReason: b.reason ?? null });
     return { status: 200, body: { revoked: hit.length, runIds: hit.map((r) => r.id) } };
   }
@@ -518,6 +557,7 @@ export function runsMock(method: string, parts: string[], q: URLSearchParams, te
       if (q.get('sensitive') === 'true' && !r.sensitive) return false;
       if (q.get('denied') === 'true' && !r.denied) return false;
       if (q.get('team') && r.team !== q.get('team')) return false;
+      if (q.get('origin') && r.origin !== q.get('origin')) return false;
       const ref = q.get('triggerRef');
       if (ref && !(ref.endsWith('*') ? (r.trigger.ref ?? '').startsWith(ref.slice(0, -1)) : r.trigger.ref === ref)) return false;
       for (const k of ['agent', 'subject', 'apiKey'] as const) if (q.get(k) && r[k] !== q.get(k)) return false;
@@ -529,6 +569,8 @@ export function runsMock(method: string, parts: string[], q: URLSearchParams, te
   if (!r) return { status: 404, body: { type: 'urn:aigw:problem:not-found', title: 'Nicht gefunden', status: 404, code: 'not-found', detail: `Lauf ${id} nicht gefunden` } };
   if (!sub) return { status: 200, body: detail(r) };
   if (sub === 'revoke' && method === 'POST') {
+    if (r.origin === 'auto')
+      return { status: 409, body: { type: 'urn:aigw:problem:conflict', title: 'Konflikt', status: 409, code: 'conflict', detail: 'Automatische Läufe sind nicht sperrbar (keine Laufkennung)' } };
     if (r.status === 'active') Object.assign(r, { status: 'revoked', revokedAt: iso(Date.now()), revokedBy: 'mock', revokeReason: (JSON.parse(text || '{}') as Obj).reason ?? null });
     return { status: 200, body: r };
   }

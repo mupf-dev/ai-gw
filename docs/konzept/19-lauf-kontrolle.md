@@ -1268,3 +1268,84 @@ Overrides und sind in der UI „durch Deployment festgelegt“ (E34). Ungültige
 zum Startabbruch (Start mit YAML-Werten, Warnung in Log, Metrik und UI). Einzelheiten, Feldliste
 und Redaktion der Anzeige: [konfiguration.md](../betrieb/konfiguration.md#startkonfiguration-in-der-admin-ui-aigw-145).
 
+## 17. Automatische Läufe (AIGW-163)
+
+Bisher entstand ein Lauf nur mit ausdrücklicher Laufkennung (`POST /v1/runs`, Header
+`x-aigw-run`). Anwendungen, die das Gateway einfach nutzen, tauchten unter „Läufe“ nicht auf.
+Seit AIGW-163 legt das Gateway für solche Aufrufe selbst einen **beobachteten Lauf** an
+(Entscheidung E52).
+
+### 17.1 Zuordnung
+
+| Aufruf | Zuordnung (`session_kind`) | Kennung |
+|---|---|---|
+| `/mcp tools/call` | `mcp-session` | Header `Mcp-Session-Id` |
+| LLM-Endpunkte (Chat, Messages, Responses) | `conversation` | Header `x-aigw-session` bzw. `x-session-id`, sonst `metadata.session_id\|conversation_id\|thread_id`, sonst OpenAI `user` bzw. Anthropic `metadata.user_id` |
+| sonst (auch Embeddings, Bilder, Audio) | `client` | Key + Client (`tools.client_headers`, sonst `user-agent`) |
+
+- Gleiche Kennung desselben Keys → derselbe Lauf, bis `runs.auto_idle_secs` (Standard 1800 s,
+  60 s – 24 h) lang kein Aufruf kam; danach beginnt der nächste Aufruf einen neuen Lauf.
+- Ohne API-Key (z. B. `AllowAll`) und im Playground der Admin-UI entsteht kein Auto-Lauf.
+- Bei `/mcp` entsteht der Lauf erst mit dem ersten `tools/call` (nicht schon bei
+  `initialize`/`tools/list`).
+
+### 17.2 Hot Path und Mehrinstanzbetrieb
+
+- Die Zuordnung Kennung → Lauf liegt im Speicher der Instanz (höchstens 100 000 aktive
+  Auto-Läufe, darüber gezählt in `aigw_runs_auto_dropped_total`).
+- Angelegt bzw. verlängert wird **gepuffert** mit dem Abgleich (`RunService::sync`, Takt
+  `runs.sync_interval_ms`): `upsert_auto_runs` vor den Zählern und Ereignissen derselben Runde
+  (Fremdschlüssel). `expires_at` = letzter Aufruf + Leerlauf und wird nur verlängert.
+- Lauf-ID: UUIDv7-Form mit dem Beginn des Leerlauf-Fensters als Zeitstempel und BLAKE3 aus
+  Key, Art, Kennung und Fenster. Sehen zwei Instanzen dieselbe Session im selben Fenster zuerst,
+  kommen sie auf dieselbe ID (Upsert, erste Zeile gewinnt). Beginnt eine zweite Instanz erst in
+  einem späteren Fenster, entsteht ein zweiter Lauf – mit Sticky Sessions (MCP ohnehin üblich)
+  tritt das nicht auf.
+
+### 17.3 Abgrenzung zu ausgestellten Läufen
+
+Auto-Läufe sind **reine Beobachtung**:
+
+- Keine Flags (`tainted`/`sensitive`), keine Regeln auf den Laufzustand – `RunFacts` bleibt
+  `NONE`, Entscheidungen sind unverändert.
+- `require_run` (Profil `strict`, `McpGrant.requireRun`) gilt weiterhin als **nicht erfüllt**.
+- Nicht sperrbar: `POST /admin/api/v1/runs/{id}/revoke` → `409`; der Not-Aus
+  (`runs:revoke-all`) lässt sie aus. Wirksam bleiben Key sperren und Tool-Richtlinien.
+- Ablehnungen stehen in der Zeitleiste und im Zähler des Auto-Laufs; der Webhook
+  `run.policy_denied` trägt weiter nur die ID eines ausgestellten Laufs.
+- Kein eigener Trace je Lauf (E17 gilt nur mit Laufkennung); die `run_id` steht aber im
+  Request-Log und als `aigw.run_id` am Span.
+
+### 17.4 Datenmodell (Migration 0027)
+
+`run.origin` (`token` | `auto`, Bestand `token`), `run.session_kind`, `run.session_ref`
+(16 Hex-Zeichen eines Hashes – nie die Session-ID oder Nutzerkennung selbst), Index
+`(origin, created_at)`. Auto-Läufe nutzen `agent` für den Client, `trigger_kind = manual`,
+`trigger_trusted = true`. Aufbewahrung wie alle Läufe (`runs.retention_days`).
+
+### 17.5 Admin-API und UI
+
+- `GET /admin/api/v1/runs?origin=auto|token`; `Run` enthält `origin`, `sessionKind`,
+  `sessionRef`.
+- UI „Läufe“: Badge „auto“, Filter „Herkunft“, Spalte „Auslöser / Session“, kein „Sperren“ für
+  Auto-Läufe. Liste und Zeitleiste eines aktiven Laufs aktualisieren sich live (Polling alle
+  5 s bei sichtbarem Tab, abschaltbar über „Live“).
+
+### 17.6 Konfiguration
+
+```yaml
+runs:
+  auto: session          # session (Standard) | off
+  auto_idle_secs: 1800   # Leerlauf bis zum Ende eines automatischen Laufs (60–86400)
+```
+
+Umgebung `AIGW_RUNS__AUTO`, `AIGW_RUNS__AUTO_IDLE_SECS`; beide auch als Startup-Override in der
+Admin-UI (neustartpflichtig, §16).
+
+### 17.7 Metriken und Tests
+
+Metriken `aigw_runs_auto_started_total`, `aigw_runs_auto_dropped_total`, `aigw_runs_auto_active`.
+Tests: `aigw-store` (`tests/run_auto.rs`: Upsert, Ablauf nur verlängert, Filter, Not-Aus,
+Aufräumen; SQLite + Postgres), `aigw-proxy` (Zuordnung, deterministische ID, Leerlauf,
+gepuffertes Schreiben; `tests/mcp.rs` `auto_runs_per_mcp_session`), `aigw-admin`
+(`auto_runs_listed_and_not_revocable`), e2e `ui/e2e/tests/aigw163.spec.js`.

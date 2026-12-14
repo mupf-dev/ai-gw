@@ -511,6 +511,104 @@ pub struct NewRun {
     pub workload: Option<crate::workload::WorkloadPrincipal>,
 }
 
+/// Herkunft eines Laufs (AIGW-163).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum RunOrigin {
+    /// Ausdrücklich ausgestellte Laufkennung (`POST /v1/runs`, `x-aigw-run`).
+    #[default]
+    Token,
+    /// Automatischer, beobachteter Lauf (`runs.auto: session`): ohne Laufkennung, ohne
+    /// Einfluss auf Entscheidungen.
+    Auto,
+}
+
+impl RunOrigin {
+    /// Bezeichner.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Token => "token",
+            Self::Auto => "auto",
+        }
+    }
+
+    /// Gegenstück zu [`Self::as_str`].
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "token" => Some(Self::Token),
+            "auto" => Some(Self::Auto),
+            _ => None,
+        }
+    }
+}
+
+/// Woran ein automatischer Lauf hängt (AIGW-163).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum AutoSessionKind {
+    /// MCP-Session (`Mcp-Session-Id`).
+    McpSession,
+    /// Gesprächskennung einer LLM-Anfrage (Header `x-aigw-session`/`x-session-id`,
+    /// `metadata.session_id|conversation_id|thread_id`, OpenAI `user` bzw. Anthropic
+    /// `metadata.user_id`).
+    Conversation,
+    /// Key + Client (`x-aigw-client`/`user-agent`) im Leerlauf-Zeitfenster.
+    Client,
+}
+
+impl AutoSessionKind {
+    /// Bezeichner.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::McpSession => "mcp-session",
+            Self::Conversation => "conversation",
+            Self::Client => "client",
+        }
+    }
+
+    /// Gegenstück zu [`Self::as_str`].
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "mcp-session" => Self::McpSession,
+            "conversation" => Self::Conversation,
+            "client" => Self::Client,
+            _ => return None,
+        })
+    }
+}
+
+/// Neuer bzw. fortgesetzter automatischer Lauf (gepuffert geschrieben, Upsert über die ID).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAutoRun {
+    /// Lauf (deterministisch aus Key, Art, Kennung und Beginn-Zeitfenster).
+    pub id: Id,
+    /// API-Key.
+    pub api_key_id: Id,
+    /// Name des Keys.
+    pub api_key_name: String,
+    /// Team (ID).
+    pub team_id: Option<Id>,
+    /// Team (Name).
+    pub team_name: Option<String>,
+    /// Organisation (ID).
+    pub organization_id: Option<Id>,
+    /// Organisation (Name).
+    pub organization_name: Option<String>,
+    /// Client (`x-aigw-client`/`user-agent`, gekürzt) – steht in `agent`.
+    pub client: Option<String>,
+    /// Art der Zuordnung.
+    pub session_kind: AutoSessionKind,
+    /// Gekürzter Hash der Kennung (nie die Kennung selbst: Session-IDs und Nutzerkennungen
+    /// bleiben außerhalb der Datenbank).
+    pub session_ref: String,
+    /// Beginn (Unix-ms).
+    pub started_ms: i64,
+    /// Ende, falls kein weiterer Aufruf kommt (letzter Aufruf + Leerlauf, Unix-ms).
+    pub expires_ms: i64,
+    /// Workload-Identität bei Anmeldung mit Access-Token.
+    pub workload: Option<crate::workload::WorkloadPrincipal>,
+}
+
 /// Art eines Lauf-Ereignisses (append-only Zeitleiste).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "kebab-case")]
@@ -699,6 +797,13 @@ pub trait RunStore: Send + Sync + fmt::Debug + 'static {
         binding: &'a str,
         now_ms: i64,
     ) -> BoxFuture<'a, Result<Option<crate::approvals::ApprovalState>, String>>;
+
+    /// Legt automatische Läufe an bzw. verlängert sie (AIGW-163): Upsert über die ID,
+    /// `expires_at` wird nur verlängert. Läuft vor [`Self::record_batch`] desselben Abgleichs.
+    fn upsert_auto_runs<'a>(&'a self, runs: &'a [NewAutoRun]) -> BoxFuture<'a, Result<(), String>> {
+        let _ = runs;
+        Box::pin(async { Ok(()) })
+    }
 
     /// Weckrufe für Wartende (AIGW-140): ID eines Antrags, dessen Zustand sich geändert hat,
     /// bzw. eines gesperrten Laufs. Kommen aus diesem Prozess und – bei Postgres – über

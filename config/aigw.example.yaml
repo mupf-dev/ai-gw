@@ -376,6 +376,8 @@ runs:
   rules:
     tainted_write: null            # tainted + effect write → Freigabe erforderlich (null = nach profile)
     sensitive_egress: null         # sensitive + effect egress → gesperrt (null = nach profile)
+  auto: session                    # Automatische (beobachtete) Läufe ohne Laufkennung je Session (AIGW-163): session | off
+  auto_idle_secs: 1800             # Leerlauf bis zum Ende eines automatischen Laufs (60–86400 s)
   approval_ttl_secs: 86400         # Gültigkeit eines Freigabeantrags (AIGW-132; 60 s – 7 Tage, nie länger als der Lauf)
 
 # TLS-Schlüsselaustausch (AIGW-148, docs/konzept/21-post-quanten.md): hybrid-preferred (Standard,

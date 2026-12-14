@@ -16,6 +16,8 @@ const BASE: [string, string, unknown, string, string?][] = [
   ['runs.sync_interval_ms', 'runs', 1000, 'env', 'AIGW_RUNS__SYNC_INTERVAL_MS'],
   ['runs.require_run', 'runs', null, 'default'],
   ['runs.rules.sensitive_egress', 'runs', null, 'default'],
+  ['runs.auto', 'runs', 'session', 'default'],
+  ['runs.auto_idle_secs', 'runs', 1800, 'default'],
   ['mcp.builtin.approval_status.max_waiters', 'mcp.builtin.approval_status', 1000, 'default'],
   ['mcp.builtin.approval_status.max_waiters_per_key', 'mcp.builtin.approval_status', 20, 'default'],
   ['mcp.builtin.approval_status.poll_interval_ms', 'mcp.builtin.approval_status', 1000, 'default'],

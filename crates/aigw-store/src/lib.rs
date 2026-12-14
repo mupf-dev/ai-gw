@@ -288,6 +288,11 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         "mcp_agent_level",
         include_str!("../migrations/sqlite/0025_mcp_agent_level.sql"),
     ),
+    (
+        27,
+        "run_auto",
+        include_str!("../migrations/sqlite/0027_run_auto.sql"),
+    ),
 ];
 
 /// Migrationssatz für Postgres (`migrations/postgres/`), gleiche Versionen wie SQLite.
@@ -416,6 +421,11 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         25,
         "mcp_agent_level",
         include_str!("../migrations/postgres/0025_mcp_agent_level.sql"),
+    ),
+    (
+        27,
+        "run_auto",
+        include_str!("../migrations/postgres/0027_run_auto.sql"),
     ),
 ];
 

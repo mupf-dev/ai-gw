@@ -49,6 +49,7 @@ export const GROUP_LABEL: Record<string, string> = {
 /** Auswahlwerte (Aufzählungen und optionale Wahrheitswerte; `null` = laut Profil). */
 export const STARTUP_ENUMS: Record<string, string[]> = {
   'egress.sni': ['require', 'match', 'off'],
+  'runs.auto': ['session', 'off'],
   'mcp.auth.claims_challenge': ['http-401', 'tool-error'],
   'tls.key_exchange': ['hybrid-preferred', 'hybrid-only', 'classic'],
   'observe.otlp.content': [...OTLP_CONTENT],
