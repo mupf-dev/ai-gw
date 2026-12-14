@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 mupf-dev
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-//! AIGW-163: automatische Läufe (Migration 0027) – Upsert über die ID (zwei Instanzen, gleiche
+//! AIGW-163: automatische Läufe (Migration 0026) – Upsert über die ID (zwei Instanzen, gleiche
 //! ID), `expires_at` nur verlängert, Zähler und Ereignisse wie bei ausgestellten Läufen, Filter
 //! `origin`, Not-Aus lässt Auto-Läufe aus, Aufräumen – gegen SQLite und (mit
 //! `AIGW_TEST_POSTGRES_URL`) Postgres.

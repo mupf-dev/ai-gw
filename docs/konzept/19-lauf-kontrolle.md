@@ -1316,7 +1316,7 @@ Auto-Läufe sind **reine Beobachtung**:
 - Kein eigener Trace je Lauf (E17 gilt nur mit Laufkennung); die `run_id` steht aber im
   Request-Log und als `aigw.run_id` am Span.
 
-### 17.4 Datenmodell (Migration 0027)
+### 17.4 Datenmodell (Migration 0026)
 
 `run.origin` (`token` | `auto`, Bestand `token`), `run.session_kind`, `run.session_ref`
 (16 Hex-Zeichen eines Hashes – nie die Session-ID oder Nutzerkennung selbst), Index

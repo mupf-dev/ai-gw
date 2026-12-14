@@ -23,7 +23,7 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   Ablehnungen. `runs.auto: session|off` (Standard `session`) und `runs.auto_idle_secs` (Standard
   1800) per YAML, Umgebung oder Startup-Override. Reine Beobachtung: keine Flags, nicht sperrbar,
   erfüllt `require_run` nicht. Gepuffert geschrieben (Upsert, deterministische Lauf-ID), gespeichert
-  wird nur ein Hash der Kennung. Migration 0027 (`run.origin`, `session_kind`, `session_ref`).
+  wird nur ein Hash der Kennung. Migration 0026 (`run.origin`, `session_kind`, `session_ref`).
 - Admin-API: `GET /admin/api/v1/runs?origin=auto|token`, Felder `origin`, `sessionKind`,
   `sessionRef`; Sperren eines Auto-Laufs → `409`.
 - Admin-UI „Läufe“: Badge „auto“, Filter „Herkunft“, Liste und Zeitleiste aktiver Läufe

@@ -289,9 +289,9 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/sqlite/0025_mcp_agent_level.sql"),
     ),
     (
-        27,
+        26,
         "run_auto",
-        include_str!("../migrations/sqlite/0027_run_auto.sql"),
+        include_str!("../migrations/sqlite/0026_run_auto.sql"),
     ),
 ];
 
@@ -423,9 +423,9 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/postgres/0025_mcp_agent_level.sql"),
     ),
     (
-        27,
+        26,
         "run_auto",
-        include_str!("../migrations/postgres/0027_run_auto.sql"),
+        include_str!("../migrations/postgres/0026_run_auto.sql"),
     ),
 ];
 

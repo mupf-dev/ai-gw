@@ -1,7 +1,7 @@
 -- SPDX-FileCopyrightText: 2026 mupf-dev
 -- SPDX-License-Identifier: FSL-1.1-ALv2
 --
--- AIGW-163 Automatische Läufe (postgres; Gegenstück in migrations/sqlite/0027_run_auto.sql,
+-- AIGW-163 Automatische Läufe (sqlite; Gegenstück in migrations/postgres/0026_run_auto.sql,
 -- Konzept 19 §11):
 --   * run.origin: `token` (ausgestellte Laufkennung, Bestand) | `auto` (beobachteter Lauf
 --     ohne Laufkennung, `runs.auto: session`).
