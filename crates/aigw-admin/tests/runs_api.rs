@@ -768,7 +768,11 @@ async fn auto_runs_listed_and_not_revocable() {
         .await;
     assert_eq!(s, StatusCode::CONFLICT, "{v}");
     let (s, v) = env
-        .call(Method::POST, "/runs:revoke-all", Some(json!({"apiKey": "k1"})))
+        .call(
+            Method::POST,
+            "/runs:revoke-all",
+            Some(json!({"apiKey": "k1"})),
+        )
         .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["revoked"], 1, "nur der ausgestellte Lauf: {v}");

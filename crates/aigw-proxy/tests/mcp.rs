@@ -1677,7 +1677,11 @@ async fn auto_runs_per_mcp_session() {
     {
         let d = denials.lock().unwrap();
         assert_eq!(d.len(), 1);
-        assert!(d[0]["runId"].is_null(), "Webhook nur mit ausgestellten Läufen: {}", d[0]);
+        assert!(
+            d[0]["runId"].is_null(),
+            "Webhook nur mit ausgestellten Läufen: {}",
+            d[0]
+        );
     }
     runs.sync().await;
 
@@ -1695,7 +1699,10 @@ async fn auto_runs_per_mcp_session() {
         assert_eq!(r.session_kind, Some(AutoSessionKind::McpSession));
         assert_eq!(r.api_key_name, "key-a");
     }
-    let ra = list.iter().find(|r| r.tool_calls == 2).expect("Lauf der Session a");
+    let ra = list
+        .iter()
+        .find(|r| r.tool_calls == 2)
+        .expect("Lauf der Session a");
     let rb = list.iter().find(|r| r.id != ra.id).unwrap();
     assert_eq!((rb.tool_calls, rb.denied), (1, 1));
     let kinds: Vec<_> = store
@@ -1735,7 +1742,6 @@ async fn auto_runs_per_mcp_session() {
         2
     );
 }
-
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn approval_bound_to_argument_hash_executes_once() {

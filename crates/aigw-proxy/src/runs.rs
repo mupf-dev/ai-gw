@@ -33,9 +33,8 @@ use aigw_core::ir::{ApiError, ErrorKind};
 use aigw_core::resource::Id;
 use aigw_core::runs::{
     AutoSessionKind, MAX_AGENT_LEN, MAX_REF_LEN, MAX_SUBJECT_LEN, NewAutoRun, NewRun, RUN_HEADER,
-    RunClaims, RunCounts,
-    RunEvent, RunEventKind, RunFacts, RunFlag, RunSigner, RunStore, RunTokenError, RunTrigger,
-    ToolClass, ToolEffect,
+    RunClaims, RunCounts, RunEvent, RunEventKind, RunFacts, RunFlag, RunSigner, RunStore,
+    RunTokenError, RunTrigger, ToolClass, ToolEffect,
 };
 use aigw_core::tools::{Effect, Reason, ToolCtx, ToolPolicyIndex};
 use axum::extract::rejection::BytesRejection;
@@ -599,7 +598,10 @@ pub fn llm_session(
     req: Option<&aigw_core::ir::ChatRequest>,
     client: Option<&str>,
 ) -> (AutoSessionKind, String) {
-    if let Some(v) = SESSION_HEADERS.iter().find_map(|h| header_value(headers, h)) {
+    if let Some(v) = SESSION_HEADERS
+        .iter()
+        .find_map(|h| header_value(headers, h))
+    {
         return (AutoSessionKind::Conversation, v.to_owned());
     }
     if let Some(req) = req {
@@ -764,13 +766,18 @@ impl RunService {
                 (e.id, false)
             }
             existing => {
-                let replace = existing.is_some();
+                let previous = existing.as_ref().map(|e| e.id);
                 drop(existing);
-                if !replace && self.auto.len() >= MAX_AUTO_RUNS {
+                if previous.is_none() && self.auto.len() >= MAX_AUTO_RUNS {
                     RunMetrics::inc(&self.metrics.auto_dropped);
                     return None;
                 }
-                let id = auto_id(&hash, now - now.rem_euclid(idle));
+                let window = now - now.rem_euclid(idle);
+                let mut id = auto_id(&hash, window);
+                // Nach Leerlauf nie dieselbe ID wie der beendete Lauf (Uhrensprung, Grenzfall).
+                if previous == Some(id) {
+                    id = auto_id(&hash, window.saturating_add(idle));
+                }
                 self.auto.insert(hash, AutoEntry { id, last_ms: now });
                 RunMetrics::inc(&self.metrics.auto_started);
                 (id, true)
@@ -1230,7 +1237,8 @@ impl RunService {
         let idle = i64::try_from(self.settings.load().auto_idle_secs)
             .unwrap_or(i64::MAX / 1000)
             .saturating_mul(1000);
-        self.auto.retain(|_, e| now.saturating_sub(e.last_ms) <= idle);
+        self.auto
+            .retain(|_, e| now.saturating_sub(e.last_ms) <= idle);
         self.metrics
             .auto_active
             .store(self.auto.len() as u64, Ordering::Relaxed);
@@ -1712,10 +1720,7 @@ mod tests {
         let mut meta = serde_json::Map::new();
         meta.insert("conversation_id".into(), serde_json::json!("c-42"));
         req.metadata = Some(meta);
-        assert_eq!(
-            llm_session(&h, Some(&req), None).1,
-            "conversation_id=c-42"
-        );
+        assert_eq!(llm_session(&h, Some(&req), None).1, "conversation_id=c-42");
         h.insert("x-session-id", HeaderValue::from_static("s-1"));
         assert_eq!(llm_session(&h, Some(&req), None).1, "s-1");
         h.insert("x-aigw-session", HeaderValue::from_static("s-2"));
@@ -1771,7 +1776,10 @@ mod tests {
             )
             .is_none()
         );
-        assert!(svc.auto_run(caller, AutoSessionKind::McpSession, "  ").is_none());
+        assert!(
+            svc.auto_run(caller, AutoSessionKind::McpSession, "  ")
+                .is_none()
+        );
 
         let a = svc
             .auto_run(caller, AutoSessionKind::McpSession, "sess-1")
@@ -1849,17 +1857,24 @@ mod tests {
             auth: &auth,
             client: None,
         };
-        assert!(svc.auto_run(caller, AutoSessionKind::McpSession, "s").is_none());
+        assert!(
+            svc.auto_run(caller, AutoSessionKind::McpSession, "s")
+                .is_none()
+        );
         svc.set_settings(RunSettings {
             auto: true,
             auto_idle_secs: 60,
             ..RunSettings::default()
         });
-        let a = svc.auto_run(caller, AutoSessionKind::McpSession, "s").unwrap();
+        let a = svc
+            .auto_run(caller, AutoSessionKind::McpSession, "s")
+            .unwrap();
         // Leerlauf überschritten → neuer Lauf.
         let h = auto_hash(auth.api_key_id().unwrap(), AutoSessionKind::McpSession, "s");
         svc.auto.get_mut(&h).unwrap().last_ms -= 61_000;
-        let b = svc.auto_run(caller, AutoSessionKind::McpSession, "s").unwrap();
+        let b = svc
+            .auto_run(caller, AutoSessionKind::McpSession, "s")
+            .unwrap();
         assert_ne!(a, b);
         // Abgleich räumt Leerläufer aus dem Speicher.
         svc.auto.get_mut(&h).unwrap().last_ms -= 61_000;

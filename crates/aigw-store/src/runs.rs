@@ -320,10 +320,7 @@ impl Store {
             .bind(Val::text(TriggerKind::Manual.as_str()))
             .bind(Val::bool(true))
             .bind(Val::Json(
-                r.workload
-                    .as_ref()
-                    .map(serde_json::to_value)
-                    .transpose()?,
+                r.workload.as_ref().map(serde_json::to_value).transpose()?,
             ))
             .bind(Val::ms(r.started_ms))
             .bind(Val::ms(r.expires_ms))

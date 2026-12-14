@@ -66,7 +66,11 @@ async fn run(store: Store) {
     assert_eq!(row.origin, RunOrigin::Auto);
     assert_eq!(row.session_kind, Some(AutoSessionKind::McpSession));
     assert_eq!(row.session_ref.as_deref(), Some("9f3a1c07d2e84b16"));
-    assert_eq!(row.agent.as_deref(), Some("cursor/1.7"), "erste Zeile gewinnt");
+    assert_eq!(
+        row.agent.as_deref(),
+        Some("cursor/1.7"),
+        "erste Zeile gewinnt"
+    );
     assert_eq!(row.created_at, now);
     assert_eq!(row.expires_at, now + 60_000, "nicht verkürzt");
     assert!(row.trigger_trusted);
@@ -157,7 +161,15 @@ async fn run(store: Store) {
         .await
         .unwrap();
     assert_eq!(hit, vec![tok.claims.run_id]);
-    assert!(store.get_run(a.id).await.unwrap().unwrap().revoked_at.is_none());
+    assert!(
+        store
+            .get_run(a.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .revoked_at
+            .is_none()
+    );
 
     // Aufräumen nach Ablauf (Aufbewahrung wie alle Läufe).
     let old = auto(key, AutoSessionKind::Client, now - 10_000, now - 5_000);
