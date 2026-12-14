@@ -588,10 +588,9 @@ fn tools_list_policy(st: &McpState, caller: &Caller, headers: &HeaderMap, result
         inventory.observe_mcp(
             &caller.auth,
             headers,
-            list.iter().zip(&meta).filter_map(|(t, m)| {
-                m.as_ref()
-                    .map(|(s, n, b)| (s.as_str(), n.as_str(), t, *b))
-            }),
+            list.iter()
+                .zip(&meta)
+                .filter_map(|(t, m)| m.as_ref().map(|(s, n, b)| (s.as_str(), n.as_str(), t, *b))),
             mode,
         );
     }
@@ -601,7 +600,10 @@ fn tools_list_policy(st: &McpState, caller: &Caller, headers: &HeaderMap, result
             .metrics()
             .stripped
             .fetch_add(hidden as u64, std::sync::atomic::Ordering::Relaxed);
-        tracing::info!(hidden, "Tool-Richtlinie: gesperrte Tools aus /mcp tools/list entfernt");
+        tracing::info!(
+            hidden,
+            "Tool-Richtlinie: gesperrte Tools aus /mcp tools/list entfernt"
+        );
         let mut it = meta.iter();
         list.retain(|_| !it.next().and_then(Option::as_ref).is_some_and(|m| m.2));
     }
@@ -615,7 +617,9 @@ fn tool_call_blocked(caller: &Caller, server: &str, tool: &str) -> Option<RpcErr
         return None;
     }
     let v = index.decide_mcp_list(&crate::runs::tool_ctx(&caller.auth), server, tool, false);
-    if v.effect == aigw_core::tools::Effect::Allow || v.reason == aigw_core::tools::Reason::Unapproved {
+    if v.effect == aigw_core::tools::Effect::Allow
+        || v.reason == aigw_core::tools::Reason::Unapproved
+    {
         return None;
     }
     let policy = v.policy.as_deref().unwrap_or("").to_owned();

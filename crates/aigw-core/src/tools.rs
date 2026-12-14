@@ -636,7 +636,8 @@ impl ToolPolicyIndex {
             // Inventar-Richtlinie auf `/mcp` (nur über `inventory` einbezogen): voller Name.
             let exact = mcp && p.inventory && !p.mcp;
             let hit = if exact {
-                p.servers.matches(&[origin.map_or(CLIENT_ORIGIN, |(s, _)| s)])
+                p.servers
+                    .matches(&[origin.map_or(CLIENT_ORIGIN, |(s, _)| s)])
                     && p.tools.matches(&[name])
             } else {
                 p.matches(name, origin)
@@ -889,7 +890,10 @@ mod tests {
         assert!(idx.has_mcp(false));
         let facts = crate::runs::RunFacts::NONE;
         let class = crate::runs::ToolClass::default();
-        let d = |t: &str| idx.decide_mcp(&CTX, "github", t, &facts, class, false).effect;
+        let d = |t: &str| {
+            idx.decide_mcp(&CTX, "github", t, &facts, class, false)
+                .effect
+        };
         assert_eq!(d("delete_repo"), Effect::Strip);
         // Client-Tool `search` sperrt das Gateway-Tool `github__search` nicht.
         assert_eq!(d("search"), Effect::Allow);
@@ -905,7 +909,10 @@ mod tests {
         assert_eq!(l("search"), Effect::Allow);
         // LLM-Seite unverändert.
         assert_eq!(idx.decide(&CTX, "search").effect, Effect::Strip);
-        assert_eq!(idx.decide(&CTX, "github__delete_repo").effect, Effect::Strip);
+        assert_eq!(
+            idx.decide(&CTX, "github__delete_repo").effect,
+            Effect::Strip
+        );
     }
 
     #[test]

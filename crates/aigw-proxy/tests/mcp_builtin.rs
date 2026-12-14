@@ -27,12 +27,12 @@ use aigw_core::resource::{
     McpTransport, Object, ObjectMeta, Scope, ScopeLevel, new_id,
 };
 use aigw_core::snapshot::{KeyCtx, McpServerCtx, Snapshot, SnapshotHandle};
-use aigw_core::upstream::UpstreamPolicy;
-use aigw_proxy::auth::hash_key;
 use aigw_core::tools::{
     MANAGED_BY_INVENTORY, MANAGED_BY_LABEL, ToolAction, ToolBatch, ToolFlushResult,
     ToolInventorySink, ToolPolicyIndex, ToolPolicySpec,
 };
+use aigw_core::upstream::UpstreamPolicy;
+use aigw_proxy::auth::hash_key;
 use aigw_proxy::tools::ToolInventory;
 use aigw_proxy::{McpGateway, ProxyState, SnapshotAuthenticator};
 use axum::extract::{Path, State};
@@ -817,7 +817,10 @@ async fn inventory_block_hides_and_rejects_on_mcp() {
         );
         inv.flush().await;
         let r = c.fetch("http://127.0.0.1:9/x").await;
-        assert_eq!(r["error"]["data"]["code"], "tool_blocked", "{with_runs}: {r}");
+        assert_eq!(
+            r["error"]["data"]["code"], "tool_blocked",
+            "{with_runs}: {r}"
+        );
         assert_eq!(
             r["error"]["data"]["rule"], "tools-block-api-key-key-a",
             "{with_runs}: {r}"

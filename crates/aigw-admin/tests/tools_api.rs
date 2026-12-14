@@ -395,7 +395,11 @@ async fn scenario(store: Store) {
         p["metadata"]["labels"]["aigw.io/managed-by"],
         "tool-inventory"
     );
-    assert!(p["spec"].get("appliesTo").is_none_or(|a| a.as_array().is_some_and(Vec::is_empty)));
+    assert!(
+        p["spec"]
+            .get("appliesTo")
+            .is_none_or(|a| a.as_array().is_some_and(Vec::is_empty))
+    );
     let r = wait_status(&env, &web, tools.clone(), StatusCode::FORBIDDEN).await;
     assert_eq!(r.json()["error"]["code"], "tool_blocked");
     // Anderes Team unberührt.
