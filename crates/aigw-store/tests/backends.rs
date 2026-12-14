@@ -605,6 +605,12 @@ async fn run(store: Store) {
             duration_ms: 12,
         }],
         tags: vec!["projekt-a".into(), "team x".into()],
+        // AIGW-177 + AIGW-181: Hinweise und Tags teilen sich `request_log.metadata`.
+        notices: vec![
+            aigw_core::notice::Notice::new(aigw_core::notice::NoticeCode::ToolsRemoved)
+                .with_count(1)
+                .with_items(["lookup"]),
+        ],
         ..RequestLogRow::default()
     };
     let payload = PayloadRow {
@@ -778,6 +784,7 @@ async fn run(store: Store) {
         .unwrap();
     assert_eq!(tagged.len(), 1);
     assert_eq!(tagged[0].row.tags, vec!["projekt-a", "team x"]);
+    assert_eq!(tagged[0].row.notices, log.notices, "Tags überschreiben Hinweise nicht");
     let none = store
         .list_request_logs(&LogQuery {
             tag: Some("projekt".into()),
