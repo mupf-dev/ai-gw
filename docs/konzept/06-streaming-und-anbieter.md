@@ -450,7 +450,14 @@ Proxys, Private Service Connect).
 statt `thinking_budget` und ohne Sampling. `vertex::rules` entscheidet nach Modell und API:
 Stufen für die Gemini API und Gemini 3+, Budget für Gemini 2.x auf Vertex AI (`settings.thinkingStyle`
 `auto`/`level`/`budget`); Sampling verwerfen ab Gemini 3.6, 3.5 Flash-Lite und den umgeleiteten
-Modellen (`settings.dropSampling` übersteuert). Neue Projekte im Paid-Tier speichern Anfragen der
+Modellen (`settings.dropSampling` übersteuert). Prefill (letzte Nachricht vom Modell) nehmen
+dieselben Modelle nicht an: das Gateway verwirft ihn mit Hinweis `params-dropped` (E61,
+`settings.dropPrefill` übersteuert). **Claude auf Vertex AI** (E61): Ein Deployment
+`provider: vertex` mit Modell `claude-…` (oder Pfad `publishers/anthropic/…`) läuft über den
+Anthropic-Adapter an `…/publishers/anthropic/models/{model}:rawPredict` bzw.
+`:streamRawPredict` – gleiche Google-Anmeldung, `anthropic_version: vertex-2023-10-16` im Body
+(`settings.anthropicVersion`), kein `model` im Body, `anthropic-beta` als Header, Claude-Regeln
+wie bei Anthropic; Fehler im Google-Format (Quota, Rechte) klassifiziert wie bei Gemini. Neue Projekte im Paid-Tier speichern Anfragen der
 Generate Content API seit 26.10.2026 standardmäßig; der Adapter sendet deshalb `store: false` auf
 oberster Ebene des Bodys (Feld und Ort laut [Logs-Doku](https://ai.google.dev/gemini-api/docs/logs-datasets)
 und offiziellem SDK `google-genai`), `settings.store: true` erlaubt das Speichern. Vertex AI kennt

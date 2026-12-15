@@ -19,8 +19,12 @@
 //!   `store` je Anfrage hat Vorrang. Im Body steht es auf oberster Ebene (Abbildung im
 //!   offiziellen SDK `google-genai`, `models.py`); Vertex AI kennt das Feld nicht.
 //!
+//! - Prefill (letzte Nachricht vom Modell) nehmen dieselben Modelle nicht mehr an (E61): Das
+//!   Gateway verwirft eine solche Text-Nachricht und meldet das als Hinweis
+//!   (`x-aigw-notice: params-dropped`), statt den Upstream-Fehler durchzureichen.
+//!
 //! Einstellungen (`spec.settings`): `thinkingStyle` (`auto` – Standard –, `level`, `budget`),
-//! `dropSampling` (true/false; Standard nach Modell), `store` (true/false, nur `api: gemini`;
+//! `dropSampling` und `dropPrefill` (true/false; Standard nach Modell), `store` (true/false, nur `api: gemini`;
 //! Standard `false`).
 
 use super::GeminiApi;
@@ -38,6 +42,8 @@ pub(crate) struct GeminiRules {
     pub(crate) minimal: bool,
     /// Stufe `xhigh` wird angenommen.
     pub(crate) xhigh: bool,
+    /// Prefill (letzte Nachricht vom Modell) wird abgelehnt.
+    pub(crate) no_prefill: bool,
 }
 
 /// Modellname ohne `models/`-Präfix und Versionssuffix (`@…`).
@@ -70,13 +76,14 @@ impl GeminiRules {
         let base = base_name(model);
         let v = version(base);
         let redirected = redirected(api, base);
+        let new_generation =
+            redirected || v.is_some_and(|v| v >= 36) || base.starts_with("gemini-3.5-flash-lite");
         Self {
             // Gemini API: alle aktuellen Modelle nehmen Stufen an (auch 2.5 Flash-Lite);
             // Vertex AI: 2.x weiter mit Budget.
             level: api == GeminiApi::Gemini || v.is_none_or(|v| v >= 30),
-            drop_sampling: redirected
-                || v.is_some_and(|v| v >= 36)
-                || base.starts_with("gemini-3.5-flash-lite"),
+            drop_sampling: new_generation,
+            no_prefill: new_generation,
             minimal: (base == "gemini-2.5-flash" && redirected)
                 || (v.is_some_and(|v| (30..38).contains(&v)) && base.contains("flash")),
             xhigh: v.is_some_and(|v| v >= 40)
@@ -104,6 +111,9 @@ impl GeminiRules {
         }
         if let Some(b) = s.bool("dropSampling")? {
             r.drop_sampling = b;
+        }
+        if let Some(b) = s.bool("dropPrefill")? {
+            r.no_prefill = b;
         }
         Ok(r)
     }
@@ -169,8 +179,9 @@ mod tests {
         let r = GeminiRules::for_model(g, "gemini-3.6-flash");
         assert!(r.drop_sampling && r.minimal && !r.xhigh);
         let r = GeminiRules::for_model(g, "gemini-3.8-flash");
-        assert!(r.drop_sampling && !r.minimal);
+        assert!(r.drop_sampling && !r.minimal && r.no_prefill);
         assert!(GeminiRules::for_model(g, "gemini-3.5-flash-lite").drop_sampling);
+        assert!(!GeminiRules::for_model(g, "gemini-3-pro-preview").no_prefill);
         assert!(GeminiRules::for_model(g, "gemini-4-neon").xhigh);
         assert!(!GeminiRules::for_model(g, "gemini-4-carbon").xhigh);
 

@@ -116,6 +116,20 @@ pub fn is_current_generation(model: &str) -> bool {
     parse(model).is_some_and(|(_, v)| v >= 40)
 }
 
+/// Strukturierte Ausgabe nach JSON-Schema (`output_config.format`): Claude ab 4.5 sowie
+/// Fable/Mythos.
+pub fn supports_structured_output(model: &str) -> bool {
+    parse(model).is_some_and(|(_, v)| v >= 45)
+}
+
+/// Denkt das Modell adaptiv (`thinking: {type: adaptive}` mit `output_config.effort`)? Claude
+/// ab 4.6 sowie Fable/Mythos. Ältere Modelle (z. B. Sonnet 4.5) nur mit Thinking-Budget.
+pub fn supports_adaptive(model: &str) -> bool {
+    parse(model).is_some_and(|(f, v)| {
+        matches!(f, Family::Fable | Family::Mythos | Family::MythosPreview) || v >= 46
+    })
+}
+
 /// Regeln für ein Modell; `None` für unbekannte bzw. ältere Modelle ohne Einschränkungen.
 pub fn rules_for(model: &str) -> Option<ClaudeRules> {
     let (family, v) = parse(model)?;

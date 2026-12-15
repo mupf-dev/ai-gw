@@ -4335,10 +4335,14 @@ export interface components {
              * @description Höchstzahl der Ausgabe-Tokens.
              */
             maxOutputTokens?: number | null;
+            /** @description Unterstützt Prompt-Caching (`supports_prompt_caching`). */
+            promptCaching?: boolean | null;
             /** @description Unterstützt Reasoning/Thinking. */
             reasoning?: boolean | null;
             /** @description Erlaubte Reasoning-Stufen (`reasoning_effort`); leer = nicht angegeben. */
             reasoningEfforts?: components["schemas"]["ReasoningEffortLevel"][];
+            /** @description Unterstützt strukturierte Ausgabe nach JSON-Schema (`supports_response_schema`). */
+            responseSchema?: boolean | null;
             /** @description Unterstützt Tool-/Function-Calling. */
             tools?: boolean | null;
             /** @description Nimmt Bilder als Eingabe an. */

@@ -765,6 +765,12 @@ pub struct ModelGroupInfo {
     /// Unterstützt Tool-/Function-Calling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<bool>,
+    /// Unterstützt Prompt-Caching (`supports_prompt_caching`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_caching: Option<bool>,
+    /// Unterstützt strukturierte Ausgabe nach JSON-Schema (`supports_response_schema`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_schema: Option<bool>,
     /// Kontextfenster (Eingabe-Tokens).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_input_tokens: Option<u64>,

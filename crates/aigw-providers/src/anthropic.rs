@@ -24,6 +24,11 @@
 //!   AIGW-167): Sampling, Thinking-Budget, `tool_choice` und Prefill nach den Vorgaben des Modells.
 //! - Tools, `tool_choice`, Bilder (Base64 und URL), Dokumente, Thinking-Blöcke und
 //!   `cache_control` übersetzt `aigw_core::wire::anthropic`.
+//! - **Claude auf Vertex AI** (E61, [`AnthropicAdapter::for_vertex`], gebaut von
+//!   [`crate::vertex::VertexAdapter::claude`] bei `provider: vertex` mit Claude-Modell):
+//!   `POST …/publishers/anthropic/models/{model}:rawPredict` bzw. `:streamRawPredict`, Google-
+//!   Anmeldung, `anthropic_version` (Standard [`VERTEX_ANTHROPIC_VERSION`]) im Body statt im
+//!   Header, ohne `model` im Body; `anthropic-beta` als Header.
 //! - Stream: SSE-Ereignisse inkl. `ping` (ignoriert) und `error` (→ [`StreamEvent::Error`]);
 //!   Usage inkl. `cache_creation_input_tokens`/`cache_read_input_tokens`.
 
@@ -56,6 +61,8 @@ use crate::{Capabilities, ConfigError, MaxTokensField, Provider, StreamDecoder, 
 pub const ANTHROPIC_DEFAULT_ENDPOINT: &str = "https://api.anthropic.com";
 /// Standard-`anthropic-version`.
 pub const DEFAULT_ANTHROPIC_VERSION: &str = "2023-06-01";
+/// `anthropic_version` im Body für Claude auf Vertex AI.
+pub const VERTEX_ANTHROPIC_VERSION: &str = "vertex-2023-10-16";
 /// Ab dieser `anthropic-version` lehnt die API `temperature`/`top_p`/`top_k` ab.
 const SAMPLING_REMOVED_SINCE: &str = "2026-10-21";
 
@@ -287,6 +294,15 @@ enum Auth {
     /// Entra ID (Azure AI Foundry): Bearer-Token aus einer Token-Quelle mit Cache, vor der
     /// Anfrage per [`Provider::prepare`] gefüllt.
     Entra(Arc<crate::entra::EntraTokenSource>),
+    /// Google (Claude auf Vertex AI): OAuth-Bearer.
+    Google(crate::vertex::Auth),
+}
+
+/// Ziel Vertex AI (E61): URL für Streams und `anthropic_version` im Body.
+#[derive(Debug, Clone)]
+struct VertexTarget {
+    stream_uri: Uri,
+    version: String,
 }
 
 /// Adapter für die Anthropic Messages API.
@@ -300,6 +316,8 @@ pub struct AnthropicAdapter {
     forward_client_beta: bool,
     options: RequestOptions,
     caps: Capabilities,
+    /// Claude auf Vertex AI (`None` = Messages API).
+    vertex: Option<VertexTarget>,
 }
 
 fn valid_token(s: &str) -> bool {
@@ -328,10 +346,126 @@ impl AnthropicAdapter {
         Self::build(dep, Some(env))
     }
 
+    /// Claude auf Vertex AI (`:rawPredict`/`:streamRawPredict`, E61); URLs und Anmeldung aus
+    /// [`crate::vertex::VertexAdapter::claude`].
+    pub(crate) fn for_vertex(
+        dep: &DeploymentCtx,
+        uri: Uri,
+        stream_uri: Uri,
+        auth: crate::vertex::Auth,
+    ) -> Result<Self, ConfigError> {
+        let s = Settings::of(dep);
+        let version = s
+            .str("anthropicVersion")?
+            .unwrap_or(VERTEX_ANTHROPIC_VERSION);
+        if !valid_token(version) {
+            return Err(s.invalid(format!("settings.anthropicVersion {version:?} ungültig")));
+        }
+        let mut a = Self::build_with(dep, Some((uri, Auth::Google(auth))), None)?;
+        a.vertex = Some(VertexTarget {
+            stream_uri,
+            version: version.to_owned(),
+        });
+        Ok(a)
+    }
+
     fn build(
         dep: &DeploymentCtx,
         entra_env: Option<&crate::entra::EntraEnv>,
     ) -> Result<Self, ConfigError> {
+        Self::build_with(dep, None, entra_env)
+    }
+
+    fn build_with(
+        dep: &DeploymentCtx,
+        target: Option<(Uri, Auth)>,
+        entra_env: Option<&crate::entra::EntraEnv>,
+    ) -> Result<Self, ConfigError> {
+        let s = Settings::of(dep);
+        let spec = &dep.deployment.spec;
+        let vertex = target.is_some();
+        let (uri, auth) = match target {
+            Some(t) => t,
+            None => Self::messages_target(dep, entra_env)?,
+        };
+        let version = if vertex {
+            DEFAULT_ANTHROPIC_VERSION
+        } else {
+            s.str("anthropicVersion")?
+                .unwrap_or(DEFAULT_ANTHROPIC_VERSION)
+        };
+        if !valid_token(version) {
+            return Err(s.invalid(format!("settings.anthropicVersion {version:?} ungültig")));
+        }
+        let mut betas = Vec::new();
+        for b in s.str_list("anthropicBeta")? {
+            if !valid_token(b) {
+                return Err(s.invalid(format!("settings.anthropicBeta: {b:?} ungültig")));
+            }
+            betas.push(b.to_owned());
+        }
+        let reasoning_mode = match s.str("reasoningMode")? {
+            None => ReasoningMode::Adaptive,
+            Some(m) => ReasoningMode::parse(m).ok_or_else(|| {
+                s.invalid(format!(
+                    "settings.reasoningMode = {m:?} unbekannt (adaptive, effort, budget, off)"
+                ))
+            })?,
+        };
+        let drop_sampling = match s.bool("dropSampling")? {
+            Some(b) => b,
+            None => version >= SAMPLING_REMOVED_SINCE,
+        };
+
+        Ok(Self {
+            uri,
+            vertex: None,
+            provider_model: spec.provider_model.clone(),
+            auth,
+            version: HeaderValue::from_str(version)
+                .map_err(|_| s.invalid("settings.anthropicVersion ungültig"))?,
+            betas,
+            forward_client_beta: s.bool("forwardClientBeta")?.unwrap_or(true),
+            options: RequestOptions {
+                default_max_tokens: s
+                    .positive_u64("defaultMaxTokens")?
+                    .unwrap_or(anthropic::DEFAULT_MAX_TOKENS),
+                reasoning_mode,
+                drop_sampling,
+                thinking_budget_policy: match s.str("thinkingBudgetPolicy")? {
+                    None => ThinkingBudgetPolicy::default(),
+                    Some(p) => ThinkingBudgetPolicy::parse(p).ok_or_else(|| {
+                        s.invalid(format!(
+                            "settings.thinkingBudgetPolicy = {p:?} unbekannt \
+                             (raise-max-tokens, cap-budget)"
+                        ))
+                    })?,
+                },
+                model_rules: crate::claude::ClaudeRules::from_settings(&s, &spec.provider_model)?,
+            },
+            caps: Capabilities {
+                chat: true,
+                streaming: true,
+                tools: true,
+                vision: true,
+                json_schema: true,
+                reasoning: true,
+                embeddings: false,
+                images: false,
+                audio_transcription: false,
+                audio_speech: false,
+                stream_usage: true,
+                max_tokens_field: MaxTokensField::MaxTokens,
+                n_choices: false,
+            },
+        })
+    }
+
+    /// URL der Messages API und Anmeldung aus `settings.auth`.
+    fn messages_target(
+        dep: &DeploymentCtx,
+        entra_env: Option<&crate::entra::EntraEnv>,
+    ) -> Result<(Uri, Auth), ConfigError> {
         let s = Settings::of(dep);
         let spec = &dep.deployment.spec;
         let auth = match s.str("auth")?.unwrap_or("apiKey") {
@@ -376,73 +510,7 @@ impl AnthropicAdapter {
             join(base, "/v1/messages")
         };
 
-        let version = s
-            .str("anthropicVersion")?
-            .unwrap_or(DEFAULT_ANTHROPIC_VERSION);
-        if !valid_token(version) {
-            return Err(s.invalid(format!("settings.anthropicVersion {version:?} ungültig")));
-        }
-        let mut betas = Vec::new();
-        for b in s.str_list("anthropicBeta")? {
-            if !valid_token(b) {
-                return Err(s.invalid(format!("settings.anthropicBeta: {b:?} ungültig")));
-            }
-            betas.push(b.to_owned());
-        }
-        let reasoning_mode = match s.str("reasoningMode")? {
-            None => ReasoningMode::Adaptive,
-            Some(m) => ReasoningMode::parse(m).ok_or_else(|| {
-                s.invalid(format!(
-                    "settings.reasoningMode = {m:?} unbekannt (adaptive, effort, budget, off)"
-                ))
-            })?,
-        };
-        let drop_sampling = match s.bool("dropSampling")? {
-            Some(b) => b,
-            None => version >= SAMPLING_REMOVED_SINCE,
-        };
-
-        Ok(Self {
-            uri: parse_uri(&s, &url)?,
-            provider_model: spec.provider_model.clone(),
-            auth,
-            version: HeaderValue::from_str(version)
-                .map_err(|_| s.invalid("settings.anthropicVersion ungültig"))?,
-            betas,
-            forward_client_beta: s.bool("forwardClientBeta")?.unwrap_or(true),
-            options: RequestOptions {
-                default_max_tokens: s
-                    .positive_u64("defaultMaxTokens")?
-                    .unwrap_or(anthropic::DEFAULT_MAX_TOKENS),
-                reasoning_mode,
-                drop_sampling,
-                thinking_budget_policy: match s.str("thinkingBudgetPolicy")? {
-                    None => ThinkingBudgetPolicy::default(),
-                    Some(p) => ThinkingBudgetPolicy::parse(p).ok_or_else(|| {
-                        s.invalid(format!(
-                            "settings.thinkingBudgetPolicy = {p:?} unbekannt \
-                             (raise-max-tokens, cap-budget)"
-                        ))
-                    })?,
-                },
-                model_rules: crate::claude::ClaudeRules::from_settings(&s, &spec.provider_model)?,
-            },
-            caps: Capabilities {
-                chat: true,
-                streaming: true,
-                tools: true,
-                vision: true,
-                json_schema: true,
-                reasoning: true,
-                embeddings: false,
-                images: false,
-                audio_transcription: false,
-                audio_speech: false,
-                stream_usage: true,
-                max_tokens_field: MaxTokensField::MaxTokens,
-                n_choices: false,
-            },
-        })
+        Ok((parse_uri(&s, &url)?, auth))
     }
 
     /// Ziel-URL (für Tests und Diagnose).
@@ -459,7 +527,7 @@ impl AnthropicAdapter {
     pub fn entra_source(&self) -> Option<&Arc<crate::entra::EntraTokenSource>> {
         match &self.auth {
             Auth::Entra(src) => Some(src),
-            Auth::ApiKey(_) => None,
+            Auth::ApiKey(_) | Auth::Google(_) => None,
         }
     }
 
@@ -482,7 +550,11 @@ impl AnthropicAdapter {
 
 impl Provider for AnthropicAdapter {
     fn kind(&self) -> ProviderKind {
-        ProviderKind::Anthropic
+        if self.vertex.is_some() {
+            ProviderKind::Vertex
+        } else {
+            ProviderKind::Anthropic
+        }
     }
 
     fn capabilities(&self) -> &Capabilities {
@@ -503,6 +575,7 @@ impl Provider for AnthropicAdapter {
                 src.use_client(client);
                 Some(Box::pin(src.ensure()))
             }
+            Auth::Google(g) => g.prepare(client),
             Auth::ApiKey(_) => None,
         }
     }
@@ -516,11 +589,26 @@ impl Provider for AnthropicAdapter {
         let stream = req.is_stream();
         let beta = self.beta_header(&req.hints.anthropic_beta);
         let wire = self.options.to_wire(req, losses)?;
-        let body = serde_json::to_vec(&wire).map_err(internal)?;
+        let body = match &self.vertex {
+            None => serde_json::to_vec(&wire).map_err(internal)?,
+            Some(v) => {
+                // Vertex AI: Modell steht in der URL, Version im Body.
+                let mut body = serde_json::to_value(&wire).map_err(internal)?;
+                if let Some(o) = body.as_object_mut() {
+                    o.remove("model");
+                    o.insert("anthropic_version".into(), Value::String(v.version.clone()));
+                }
+                serde_json::to_vec(&body).map_err(internal)?
+            }
+        };
+        let uri = match &self.vertex {
+            Some(v) if stream => v.stream_uri.clone(),
+            _ => self.uri.clone(),
+        };
 
         let mut builder = http::Request::builder()
             .method(Method::POST)
-            .uri(self.uri.clone())
+            .uri(uri)
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
             .header(
                 ACCEPT,
@@ -530,8 +618,10 @@ impl Provider for AnthropicAdapter {
                     "application/json"
                 }),
             )
-            .header(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE))
-            .header(ANTHROPIC_VERSION, self.version.clone());
+            .header(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
+        if self.vertex.is_none() {
+            builder = builder.header(ANTHROPIC_VERSION, self.version.clone());
+        }
         builder = match &self.auth {
             Auth::ApiKey(key) => builder.header(X_API_KEY, key.clone()),
             Auth::Entra(src) => {
@@ -540,6 +630,7 @@ impl Provider for AnthropicAdapter {
                     .ok_or_else(|| internal("Entra-ID-Token enthält unzulässige Zeichen"))?;
                 builder.header(AUTHORIZATION, value)
             }
+            Auth::Google(g) => g.apply(builder)?,
         };
         if let Some(b) = beta {
             builder = builder.header(ANTHROPIC_BETA, b);
@@ -567,6 +658,11 @@ impl Provider for AnthropicAdapter {
         headers: &HeaderMap,
         body: &[u8],
     ) -> UpstreamError {
+        // Vertex AI meldet Fehler vor dem Modell (Quota, Rechte, Modell unbekannt) im
+        // Google-Format (`error.status`), Fehler des Modells im Anthropic-Format.
+        if self.vertex.is_some() && is_google_error(body) {
+            return crate::vertex::classify_gemini_error(status, headers, body);
+        }
         classify_anthropic_error(status, headers, body)
     }
 }
@@ -574,6 +670,20 @@ impl Provider for AnthropicAdapter {
 // ---------------------------------------------------------------------------------------------
 // Fehlerklassifikation
 // ---------------------------------------------------------------------------------------------
+
+/// Google-Fehlerformat (`{"error": {"code", "message", "status"}}`, auch als Liste)?
+fn is_google_error(body: &[u8]) -> bool {
+    let Ok(v) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    let v = match v {
+        Value::Array(mut a) if !a.is_empty() => a.swap_remove(0),
+        v => v,
+    };
+    v.get("error")
+        .and_then(|e| e.get("status"))
+        .is_some_and(Value::is_string)
+}
 
 fn is_context_length(message: &str) -> bool {
     let m = message.to_ascii_lowercase();

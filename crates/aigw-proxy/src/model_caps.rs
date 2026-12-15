@@ -6,10 +6,14 @@
 //! Quelle je Feld, in dieser Reihenfolge:
 //!
 //! 1. `spec.modelInfo` der Modellgruppe (YAML/GitOps, Admin-UI),
-//! 2. abgeleitet aus den aktiven Deployments – nur, wo es sicher ist und **alle** Deployments
-//!    übereinstimmen: Claude-Modelle ab Generation 4 können Bilder lesen, Tools aufrufen und
-//!    denken ([`aigw_providers::claude::is_current_generation`], mit
-//!    `settings.modelRulesModel` für Foundry-Deployment-Namen bzw. Bedrock-ARNs),
+//! 2. abgeleitet aus den aktiven Deployments – je Feld nur, wo es sicher ist und **alle**
+//!    Deployments übereinstimmen (Modellname bzw. `settings.modelRulesModel` für
+//!    Foundry-Deployment-Namen und Bedrock-ARNs):
+//!    - Claude ab Generation 4 (Anthropic, Bedrock, Vertex AI;
+//!      [`aigw_providers::claude::is_current_generation`]): Bilder, Tools, Reasoning,
+//!      Prompt-Caching; JSON-Schema ab 4.5 (nicht auf Vertex AI),
+//!    - Gemini ab 2.0 (Gemini API, Vertex AI; [`aigw_providers::vertex::gemini_model_caps`],
+//!      E61): Bilder, Tools, JSON-Schema; Reasoning und (implizites) Caching ab 2.5,
 //! 3. sonst fehlt das Feld (kein Raten).
 //!
 //! `mode` folgt aus `spec.capabilities` (Chat vor allem anderen).
@@ -39,6 +43,61 @@ fn may_serve_claude(p: ProviderKind) -> bool {
     )
 }
 
+/// Abgeleitete Fähigkeiten eines Deployments (`None` = unbekannt).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Derived {
+    tools: Option<bool>,
+    vision: Option<bool>,
+    reasoning: Option<bool>,
+    caching: Option<bool>,
+    schema: Option<bool>,
+}
+
+impl Derived {
+    /// Feldweise: ein Wert nur, wenn beide übereinstimmen.
+    fn agree(self, o: Self) -> Self {
+        let f = |a: Option<bool>, b: Option<bool>| if a == b { a } else { None };
+        Self {
+            tools: f(self.tools, o.tools),
+            vision: f(self.vision, o.vision),
+            reasoning: f(self.reasoning, o.reasoning),
+            caching: f(self.caching, o.caching),
+            schema: f(self.schema, o.schema),
+        }
+    }
+}
+
+/// Ableitung aus Anbieter und Modellname eines Deployments.
+fn derive(d: &aigw_core::resource::DeploymentSpec) -> Derived {
+    let model = match d.settings.get("modelRulesModel") {
+        Some(Value::String(m)) => m.as_str(),
+        _ => d.provider_model.as_str(),
+    };
+    if may_serve_claude(d.provider) && aigw_providers::claude::is_current_generation(model) {
+        return Derived {
+            tools: Some(true),
+            vision: Some(true),
+            reasoning: Some(true),
+            caching: Some(true),
+            schema: (d.provider != ProviderKind::Vertex
+                && aigw_providers::claude::supports_structured_output(model))
+            .then_some(true),
+        };
+    }
+    if d.provider == ProviderKind::Vertex
+        && let Some(g) = aigw_providers::vertex::gemini_model_caps(model)
+    {
+        return Derived {
+            tools: Some(g.tools),
+            vision: Some(g.vision),
+            reasoning: Some(g.reasoning),
+            caching: g.prompt_caching.then_some(true),
+            schema: Some(g.response_schema),
+        };
+    }
+    Derived::default()
+}
+
 /// Fähigkeiten der Gruppe (siehe Moduldoku).
 pub(crate) fn caps_for(g: &ModelGroupCtx) -> ModelCaps {
     let spec = &g.group.spec;
@@ -52,27 +111,23 @@ pub(crate) fn caps_for(g: &ModelGroupCtx) -> ModelCaps {
         mode: Some(mode_of(mode).to_owned()),
         ..ModelCaps::default()
     };
-    // Ableitung: nur Chat-Gruppen, nur wenn alle aktiven Deployments Claude ≥ 4 sind.
-    let active: Vec<_> = g
-        .deployments
-        .iter()
-        .map(|d| &d.deployment.spec)
-        .filter(|d| d.enabled)
-        .collect();
-    let claude = mode == ModelCapability::Chat
-        && !active.is_empty()
-        && active.iter().all(|d| {
-            let model = match d.settings.get("modelRulesModel") {
-                Some(Value::String(m)) => m.as_str(),
-                _ => d.provider_model.as_str(),
-            };
-            may_serve_claude(d.provider) && aigw_providers::claude::is_current_generation(model)
-        });
-    if claude {
-        out.supports_function_calling = Some(true);
-        out.supports_vision = Some(true);
-        out.supports_reasoning = Some(true);
-    }
+    // Ableitung: nur Chat-Gruppen, je Feld nur, wenn alle aktiven Deployments übereinstimmen.
+    let derived = if mode == ModelCapability::Chat {
+        g.deployments
+            .iter()
+            .map(|d| &d.deployment.spec)
+            .filter(|d| d.enabled)
+            .map(derive)
+            .reduce(Derived::agree)
+            .unwrap_or_default()
+    } else {
+        Derived::default()
+    };
+    out.supports_function_calling = derived.tools;
+    out.supports_vision = derived.vision;
+    out.supports_reasoning = derived.reasoning;
+    out.supports_prompt_caching = derived.caching;
+    out.supports_response_schema = derived.schema;
     if let Some(i) = &spec.model_info {
         if i.tools.is_some() {
             out.supports_function_calling = i.tools;
@@ -82,6 +137,12 @@ pub(crate) fn caps_for(g: &ModelGroupCtx) -> ModelCaps {
         }
         if i.reasoning.is_some() {
             out.supports_reasoning = i.reasoning;
+        }
+        if i.prompt_caching.is_some() {
+            out.supports_prompt_caching = i.prompt_caching;
+        }
+        if i.response_schema.is_some() {
+            out.supports_response_schema = i.response_schema;
         }
         if !i.reasoning_efforts.is_empty() {
             out.supported_reasoning_efforts = i
@@ -214,6 +275,61 @@ mod tests {
         assert_eq!(caps_for(&g).supports_reasoning, None);
         let g = group(vec![], &[(ProviderKind::OpenAi, "claude-sonnet-4-5")]);
         assert_eq!(caps_for(&g).supports_vision, None, "Anbieter passt nicht");
+        let c = caps_for(&group(
+            vec![],
+            &[(ProviderKind::Bedrock, "us.anthropic.claude-opus-5-5-v1:0")],
+        ));
+        assert_eq!(c.supports_prompt_caching, Some(true));
+        assert_eq!(c.supports_response_schema, Some(true));
+        // Vertex AI: Claude ohne JSON-Schema-Ableitung.
+        let c = caps_for(&group(
+            vec![],
+            &[(ProviderKind::Vertex, "claude-sonnet-4-5@20250929")],
+        ));
+        assert_eq!(c.supports_reasoning, Some(true));
+        assert_eq!(c.supports_response_schema, None);
+    }
+
+    #[test]
+    fn gemini_is_derived() {
+        let c = caps_for(&group(
+            vec![],
+            &[(ProviderKind::Vertex, "gemini-3.6-flash")],
+        ));
+        assert_eq!(c.supports_function_calling, Some(true));
+        assert_eq!(c.supports_vision, Some(true));
+        assert_eq!(c.supports_reasoning, Some(true));
+        assert_eq!(c.supports_response_schema, Some(true));
+        assert_eq!(c.supports_prompt_caching, Some(true));
+        let c = caps_for(&group(
+            vec![],
+            &[(ProviderKind::Vertex, "gemini-2.0-flash")],
+        ));
+        assert_eq!(c.supports_reasoning, Some(false));
+        assert_eq!(c.supports_prompt_caching, None);
+        // Gemischte Gruppe Claude + Gemini: nur Gemeinsames.
+        let c = caps_for(&group(
+            vec![],
+            &[
+                (ProviderKind::Anthropic, "claude-sonnet-4-5"),
+                (ProviderKind::Vertex, "gemini-3-pro-preview"),
+            ],
+        ));
+        assert_eq!(c.supports_vision, Some(true));
+        assert_eq!(c.supports_reasoning, Some(true));
+        assert_eq!(c.supports_response_schema, Some(true));
+        assert_eq!(c.supports_prompt_caching, Some(true));
+        // Embedding-Modell bzw. anderer Anbieter: nichts.
+        let c = caps_for(&group(
+            vec![],
+            &[(ProviderKind::Vertex, "gemini-embedding-001")],
+        ));
+        assert_eq!(c.supports_vision, None);
+        let c = caps_for(&group(
+            vec![],
+            &[(ProviderKind::OpenAi, "gemini-3.6-flash")],
+        ));
+        assert_eq!(c.supports_vision, None);
     }
 
     #[test]

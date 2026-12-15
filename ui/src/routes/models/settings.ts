@@ -159,7 +159,7 @@ const PROVIDER_SECTIONS: Partial<Record<string, SettingSection>> = {
   vertex: {
     id: 'modelRules',
     title: 'Modellregeln',
-    description: 'Thinking als Stufe oder Budget, Sampling und Speicherung bei Google.',
+    description: 'Thinking als Stufe oder Budget, Sampling, Prefill und Speicherung bei Google. Claude-Modelle (claude-…) laufen über Vertex AI mit den Regeln wie bei Anthropic.',
     fields: [
       {
         path: 'thinkingStyle',
@@ -170,6 +170,7 @@ const PROVIDER_SECTIONS: Partial<Record<string, SettingSection>> = {
         choices: [{ value: 'auto', label: 'automatisch' }, { value: 'level', label: 'Stufe (thinkingLevel)' }, { value: 'budget', label: 'Budget (thinkingBudget)' }],
       },
       DROP_SAMPLING,
+      { path: 'dropPrefill', label: 'Prefill verwerfen', kind: 'bool', def: 'nach Modell', hint: 'Letzte Assistenten-Nachricht nicht senden (ab Gemini 3.6 abgelehnt); mit Hinweis x-aigw-notice.' },
       { path: 'store', label: 'Anfragen bei Google speichern', kind: 'bool', def: 'aus', hint: 'Nur Gemini API (store je Anfrage); Vertex AI kennt das Feld nicht.', when: (s) => s.api !== 'vertex' },
     ],
   },

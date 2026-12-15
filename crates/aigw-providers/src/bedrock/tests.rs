@@ -690,9 +690,10 @@ fn claude_rules_on_bedrock() {
         .converse_body(req.clone(), &mut Losses::new())
         .unwrap();
     assert!(v["inferenceConfig"].get("temperature").is_none(), "{v}");
+    // Budget → adaptiv mit passendem Effort (E61: `output_config.effort`).
     assert_eq!(
         v["additionalModelRequestFields"],
-        json!({"thinking": {"type": "adaptive"}})
+        json!({"thinking": {"type": "adaptive"}, "output_config": {"effort": "medium"}})
     );
     // Prefill wird abgelehnt.
     let mut pre = req;
@@ -704,4 +705,49 @@ fn claude_rules_on_bedrock() {
         e.code.as_deref(),
         Some(crate::claude::PREFILL_NOT_SUPPORTED)
     );
+}
+
+/// E61: `reasoning_effort` von OpenAI-Clients für Claude auf Bedrock.
+#[test]
+fn reasoning_effort_for_claude() {
+    let req = |effort: &str| ChatRequest {
+        messages: vec![Message::text(Role::User, "hi")],
+        max_tokens: Some(1000),
+        reasoning: Some(Reasoning {
+            effort: Some(effort.into()),
+            thinking: None,
+        }),
+        ..ChatRequest::default()
+    };
+    // Ab Claude 4.6: adaptiv + output_config.effort.
+    let mut l = Losses::new();
+    let v = adapter("eu.anthropic.claude-opus-4-6-v1:0")
+        .converse_body(req("high"), &mut l)
+        .unwrap();
+    assert_eq!(
+        v["additionalModelRequestFields"],
+        json!({"thinking": {"type": "adaptive"}, "output_config": {"effort": "high"}})
+    );
+    assert!(l.is_empty(), "{l:?}");
+    // Ältere Modelle: Thinking-Budget, max_tokens wird angehoben.
+    let v = adapter("anthropic.claude-sonnet-4-5-20250929-v1:0")
+        .converse_body(req("low"), &mut Losses::new())
+        .unwrap();
+    assert_eq!(
+        v["additionalModelRequestFields"],
+        json!({"thinking": {"type": "enabled", "budget_tokens": 2048}})
+    );
+    assert_eq!(v["inferenceConfig"]["maxTokens"], 3048);
+    // none: kein Thinking.
+    let v = adapter("eu.anthropic.claude-opus-4-6-v1:0")
+        .converse_body(req("none"), &mut Losses::new())
+        .unwrap();
+    assert!(v.get("additionalModelRequestFields").is_none(), "{v}");
+    // Andere Modelle: unverändert (Hinweis).
+    let mut l = Losses::new();
+    let v = adapter("amazon.nova-pro-v1:0")
+        .converse_body(req("high"), &mut l)
+        .unwrap();
+    assert!(v.get("additionalModelRequestFields").is_none(), "{v}");
+    assert!(!l.is_empty());
 }

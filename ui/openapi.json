@@ -22907,6 +22907,13 @@
             "description": "Höchstzahl der Ausgabe-Tokens.",
             "minimum": 0
           },
+          "promptCaching": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Unterstützt Prompt-Caching (`supports_prompt_caching`)."
+          },
           "reasoning": {
             "type": [
               "boolean",
@@ -22920,6 +22927,13 @@
               "$ref": "#/components/schemas/ReasoningEffortLevel"
             },
             "description": "Erlaubte Reasoning-Stufen (`reasoning_effort`); leer = nicht angegeben."
+          },
+          "responseSchema": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Unterstützt strukturierte Ausgabe nach JSON-Schema (`supports_response_schema`)."
           },
           "tools": {
             "type": [

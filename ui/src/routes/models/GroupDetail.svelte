@@ -138,6 +138,8 @@
               <div><dt class="text-fg-muted">Reasoning</dt><dd>{yn(mi.reasoning)}{#if mi.reasoningEfforts?.length} ({mi.reasoningEfforts.join(', ')}){/if}</dd></div>
               <div><dt class="text-fg-muted">Bilder</dt><dd>{yn(mi.vision)}</dd></div>
               <div><dt class="text-fg-muted">Tools</dt><dd>{yn(mi.tools)}</dd></div>
+              <div><dt class="text-fg-muted">Prompt-Caching</dt><dd>{yn(mi.promptCaching)}</dd></div>
+              <div><dt class="text-fg-muted">JSON-Schema</dt><dd>{yn(mi.responseSchema)}</dd></div>
               {#if mi.maxInputTokens}<div><dt class="text-fg-muted">Kontextfenster</dt><dd class="num">{mi.maxInputTokens.toLocaleString('de-DE')}</dd></div>{/if}
               {#if mi.maxOutputTokens}<div><dt class="text-fg-muted">Max. Ausgabe</dt><dd class="num">{mi.maxOutputTokens.toLocaleString('de-DE')}</dd></div>{/if}
             </dl>

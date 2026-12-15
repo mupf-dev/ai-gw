@@ -22,8 +22,25 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   `limits`, `allowedModels`, `metadata` und `teams` (Migration 0028), durchgesetzt über alle Keys
   des Nutzers (Budgetebene und Zählerebene `user`, Webhooks mit `level: user`), pflegbar per
   Admin-API, GitOps und LiteLLM-kompatibler Admin-API.
+- **KI-Desktop über weitere Anbieter** (E61): Claude auf **Vertex AI** (`provider: vertex` mit
+  Modell `claude-…`, `:rawPredict`/`:streamRawPredict`, Google-Anmeldung, Claude-Regeln);
+  Fähigkeiten in der Modellliste auch für **Gemini** (Gemini API, Vertex AI) und die neuen Felder
+  `supports_prompt_caching`/`supports_response_schema` (`modelInfo.promptCaching`/`responseSchema`,
+  Formular der Modellgruppe). Integrationstests der Desktop-Wege gegen Ersatz-Server für
+  Anthropic, Gemini API, Vertex AI (Gemini, Claude), Bedrock und Azure OpenAI
+  (`crates/aigw-proxy/tests/desktop_upstreams.rs`). Rezept: `docs/betrieb/rezept-maid.md` §6.
 - **Key neu erzeugen ohne neue Identität** (AIGW-183): `Store::regenerate_api_key` ersetzt das
   Geheimnis eines Keys in derselben Zeile (Budgetstand und Auswertung bleiben, Audit `rotate`).
+
+### Geändert
+
+- **Gemini ab 3.6: Prefill mit Hinweis statt Fehler** (E61): Eine letzte Nachricht vom
+  Assistenten verwirft das Gateway und meldet `x-aigw-notice: params-dropped`
+  (`settings.dropPrefill` übersteuert).
+- **Bedrock/Claude: Reasoning** (E61): `reasoning_effort` von OpenAI-Clients wird adaptives
+  Thinking, ein Effort (auch `output_config.effort` aus `/v1/messages`) geht als
+  `additionalModelRequestFields.output_config.effort` an Claude ab 4.6 statt verworfen zu
+  werden; ältere Claude-Modelle bekommen ein Thinking-Budget.
 
 ## [0.13.0] – 2026-12-14
 

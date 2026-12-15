@@ -326,15 +326,19 @@ Modell-Fähigkeiten, Kosten je Antwort und Health-Endpunkte im LiteLLM-Format (E
 
 **Modellliste.** `GET /v1/models` (OpenAI- und Anthropic-Format) trägt je Modell zusätzlich
 `mode`, `supports_function_calling`, `supports_vision`, `supports_reasoning`,
-`supported_reasoning_efforts`, `max_input_tokens`, `max_output_tokens` – dieselben Namen wie
+`supported_reasoning_efforts`, `supports_prompt_caching`, `supports_response_schema` (E61),
+`max_input_tokens`, `max_output_tokens` – dieselben Namen wie
 `GET /model_group/info` (`{"data": [{"model_group": …, "providers": […], …}]}`). Clients ignorieren
 unbekannte Felder; das Vokabular ist in beiden Endpunkten gleich. Quelle je Feld
 (`crates/aigw-proxy/src/model_caps.rs`):
 
 1. `spec.modelInfo` der Modellgruppe (YAML/GitOps, Formular der Modellgruppe),
-2. sichere Ableitung aus **allen** aktiven Deployments: Claude ab Generation 4
-   (`claude-<familie>-<version>`, auch Bedrock-IDs und `settings.modelRulesModel`) →
-   Reasoning, Bilder, Tools,
+2. sichere Ableitung je Feld, wenn **alle** aktiven Deployments übereinstimmen: Claude ab
+   Generation 4 (`claude-<familie>-<version>`, auch Bedrock-IDs, Vertex AI und
+   `settings.modelRulesModel`) → Reasoning, Bilder, Tools, Prompt-Caching, JSON-Schema ab 4.5
+   (nicht für Claude auf Vertex AI); Gemini ab 2.0 (Gemini API, Vertex AI; E61) → Bilder, Tools,
+   JSON-Schema, ab 2.5 Reasoning und (implizites) Caching; Embedding-, Bild-, Sprach- und
+   Live-Modelle nicht,
 3. sonst fehlt das Feld. Reasoning-Stufen und Token-Grenzen werden nie geraten.
 
 `mode` folgt aus `spec.capabilities` (`chat` vor allem anderen; sonst `embedding`,

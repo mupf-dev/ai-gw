@@ -40,7 +40,7 @@
     { value: 'true', label: 'Ja' },
     { value: 'false', label: 'Nein' },
   ];
-  const blankInfo = () => ({ displayName: '', reasoning: 'auto', vision: 'auto', tools: 'auto', efforts: [] as S['ReasoningEffortLevel'][], maxIn: '', maxOut: '' });
+  const blankInfo = () => ({ displayName: '', reasoning: 'auto', vision: 'auto', tools: 'auto', caching: 'auto', schema: 'auto', efforts: [] as S['ReasoningEffortLevel'][], maxIn: '', maxOut: '' });
   const blank = () => ({ name: '', aliases: '', routing: 'weighted' as S['RoutingStrategy'], fallbacks: [] as S['Fallback'][], capabilities: ['chat'] as S['ModelCapability'][], settings: {} as Record<string, unknown>, info: blankInfo() });
   const tri = (v: boolean | null | undefined) => (v === true ? 'true' : v === false ? 'false' : 'auto');
   const fromTri = (v: string) => (v === 'true' ? true : v === 'false' ? false : undefined);
@@ -89,6 +89,8 @@
           reasoning: tri(s.modelInfo?.reasoning),
           vision: tri(s.modelInfo?.vision),
           tools: tri(s.modelInfo?.tools),
+          caching: tri(s.modelInfo?.promptCaching),
+          schema: tri(s.modelInfo?.responseSchema),
           efforts: [...(s.modelInfo?.reasoningEfforts ?? [])],
           maxIn: s.modelInfo?.maxInputTokens != null ? String(s.modelInfo.maxInputTokens) : '',
           maxOut: s.modelInfo?.maxOutputTokens != null ? String(s.modelInfo.maxOutputTokens) : '',
@@ -130,6 +132,10 @@
     if (r !== undefined) info.reasoning = r;
     if (v !== undefined) info.vision = v;
     if (t !== undefined) info.tools = t;
+    const c = fromTri(inf.caching);
+    const sc = fromTri(inf.schema);
+    if (c !== undefined) info.promptCaching = c;
+    if (sc !== undefined) info.responseSchema = sc;
     if (inf.efforts.length) info.reasoningEfforts = EFFORTS.filter((x) => inf.efforts.includes(x));
     if (inf.maxIn.trim()) info.maxInputTokens = +inf.maxIn;
     if (inf.maxOut.trim()) info.maxOutputTokens = +inf.maxOut;
@@ -225,6 +231,12 @@
         </Field>
         <Field label="Tools">
           {#snippet children({ id })}<Select {id} bind:value={form.info.tools} items={TRI} />{/snippet}
+        </Field>
+        <Field label="Prompt-Caching">
+          {#snippet children({ id })}<Select {id} bind:value={form.info.caching} items={TRI} />{/snippet}
+        </Field>
+        <Field label="JSON-Schema">
+          {#snippet children({ id })}<Select {id} bind:value={form.info.schema} items={TRI} />{/snippet}
         </Field>
         <div class="flex flex-col gap-1.5 sm:col-span-3">
           <span class="text-sm font-medium text-fg">Reasoning-Stufen <span class="text-xs font-normal text-fg-subtle">(keine = nicht angegeben)</span></span>

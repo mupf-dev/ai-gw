@@ -689,6 +689,12 @@ pub struct ModelCaps {
     /// Reasoning/Thinking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_reasoning: Option<bool>,
+    /// Prompt-Caching (`cache_control` bzw. implizites Caching des Anbieters).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_prompt_caching: Option<bool>,
+    /// Strukturierte Ausgabe nach JSON-Schema (`response_format: json_schema`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supports_response_schema: Option<bool>,
     /// Erlaubte `reasoning_effort`-Stufen (leer = nicht bekannt).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supported_reasoning_efforts: Vec<String>,

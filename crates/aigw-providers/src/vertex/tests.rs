@@ -595,3 +595,74 @@ fn stream_blocks_errors_and_truncation() {
         matches!(ev.last(), Some(StreamEvent::Error(e)) if e.code.as_deref() == Some("upstream_stream_truncated"))
     );
 }
+
+/// E61: Claude auf Vertex AI über `:rawPredict`, Fähigkeiten für die Modellliste, Prefill.
+#[test]
+fn claude_on_vertex_and_model_caps() {
+    assert!(is_claude_model("claude-opus-4-6@20260101"));
+    assert!(is_claude_model(
+        "projects/p/locations/global/publishers/anthropic/models/claude-x"
+    ));
+    assert!(!is_claude_model("gemini-3.6-flash"));
+
+    let d = dep(
+        "claude-opus-4-6",
+        &[("accessToken", "tok")],
+        json!({"project": "p", "location": "europe-west1"}),
+    );
+    let a = VertexAdapter::claude(&d, None).unwrap();
+    assert_eq!(
+        a.uri().to_string(),
+        "https://europe-west1-aiplatform.googleapis.com/v1/projects/p/locations/europe-west1/publishers/anthropic/models/claude-opus-4-6:rawPredict"
+    );
+    assert_eq!(a.kind(), ProviderKind::Vertex);
+    let req = ChatRequest {
+        model: "alias".into(),
+        messages: vec![Message::text(Role::User, "hi")],
+        stream: Some(true),
+        ..ChatRequest::default()
+    };
+    let r = a.build_request(req, &mut Losses::new()).unwrap();
+    assert!(r.uri().to_string().ends_with(":streamRawPredict"));
+    assert_eq!(r.headers()["authorization"], "Bearer tok");
+    assert!(r.headers().get("anthropic-version").is_none());
+    let body: Value = serde_json::from_slice(r.body()).unwrap();
+    assert!(body.get("model").is_none());
+    assert_eq!(body["anthropic_version"], "vertex-2023-10-16");
+    // Nur API-Key (Gemini API): kein Claude.
+    assert!(
+        VertexAdapter::claude(&dep("claude-opus-4-6", &[("apiKey", "k")], json!({})), None)
+            .is_err()
+    );
+
+    let c = gemini_model_caps("publishers/google/models/gemini-3.6-flash@001").unwrap();
+    assert!(c.tools && c.vision && c.reasoning && c.response_schema && c.prompt_caching);
+    assert!(!gemini_model_caps("gemini-2.0-flash").unwrap().reasoning);
+    assert!(gemini_model_caps("gemini-embedding-001").is_none());
+    assert!(gemini_model_caps("gemini-1.5-pro").is_none());
+    assert!(gemini_model_caps("learnlm-2.0").is_none());
+
+    // Prefill: ab 3.6 verworfen (Hinweis), bei 3.0 unverändert, abschaltbar.
+    let pre = || ChatRequest {
+        model: "alias".into(),
+        messages: vec![
+            Message::text(Role::User, "JSON bitte"),
+            Message::text(Role::Assistant, "{"),
+        ],
+        ..ChatRequest::default()
+    };
+    let mut l = Losses::new();
+    let b = gemini("gemini-3.6-flash")
+        .gemini_body(pre(), &mut l)
+        .unwrap();
+    assert_eq!(b["contents"].as_array().unwrap().len(), 1);
+    assert!(l.items().iter().any(|i| i.contains("Prefill")), "{l:?}");
+    let b = gemini("gemini-3-pro-preview")
+        .gemini_body(pre(), &mut Losses::new())
+        .unwrap();
+    assert_eq!(b["contents"].as_array().unwrap().len(), 2);
+    let b = gemini_with("gemini-3.6-flash", json!({"dropPrefill": false}))
+        .gemini_body(pre(), &mut Losses::new())
+        .unwrap();
+    assert_eq!(b["contents"].as_array().unwrap().len(), 2);
+}

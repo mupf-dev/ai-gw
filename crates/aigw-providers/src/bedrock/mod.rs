@@ -79,6 +79,8 @@ pub struct BedrockAdapter {
     guardrail: Option<Map<String, Value>>,
     /// Parameterregeln für Claude-Modelle (AIGW-167, [`crate::claude`]).
     model_rules: Option<crate::claude::ClaudeRules>,
+    /// Claude ab 4.6: adaptives Thinking mit `output_config.effort` (E61).
+    adaptive_thinking: bool,
     caps: Capabilities,
     /// Embedding-Modell (AIGW-21): Familie, `InvokeModel`-URL und `input_type` (Cohere).
     embedding: Option<(EmbeddingFamily, Uri)>,
@@ -219,6 +221,9 @@ impl BedrockAdapter {
             additional_fields: s.object("additionalModelRequestFields")?.cloned(),
             guardrail: s.object("guardrailConfig")?.cloned(),
             model_rules: crate::claude::ClaudeRules::from_settings(&s, &spec.provider_model)?,
+            adaptive_thinking: crate::claude::supports_adaptive(
+                s.str("modelRulesModel")?.unwrap_or(&spec.provider_model),
+            ),
             caps: Capabilities {
                 chat: true,
                 streaming: true,
@@ -291,10 +296,42 @@ impl BedrockAdapter {
         mut req: ChatRequest,
         losses: &mut Losses,
     ) -> Result<Value, ApiError> {
+        let anthropic_model = self.is_anthropic();
+        if anthropic_model {
+            map_claude_reasoning(&mut req, self.adaptive_thinking, losses);
+        }
         if let Some(rules) = &self.model_rules {
             rules.apply(&mut req, losses)?;
         }
-        to_converse(req, self.is_anthropic(), losses).map(|mut body| {
+        // Effort für Claude ab 4.6: `output_config.effort` (E61).
+        let effort = if anthropic_model && self.adaptive_thinking {
+            req.reasoning.as_mut().and_then(|r| r.effort.take())
+        } else {
+            None
+        };
+        to_converse(req, anthropic_model, losses).map(|mut body| {
+            if let Some(e) = effort {
+                let e = match e.as_str() {
+                    "minimal" | "none" => {
+                        losses.note(format!("reasoning_effort '{e}' auf 'low' abgebildet"));
+                        "low".to_owned()
+                    }
+                    _ => e,
+                };
+                if let Some(o) = body.as_object_mut() {
+                    let add = o
+                        .entry("additionalModelRequestFields")
+                        .or_insert_with(|| Value::Object(Map::new()));
+                    if let Some(add) = add.as_object_mut() {
+                        let oc = add
+                            .entry("output_config")
+                            .or_insert_with(|| Value::Object(Map::new()));
+                        if let Some(oc) = oc.as_object_mut() {
+                            oc.insert("effort".into(), Value::String(e));
+                        }
+                    }
+                }
+            }
             if let Some(extra) = &self.additional_fields {
                 let target = body
                     .as_object_mut()
@@ -972,6 +1009,54 @@ pub(crate) fn stop_reason(s: &str) -> StopReason {
         "stop_sequence" => StopReason::StopSequence,
         "guardrail_intervened" | "content_filtered" => StopReason::ContentFilter,
         other => StopReason::Other(other.to_owned()),
+    }
+}
+
+/// `reasoning_effort` von OpenAI-Clients für Claude auf Bedrock (E61, wie
+/// [`crate::anthropic::ReasoningMode::Adaptive`] bzw. `Budget`): ab Claude 4.6 adaptives
+/// Thinking (Effort folgt als `output_config.effort`), ältere Modelle mit Thinking-Budget nach
+/// [`crate::anthropic::budget_for_effort`]. Anthropic-Clients steuern `thinking` selbst.
+fn map_claude_reasoning(req: &mut ChatRequest, adaptive: bool, losses: &mut Losses) {
+    if req.source == Some(WireFormat::AnthropicMessages) {
+        return;
+    }
+    let max_tokens = req.max_tokens;
+    let Some(r) = req.reasoning.as_mut() else {
+        return;
+    };
+    let Some(effort) = r.effort.clone() else {
+        return;
+    };
+    if r.thinking.is_some() {
+        return;
+    }
+    if effort == "none" {
+        req.reasoning = None;
+        return;
+    }
+    let thinking = |mode: &str, budget: Option<u64>| aigw_core::ir::Thinking {
+        mode: mode.to_owned(),
+        budget_tokens: budget,
+        display: None,
+        extra: Map::new(),
+    };
+    if adaptive {
+        r.thinking = Some(thinking("adaptive", None));
+    } else {
+        let budget = crate::anthropic::budget_for_effort(&effort);
+        r.effort = None;
+        r.thinking = Some(thinking("enabled", Some(budget)));
+        // `budget_tokens` muss kleiner als `maxTokens` sein.
+        let max = max_tokens.unwrap_or(aigw_core::wire::anthropic::DEFAULT_MAX_TOKENS);
+        if max <= budget {
+            req.max_tokens = Some(budget.saturating_add(max));
+            losses.note(format!(
+                "max_tokens {max} um das Thinking-Budget {budget} erhöht"
+            ));
+        }
+    }
+    if crate::claude::clear_sampling(&mut req.sampling) {
+        losses.note("temperature/top_p/top_k mit Thinking verworfen");
     }
 }
 

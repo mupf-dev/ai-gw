@@ -71,7 +71,10 @@ spec:
   capabilities: [embeddings]   # → mode: embedding
 ```
 
-Ohne `modelInfo` leitet das Gateway bei Claude ab Generation 4 Reasoning, Bilder und Tools ab;
+Ohne `modelInfo` leitet das Gateway bei Claude ab Generation 4 (Anthropic, Bedrock, Vertex AI)
+Reasoning, Bilder, Tools und Prompt-Caching ab, bei Gemini ab 2.0 (Gemini API, Vertex AI) Bilder,
+Tools, JSON-Schema und ab 2.5 Reasoning und Caching (E61; `supports_prompt_caching`,
+`supports_response_schema` lassen sich mit `promptCaching`/`responseSchema` setzen).
 Reasoning-Stufen fehlen dann (der Desktop nimmt in diesem Fall alle Stufen an). Dasselbe Formular
 gibt es in der Admin-UI unter **Modelle → Gruppe → Bearbeiten → Fähigkeiten für Clients**.
 
@@ -183,3 +186,87 @@ erschöpftes Nutzerbudget lehnt mit `429 budget_exceeded` („Budget erschöpft 
   `providers` und `mcp_servers` bleiben leer.
 - **Nicht angeboten:** Organisationen der LiteLLM-API, Budgets je Modell (`model_max_budget`),
   Guardrails, Tags und Aliasse je Key, Einladungs-Mails.
+
+## 6. Weitere Anbieter
+
+E61 · Konzept: [06-streaming-und-anbieter.md](../konzept/06-streaming-und-anbieter.md)
+
+Die Wege des KI-Desktops (Modellkatalog, Chat mit Bildern, Tools und JSON-Schema, `/v1/messages`
+mit Streaming, `tool_use`, `cache_control` und Thinking, Kosten-Header, Tags, Sitzung, Hinweise,
+Budgets je Nutzer) funktionieren auch mit direkt angebundenem Anthropic, der Gemini API (AI
+Studio), Vertex AI (Gemini und Claude) und Bedrock. Geprüft sind sie gegen Ersatz-Server im
+Format des jeweiligen Anbieters (`crates/aigw-proxy/tests/desktop_upstreams.rs`), nicht gegen
+die echten Dienste.
+
+```yaml
+apiVersion: aigw/v1alpha1
+kind: Deployment
+metadata: {name: claude-direkt}
+spec:
+  modelGroup: claude-opus
+  provider: anthropic
+  providerModel: claude-opus-4-6
+  credential: anthropic            # apiKey
+---
+apiVersion: aigw/v1alpha1
+kind: Deployment
+metadata: {name: gemini-studio}
+spec:
+  modelGroup: gemini-flash
+  provider: vertex                 # Gemini API: nur apiKey in den Zugangsdaten
+  providerModel: gemini-3.6-flash
+  credential: gemini-api-key       # apiKey
+---
+apiVersion: aigw/v1alpha1
+kind: Deployment
+metadata: {name: vertex-gemini}
+spec:
+  modelGroup: gemini-pro
+  provider: vertex
+  providerModel: gemini-3.6-pro
+  credential: gcp-sa               # serviceAccountJson
+  settings: {api: vertex, location: europe-west4}
+---
+apiVersion: aigw/v1alpha1
+kind: Deployment
+metadata: {name: vertex-claude}
+spec:
+  modelGroup: claude-opus
+  provider: vertex                 # Modell claude-… → :rawPredict
+  providerModel: claude-opus-4-6
+  credential: gcp-sa
+  settings: {api: vertex, location: europe-west1}
+---
+apiVersion: aigw/v1alpha1
+kind: Deployment
+metadata: {name: bedrock-claude}
+spec:
+  modelGroup: claude-opus
+  provider: bedrock                # Converse
+  providerModel: eu.anthropic.claude-opus-4-6-v1:0
+  credential: aws                  # accessKeyId + secretAccessKey bzw. apiKey
+  settings:
+    region: eu-central-1
+    # bei einer ARN als providerModel: modelRulesModel: claude-opus-4-6
+```
+
+Was das Gateway dabei angleicht:
+
+- **Modellkatalog:** Fähigkeiten werden je Feld nur gemeldet, wenn alle Deployments der Gruppe
+  übereinstimmen. Für Deployment-Namen ohne Modellnamen (Azure, Bedrock-ARNs) `modelInfo` bzw.
+  `settings.modelRulesModel` setzen.
+- **Claude auf Vertex AI:** `provider: vertex` mit Modell `claude-…` spricht
+  `…/publishers/anthropic/models/{model}:rawPredict` an (Thinking, `cache_control`,
+  `anthropic-beta` wie bei Anthropic). JSON-Schema wird nicht abgeleitet (`responseSchema` in
+  `modelInfo` setzen, wenn das Modell es dort kann).
+- **Bedrock:** `reasoning_effort` aus dem Chat wird adaptives Thinking mit
+  `output_config.effort` (ältere Modelle: Thinking-Budget); `cache_control` wird zu Cache-Punkten.
+  Bilder nur als Base64 (keine URLs).
+- **Gemini:** `cache_control` gibt es nicht (Gemini cached implizit) – Hinweis
+  `x-aigw-notice: params-dropped`. Prefill (letzte Nachricht vom Assistenten) lehnt Gemini ab
+  3.6 ab; das Gateway verwirft ihn mit demselben Hinweis (`settings.dropPrefill: false`
+  schaltet das ab). Claude ab 4.6 lehnt Prefill weiter mit `400 prefill_not_supported` ab.
+- **Fehler** kommen im Format des Endpunkts (OpenAI bzw. Anthropic), mit `Retry-After`, wenn der
+  Anbieter eine Wartezeit nennt (Bedrock nennt keine).
+- **Kosten** gelten nach der Preistabelle je Anbieter und Modell (`provider` im Preis), inklusive
+  Cache-Lesen und -Schreiben; Budgets je Nutzer greifen über alle Anbieter.

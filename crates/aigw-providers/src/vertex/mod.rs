@@ -76,11 +76,105 @@ pub enum GeminiApi {
     Vertex,
 }
 
+/// Anmeldung bei Google (auch für Claude auf Vertex AI, [`crate::anthropic`]).
 #[derive(Debug, Clone)]
-enum Auth {
+pub(crate) enum Auth {
     ApiKey(HeaderValue),
     ServiceAccount(Arc<ServiceAccountTokenSource>),
     Token(Arc<dyn TokenSource>),
+}
+
+impl Auth {
+    /// Token vor der Anfrage holen (Service-Account).
+    pub(crate) fn prepare(&self, client: &crate::UpstreamClient) -> Option<PrepareFuture<'_>> {
+        match self {
+            Self::ServiceAccount(src) => {
+                src.use_client(client);
+                Some(Box::pin(src.ensure()))
+            }
+            _ => None,
+        }
+    }
+
+    /// Setzt `x-goog-api-key` bzw. `Authorization: Bearer`.
+    pub(crate) fn apply(
+        &self,
+        builder: http::request::Builder,
+    ) -> Result<http::request::Builder, ApiError> {
+        let token = match self {
+            Self::ApiKey(v) => {
+                return Ok(builder.header(HeaderName::from_static("x-goog-api-key"), v.clone()));
+            }
+            Self::ServiceAccount(src) => src.bearer_token()?,
+            Self::Token(src) => src.bearer_token()?,
+        };
+        let mut v = HeaderValue::from_str(&format!("Bearer {}", token.expose()))
+            .map_err(|_| internal("Token enthält unzulässige Zeichen"))?;
+        v.set_sensitive(true);
+        Ok(builder.header(AUTHORIZATION, v))
+    }
+}
+
+/// Fähigkeiten eines Gemini-Chatmodells für die Modellliste (E61).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GeminiModelCaps {
+    /// Tools (Function Calling).
+    pub tools: bool,
+    /// Bilder als Eingabe.
+    pub vision: bool,
+    /// Thinking (ab Gemini 2.5).
+    pub reasoning: bool,
+    /// Strukturierte Ausgabe (`responseSchema`).
+    pub response_schema: bool,
+    /// Implizites Caching (ab Gemini 2.5).
+    pub prompt_caching: bool,
+}
+
+/// Fähigkeiten nach Modellname (`gemini-<major>[.<minor>]-…`, ab 2.0); `None` für andere
+/// Modelle und Sondermodelle (Embeddings, Bild, Sprache, Live).
+pub fn gemini_model_caps(model: &str) -> Option<GeminiModelCaps> {
+    let lower = model.to_ascii_lowercase();
+    let base = lower.rsplit('/').next().unwrap_or(&lower);
+    let base = base.split('@').next().unwrap_or(base);
+    if [
+        "embedding",
+        "image",
+        "tts",
+        "live",
+        "audio",
+        "veo",
+        "imagen",
+    ]
+    .iter()
+    .any(|w| base.contains(w))
+    {
+        return None;
+    }
+    let tok = base.strip_prefix("gemini-")?.split('-').next()?;
+    let mut parts = tok.split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = match parts.next() {
+        Some(m) => m.parse().ok()?,
+        None => 0,
+    };
+    let v = major * 10 + minor.min(9);
+    (v >= 20).then_some(GeminiModelCaps {
+        tools: true,
+        vision: true,
+        reasoning: v >= 25,
+        response_schema: true,
+        prompt_caching: v >= 25,
+    })
+}
+
+/// Claude-Modell auf Vertex AI (Publisher `anthropic`)? `claude-…` bzw. ein Pfad mit
+/// `publishers/anthropic/`.
+pub fn is_claude_model(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    m.contains("publishers/anthropic/")
+        || m.rsplit('/')
+            .next()
+            .is_some_and(|b| b.starts_with("claude-"))
 }
 
 /// Adapter für Gemini (Gemini API und Vertex AI).
@@ -137,6 +231,9 @@ fn valid_model_path(s: &str) -> bool {
 impl VertexAdapter {
     /// Fabrik für die [`Registry`](crate::Registry).
     pub fn factory(dep: &DeploymentCtx) -> Result<Arc<dyn Provider>, ConfigError> {
+        if is_claude_model(&dep.deployment.spec.provider_model) {
+            return Ok(Arc::new(Self::claude(dep, None)?));
+        }
         Ok(Arc::new(Self::from_deployment(dep)?))
     }
 
@@ -154,10 +251,34 @@ impl VertexAdapter {
         Self::build(dep, Some(tokens))
     }
 
-    fn build(
+    /// Claude auf Vertex AI (Publisher `anthropic`, `:rawPredict`/`:streamRawPredict`):
+    /// Anthropic-Adapter mit Google-Anmeldung (E61). Nur `api: vertex`.
+    pub fn claude(
         dep: &DeploymentCtx,
         tokens: Option<Arc<dyn TokenSource>>,
-    ) -> Result<Self, ConfigError> {
+    ) -> Result<crate::anthropic::AnthropicAdapter, ConfigError> {
+        let s = Settings::of(dep);
+        let (api, base, auth) = Self::target(dep, tokens, "anthropic")?;
+        if api != GeminiApi::Vertex {
+            return Err(s.invalid(
+                "Claude-Modelle gibt es nur über Vertex AI (settings.api: vertex, \
+                 Service-Account oder accessToken)",
+            ));
+        }
+        crate::anthropic::AnthropicAdapter::for_vertex(
+            dep,
+            parse_uri(&s, &format!("{base}:rawPredict"))?,
+            parse_uri(&s, &format!("{base}:streamRawPredict"))?,
+            auth,
+        )
+    }
+
+    /// API, Basis-URL des Modells (ohne `:methode`) und Anmeldung.
+    fn target(
+        dep: &DeploymentCtx,
+        tokens: Option<Arc<dyn TokenSource>>,
+        publisher: &str,
+    ) -> Result<(GeminiApi, String, Auth), ConfigError> {
         let s = Settings::of(dep);
         let spec = &dep.deployment.spec;
         let cred = |names: &[&str]| {
@@ -252,7 +373,7 @@ impl VertexAdapter {
                     format!("{base}/projects/{project}/locations/{location}/{m}")
                 } else {
                     format!(
-                        "{base}/projects/{project}/locations/{location}/publishers/google/models/{m}"
+                        "{base}/projects/{project}/locations/{location}/publishers/{publisher}/models/{m}"
                     )
                 };
                 let auth = if let Some(t) = tokens {
@@ -279,6 +400,16 @@ impl VertexAdapter {
                 (url, auth)
             }
         };
+        Ok((api, base, auth))
+    }
+
+    fn build(
+        dep: &DeploymentCtx,
+        tokens: Option<Arc<dyn TokenSource>>,
+    ) -> Result<Self, ConfigError> {
+        let s = Settings::of(dep);
+        let spec = &dep.deployment.spec;
+        let (api, base, auth) = Self::target(dep, tokens, "google")?;
         let safety_settings = match s.value("safetySettings") {
             None | Some(Value::Null) => None,
             Some(v @ Value::Array(_)) => Some(v.clone()),
@@ -353,20 +484,7 @@ impl VertexAdapter {
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
             .header(ACCEPT, HeaderValue::from_static(accept))
             .header(USER_AGENT, HeaderValue::from_static(USER_AGENT_VALUE));
-        let token = match &self.auth {
-            Auth::ApiKey(v) => {
-                builder = builder.header(HeaderName::from_static("x-goog-api-key"), v.clone());
-                None
-            }
-            Auth::ServiceAccount(src) => Some(src.bearer_token()?),
-            Auth::Token(src) => Some(src.bearer_token()?),
-        };
-        if let Some(t) = token {
-            let mut v = HeaderValue::from_str(&format!("Bearer {}", t.expose()))
-                .map_err(|_| internal("Token enthält unzulässige Zeichen"))?;
-            v.set_sensitive(true);
-            builder = builder.header(AUTHORIZATION, v);
-        }
+        builder = self.auth.apply(builder)?;
         builder.body(Bytes::from(body)).map_err(internal)
     }
 
@@ -396,6 +514,9 @@ impl VertexAdapter {
     ) -> Result<Value, ApiError> {
         if self.rules.drop_sampling && crate::claude::clear_sampling(&mut req.sampling) {
             losses.note("Gemini: temperature/top_p/top_k verworfen (vom Modell nicht unterstützt)");
+        }
+        if self.rules.no_prefill && drop_prefill(&mut req) {
+            losses.note("Gemini: Prefill (letzte Assistenten-Nachricht) verworfen (vom Modell nicht unterstützt)");
         }
         let mut body = to_gemini(req, &self.rules, losses)?;
         if let Some(o) = body.as_object_mut() {
@@ -428,13 +549,7 @@ impl Provider for VertexAdapter {
     }
 
     fn prepare(&self, client: &crate::UpstreamClient) -> Option<PrepareFuture<'_>> {
-        match &self.auth {
-            Auth::ServiceAccount(src) => {
-                src.use_client(client);
-                Some(Box::pin(src.ensure()))
-            }
-            _ => None,
-        }
+        self.auth.prepare(client)
     }
 
     fn build_request(
@@ -1233,6 +1348,29 @@ pub(crate) fn usage(u: &Value) -> Usage {
         reasoning_tokens: thoughts,
         ..Usage::default()
     }
+}
+
+/// Entfernt einen Prefill: eine letzte Nachricht vom Assistenten ohne Tool-Aufrufe (E61).
+fn drop_prefill(req: &mut ChatRequest) -> bool {
+    let Some(i) = req
+        .messages
+        .iter()
+        .rposition(|m| !matches!(m.role, Role::System | Role::Developer))
+    else {
+        return false;
+    };
+    let m = &req.messages[i];
+    let tool_calls = match &m.content {
+        Content::Text(_) => false,
+        Content::Parts(parts) => parts
+            .iter()
+            .any(|p| matches!(p.kind, PartKind::ToolCall { .. })),
+    };
+    if m.role != Role::Assistant || tool_calls {
+        return false;
+    }
+    req.messages.remove(i);
+    true
 }
 
 /// Ein Gemini-Teil → IR-Teil (`None` = ohne Inhalt).
