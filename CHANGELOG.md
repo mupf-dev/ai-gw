@@ -7,6 +7,8 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+## [0.14.0] – 2026-12-15
+
 ### Hinzugefügt
 
 - **LiteLLM-kompatible Admin-API** (AIGW-183, E58, `admin.litellm_api.enabled`, Standard aus, nur
@@ -1014,7 +1016,8 @@ Vorabständen):
 
 - GitOps-Manifeste: höchstens 1 024 YAML-Dokumente je Datei.
 
-[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.14.0
 [0.13.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.13.0
 [0.12.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.12.0
 [0.11.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.11.0
