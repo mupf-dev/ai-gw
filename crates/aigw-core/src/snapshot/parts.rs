@@ -241,11 +241,28 @@ fn normalize_key(mut key: ApiKey) -> Option<ApiKey> {
     Some(key)
 }
 
+/// Nutzer nach Name (für die Key-Kontexte, AIGW-183).
+fn users_by_name(
+    users: &[Arc<crate::resource::User>],
+) -> HashMap<&str, &Arc<crate::resource::User>> {
+    users
+        .iter()
+        .map(|u| (u.metadata.name.as_str(), u))
+        .collect()
+}
+
 fn key_ctx(
     key: ApiKey,
     teams: &HashMap<&str, &Arc<Team>>,
     orgs: &HashMap<&str, &Arc<Organization>>,
+    users: &HashMap<&str, &Arc<crate::resource::User>>,
 ) -> KeyCtx {
+    let user = key
+        .spec
+        .user
+        .as_deref()
+        .and_then(|n| users.get(n))
+        .map(|u| Arc::clone(u));
     let team = key
         .spec
         .team
@@ -262,6 +279,7 @@ fn key_ctx(
         key,
         team,
         organization,
+        user,
         expires_at,
     }
 }
@@ -324,15 +342,18 @@ impl Snapshot {
         for t in parts.teams {
             snap.teams.insert(t.id, Arc::new(t));
         }
+        // Nutzer vor den Keys (AIGW-183: Key-Kontext mit Nutzer).
+        set_users(&mut snap, parts.users.into_iter().map(Arc::new).collect());
         {
             let orgs = by_name(&snap.organizations);
             let teams = by_name(&snap.teams);
+            let users = users_by_name(&snap.users);
             snap.keys.reserve(parts.keys.len());
             for (hash, key) in parts.keys {
                 if let Some(key) = normalize_key(key) {
                     snap.key_ids.insert(key.id, hash);
                     snap.keys
-                        .insert(hash, Arc::new(key_ctx(key, &teams, &orgs)));
+                        .insert(hash, Arc::new(key_ctx(key, &teams, &orgs, &users)));
                 }
             }
         }
@@ -396,7 +417,6 @@ impl Snapshot {
         }
         snap.mcp_grants = parts.mcp_grants.into_iter().map(Arc::new).collect();
         sort_grants(&mut snap.mcp_grants);
-        set_users(&mut snap, parts.users.into_iter().map(Arc::new).collect());
         snap.mcp_credential_bindings = parts
             .mcp_credential_bindings
             .into_iter()
@@ -505,14 +525,39 @@ impl Snapshot {
         s.teams = self.teams.clone();
         let changed_teams = apply_by_id(&mut s.teams, patch.teams, |t| t.id);
 
+        // Nutzer (AIGW-156) – vor den Keys, deren Kontext den Nutzer trägt (AIGW-183).
+        let mut changed_users: HashSet<String> = HashSet::new();
+        for c in &patch.users {
+            match c {
+                Change::Upsert(u) => {
+                    changed_users.insert(u.metadata.name.clone());
+                    if let Some(old) = self.users.iter().find(|o| o.id == u.id) {
+                        changed_users.insert(old.metadata.name.clone());
+                    }
+                }
+                Change::Remove(id) => {
+                    if let Some(old) = self.users.iter().find(|o| o.id == *id) {
+                        changed_users.insert(old.metadata.name.clone());
+                    }
+                }
+            }
+        }
+        let users = apply_list(&self.users, None, patch.users, |u| u.id, |_| true);
+        set_users(&mut s, users);
+
         // Keys: geänderte über den ID-Index ersetzen (ohne alle Keys zu durchlaufen); Kontexte
-        // von Keys geänderter Teams/Organisationen neu binden (das durchläuft alle Keys).
+        // von Keys geänderter Teams/Organisationen/Nutzer neu binden (das durchläuft alle Keys).
         s.keys = self.keys.clone();
         s.key_ids = self.key_ids.clone();
         let patch_has_keys = !patch.keys.is_empty();
-        if !patch.keys.is_empty() || !changed_orgs.is_empty() || !changed_teams.is_empty() {
+        if !patch.keys.is_empty()
+            || !changed_orgs.is_empty()
+            || !changed_teams.is_empty()
+            || !changed_users.is_empty()
+        {
             let orgs = by_name(&s.organizations);
             let teams = by_name(&s.teams);
+            let users = users_by_name(&s.users);
             for c in &patch.keys {
                 let id = match c {
                     Change::Upsert((_, k)) => k.id,
@@ -522,7 +567,7 @@ impl Snapshot {
                     s.keys.remove(&hash);
                 }
             }
-            if !changed_orgs.is_empty() || !changed_teams.is_empty() {
+            if !changed_orgs.is_empty() || !changed_teams.is_empty() || !changed_users.is_empty() {
                 for ctx in s.keys.values_mut() {
                     let affected = changed_orgs.contains(&ctx.key.spec.organization)
                         || ctx
@@ -530,9 +575,15 @@ impl Snapshot {
                             .spec
                             .team
                             .as_ref()
-                            .is_some_and(|t| changed_teams.contains(t));
+                            .is_some_and(|t| changed_teams.contains(t))
+                        || ctx
+                            .key
+                            .spec
+                            .user
+                            .as_ref()
+                            .is_some_and(|u| changed_users.contains(u));
                     if affected {
-                        *ctx = Arc::new(key_ctx(ctx.key.clone(), &teams, &orgs));
+                        *ctx = Arc::new(key_ctx(ctx.key.clone(), &teams, &orgs, &users));
                     }
                 }
             }
@@ -541,7 +592,8 @@ impl Snapshot {
                     && let Some(key) = normalize_key(key)
                 {
                     s.key_ids.insert(key.id, hash);
-                    s.keys.insert(hash, Arc::new(key_ctx(key, &teams, &orgs)));
+                    s.keys
+                        .insert(hash, Arc::new(key_ctx(key, &teams, &orgs, &users)));
                 }
             }
         }
@@ -797,10 +849,6 @@ impl Snapshot {
             |_| true,
         );
         sort_grants(&mut s.mcp_grants);
-
-        // Nutzer (AIGW-156).
-        let users = apply_list(&self.users, None, patch.users, |u| u.id, |_| true);
-        set_users(&mut s, users);
 
         // Anmelde-Bindungen (AIGW-154).
         s.mcp_credential_bindings = apply_list(

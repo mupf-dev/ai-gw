@@ -54,6 +54,8 @@ pub enum BudgetLevel {
     Team,
     /// API-Key.
     ApiKey,
+    /// Nutzer (AIGW-183): Budget über alle Keys eines Nutzers.
+    User,
     /// Deployment (AIGW-126): Guthaben/Budget eines Anbieter-Deployments; wirkt im Routing
     /// (Überspringen) statt als Ablehnung der Anfrage.
     Deployment,
@@ -66,6 +68,7 @@ impl BudgetLevel {
             Self::Organization => "organization",
             Self::Team => "team",
             Self::ApiKey => "api-key",
+            Self::User => "user",
             Self::Deployment => "deployment",
         }
     }
@@ -76,6 +79,7 @@ impl BudgetLevel {
             "organization" => Self::Organization,
             "team" => Self::Team,
             "api-key" => Self::ApiKey,
+            "user" => Self::User,
             "deployment" => Self::Deployment,
             _ => return None,
         })
@@ -1530,9 +1534,11 @@ mod tests {
             BudgetLevel::Organization,
             BudgetLevel::Team,
             BudgetLevel::ApiKey,
+            BudgetLevel::User,
+            BudgetLevel::Deployment,
         ] {
             assert_eq!(BudgetLevel::from_code(l.as_str()), Some(l));
         }
-        assert_eq!(BudgetLevel::from_code("user"), None);
+        assert_eq!(BudgetLevel::from_code("nutzer"), None);
     }
 }

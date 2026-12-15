@@ -970,6 +970,36 @@ keine Konfigurationsversion und gehört nicht zum Snapshot-Journal.
 Rechte wie Plugin-Bindungen (F183); das Inventar sieht eine eingeschränkte Rolle nur in ihrem
 Bereich. Einzelheiten: [16-tools.md](16-tools.md).
 
+### 5.15 LiteLLM-kompatible Admin-API (AIGW-183, E58)
+
+Für Clients, die bisher ein LiteLLM verwalten (z. B. den Hub eines KI-Desktops), bietet
+`aigw_admin::litellm` die genutzten Routen der LiteLLM-Admin-API im LiteLLM-Format an – an der
+Wurzel der **Datenebene** (dort erwarten die Clients sie neben `/v1`), nur mit
+`admin.litellm_api.enabled` (Standard aus, nur YAML/Umgebung) und Rolle `llm`:
+
+| Route | Abbildung |
+|---|---|
+| `POST /key/generate`, `/key/update`, `GET /key/info` | `ApiKey` (Klartext oder SHA-256 als `key`); Alias in `metadata["litellm.key_alias"]` |
+| `POST /key/block`, `/key/unblock` | `suspended` bzw. `active` |
+| `POST /key/delete` | widerrufen (Hash bleibt der Auswertung zugeordnet) |
+| `POST /key/{key}/regenerate`, `/key/regenerate` | neues Geheimnis in derselben Zeile (`Store::regenerate_api_key`, Audit `rotate`) |
+| `POST /user/new`, `/user/update`, `GET /user/info` | `User` (Budget, Limits, Modelle, Metadaten, Rolle) |
+| `POST /team/new`, `/team/update`, `/team/member_add`, `GET /team/info` | `Team` in `admin.litellm_api.organization`; Mitglieder in `User.spec.teams` |
+| `GET /user/daily/activity` | Rollups je UTC-Tag × Modellgruppe × Key |
+
+- **Anmeldung** über dieselbe `AuthChain` (Admin-API-Keys, Bootstrap-Token); Schreiben verlangt
+  `Write` auf `Global` (globaler `admin` ≙ `proxy_admin`), Lesen `Read` auf `Global`
+  (≙ `proxy_admin_viewer`). `gitops.read_only_admin` sperrt die schreibenden Routen (`403`).
+- **Fehler** im LiteLLM-Format `{"error": {"message", "type", "param", "code"}}` (`401`, `403`,
+  `404`, `400`, `409` – E-Mail eines anderen Nutzers wie bei LiteLLM).
+- **Abweichungen** als Hinweis `x-aigw-notice` (Quelle `litellm-admin`, E56): ignorierte Felder
+  `fields-dropped`, Näherungen `params-changed`. Nicht Abbildbares → `400` mit Begründung.
+- **IDs:** gültige Ressourcennamen bleiben, sonst Name mit SHA-256-Suffix und Original-ID in
+  `metadata["litellm.id"]` (reservierte Schlüssel `litellm.*` erscheinen nicht in den Antworten).
+- **Audit:** Akteur ist der Admin-API-Key (`admin-key:<name>`), wie bei der Admin-API.
+- Betrieb und Feldabbildung: [rezept-maid.md §5](../betrieb/rezept-maid.md); Durchsetzung der
+  Nutzer-Budgets: [11-limits-und-budgets.md §6.7](11-limits-und-budgets.md).
+
 ## 6. Datenebene: Schlüsselprüfung und Modellfreigaben
 
 `aigw_proxy::SnapshotAuthenticator` (Architektur §3, Schritte 2–3):
@@ -984,7 +1014,7 @@ Bereich. Einzelheiten: [16-tools.md](16-tools.md).
 4. Ergebnis `AuthContext` mit `KeyCtx` (Key, Team, Organisation) – Accessoren `api_key_id()`,
    `team_id()`, `organization_id()`, `user()` für Limits und Request-Log.
 5. Modellfreigabe (`AuthContext::authorize_model`): Modell (Name oder Alias) → Modellgruppe;
-   erlaubt, wenn Key- **und** Team-Liste passen (leere Liste = alle). Nicht freigegeben →
+   erlaubt, wenn Key-, Team- **und** Nutzer-Liste (AIGW-183) passen (leere Liste = alle). Nicht freigegeben →
    `403 model_not_allowed`. Unbekanntes Modell → `404 model_not_found` – für alle Keys, auch
    eingeschränkte (F39: präzise Fehler gehen vor dem Verbergen des Katalogs).
 6. `GET /v1/models` listet nur die freigegebenen Modellgruppen (kanonische Namen, sortiert).

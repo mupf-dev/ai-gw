@@ -201,6 +201,7 @@ fn key(name: &str, spec: ApiKeySpec) -> Arc<KeyCtx> {
         },
         team: None,
         organization: None,
+        user: None,
         expires_at: None,
     })
 }

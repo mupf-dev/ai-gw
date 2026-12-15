@@ -494,6 +494,7 @@ mod tests {
                 },
                 team,
                 organization: None,
+                user: None,
                 expires_at,
             }
         }

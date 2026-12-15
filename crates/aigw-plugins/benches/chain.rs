@@ -287,6 +287,7 @@ mod support {
                 },
                 team: Some(Arc::clone(&teams[(i % 100) as usize])),
                 organization: Some(Arc::clone(&org)),
+                user: None,
                 expires_at: None,
             };
             let mut h = [0u8; 32];

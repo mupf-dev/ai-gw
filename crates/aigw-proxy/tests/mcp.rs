@@ -354,6 +354,7 @@ fn key(name: &str, team: Option<&Arc<Team>>, limits: Vec<LimitSpec>) -> Arc<KeyC
         },
         team: team.cloned(),
         organization: None,
+        user: None,
         expires_at: None,
     })
 }

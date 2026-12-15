@@ -321,6 +321,23 @@ pub struct UserSpec {
     /// Rollen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<RoleBinding>,
+    /// Teams (Namen), in denen der Nutzer Mitglied ist (AIGW-183, LiteLLM-Admin-API
+    /// `/team/member_add`). Nur Zuordnung; Rechte in der Admin-API geben weiterhin `roles`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub teams: Vec<String>,
+    /// Erlaubte Modellgruppen (Name oder Alias) für alle Keys des Nutzers; leer = alle
+    /// (AIGW-183). Gilt zusätzlich zu den Listen von Key und Team.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_models: Vec<String>,
+    /// Limits über alle Keys des Nutzers (AIGW-183, Zählerebene `user`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limits: Vec<LimitSpec>,
+    /// Budget über alle Keys des Nutzers (AIGW-183, Budgetebene `user`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Budget>,
+    /// Freie Metadaten.
+    #[serde(default, skip_serializing_if = "Metadata::is_empty")]
+    pub metadata: Metadata,
 }
 
 // ---------------------------------------------------------------------------------------------

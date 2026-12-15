@@ -1683,6 +1683,7 @@ mod tests {
                 },
                 team: None,
                 organization: None,
+                user: None,
                 expires_at: None,
             })),
             ..AuthContext::default()

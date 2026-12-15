@@ -196,6 +196,14 @@ admin:
   # AIGW-145): wirksam beim nächsten Start; in dieser Datei oder per AIGW_… gesetzte Werte haben
   # Vorrang. false = Nur-YAML für Startwerte (Overrides ignoriert, Änderungen gesperrt).
   ui_startup_overrides: true
+  # LiteLLM-kompatible Admin-API auf der Datenebene (AIGW-183): /key/*, /user/*, /team/*,
+  # /user/daily/activity für Clients, die sonst LiteLLM verwalten (z. B. ein KI-Desktop-Hub).
+  # Anmeldung mit einem Admin-API-Key (schreiben: globale Rolle admin). Nur YAML/Umgebung:
+  # AIGW_ADMIN__LITELLM_API__ENABLED=true. Details: docs/betrieb/rezept-maid.md
+  litellm_api:
+    enabled: false
+    # Organisation für darüber angelegte Keys und Teams (wird bei Bedarf angelegt)
+    organization: litellm
   # Anmeldung an Admin-API und Admin-UI (§5).
   auth:
     # Bootstrap-Token für die Erstinstallation (AIGW_BOOTSTRAP_TOKEN oder Startausgabe):

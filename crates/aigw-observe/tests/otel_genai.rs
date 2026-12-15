@@ -639,6 +639,7 @@ fn mcp_snapshot(fake: SocketAddr) -> Snapshot {
         },
         team: None,
         organization: None,
+        user: None,
         expires_at: None,
     };
     snap.keys

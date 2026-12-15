@@ -149,6 +149,7 @@ fn key(name: &str) -> Arc<KeyCtx> {
         },
         team: None,
         organization: None,
+        user: None,
         expires_at: None,
     })
 }

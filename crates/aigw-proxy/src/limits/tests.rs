@@ -76,6 +76,7 @@ fn key(
                 ..OrganizationSpec::default()
             },
         })),
+        user: None,
         expires_at: None,
     })
 }

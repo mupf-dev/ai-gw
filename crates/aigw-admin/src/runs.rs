@@ -845,6 +845,12 @@ pub(crate) async fn issue_run(
             .get::<OrganizationSpec>(&key.spec.organization)
             .await?,
     ));
+    let user = match &key.spec.user {
+        Some(u) => Some(Arc::new(
+            st.store.get::<aigw_core::resource::UserSpec>(u).await?,
+        )),
+        None => None,
+    };
     let (org_name, team_name) = (key.spec.organization.clone(), key.spec.team.clone());
     let key_name = key.metadata.name.clone();
     let expires_at = key.spec.expires_at;
@@ -853,6 +859,7 @@ pub(crate) async fn issue_run(
             key,
             team,
             organization,
+            user,
             expires_at,
         })),
         ..aigw_proxy::auth::AuthContext::default()

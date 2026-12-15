@@ -67,6 +67,7 @@ fn key(name: &str, spec: ApiKeySpec) -> Arc<KeyCtx> {
         },
         team: None,
         organization: Some(Arc::new(obj("o", OrganizationSpec::default()))),
+        user: None,
         expires_at: None,
     })
 }

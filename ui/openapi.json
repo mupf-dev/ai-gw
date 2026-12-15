@@ -28187,6 +28187,24 @@
         "type": "object",
         "description": "Nutzer der Admin-UI (Login per OIDC).",
         "properties": {
+          "allowedModels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Erlaubte Modellgruppen (Name oder Alias) für alle Keys des Nutzers; leer = alle\n(AIGW-183). Gilt zusätzlich zu den Listen von Key und Team."
+          },
+          "budget": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Budget",
+                "description": "Budget über alle Keys des Nutzers (AIGW-183, Budgetebene `user`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "displayName": {
             "type": [
               "string",
@@ -28200,6 +28218,17 @@
               "null"
             ],
             "description": "E-Mail-Adresse."
+          },
+          "limits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LimitSpec"
+            },
+            "description": "Limits über alle Keys des Nutzers (AIGW-183, Zählerebene `user`)."
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/BTreeMap",
+            "description": "Freie Metadaten."
           },
           "oidcIssuer": {
             "type": [
@@ -28221,6 +28250,13 @@
               "$ref": "#/components/schemas/RoleBinding"
             },
             "description": "Rollen."
+          },
+          "teams": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Teams (Namen), in denen der Nutzer Mitglied ist (AIGW-183, LiteLLM-Admin-API\n`/team/member_add`). Nur Zuordnung; Rechte in der Admin-API geben weiterhin `roles`."
           }
         },
         "additionalProperties": false

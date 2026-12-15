@@ -105,6 +105,7 @@ mod tests {
                     ..OrganizationSpec::default()
                 },
             })),
+            user: None,
             expires_at: None,
         }
     }

@@ -78,6 +78,17 @@ pub fn user(spec: &UserSpec) -> Res {
             "roles: gitops gilt nur global (ohne organization/team), erhalten {b:?}"
         ));
     }
+    // AIGW-183: Teams (Mitgliedschaft) und Budget des Nutzers.
+    if let Some(t) = spec
+        .teams
+        .iter()
+        .find(|t| crate::resource::validate_name(t).is_err())
+    {
+        return Err(format!("teams: ungültiger Teamname {t:?}"));
+    }
+    if let Some(b) = &spec.budget {
+        budget(b)?;
+    }
     Ok(())
 }
 

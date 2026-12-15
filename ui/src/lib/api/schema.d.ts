@@ -6335,10 +6335,20 @@ export interface components {
         };
         /** @description Nutzer der Admin-UI (Login per OIDC). */
         UserSpec: {
+            /**
+             * @description Erlaubte Modellgruppen (Name oder Alias) für alle Keys des Nutzers; leer = alle
+             *     (AIGW-183). Gilt zusätzlich zu den Listen von Key und Team.
+             */
+            allowedModels?: string[];
+            budget?: components["schemas"]["Budget"] | null;
             /** @description Anzeigename. */
             displayName?: string | null;
             /** @description E-Mail-Adresse. */
             email?: string | null;
+            /** @description Limits über alle Keys des Nutzers (AIGW-183, Zählerebene `user`). */
+            limits?: components["schemas"]["LimitSpec"][];
+            /** @description Freie Metadaten. */
+            metadata?: components["schemas"]["BTreeMap"];
             /** @description OIDC-Issuer. */
             oidcIssuer?: string | null;
             /**
@@ -6349,6 +6359,11 @@ export interface components {
             oidcSubject?: string | null;
             /** @description Rollen. */
             roles?: components["schemas"]["RoleBinding"][];
+            /**
+             * @description Teams (Namen), in denen der Nutzer Mitglied ist (AIGW-183, LiteLLM-Admin-API
+             *     `/team/member_add`). Nur Zuordnung; Rechte in der Admin-API geben weiterhin `roles`.
+             */
+            teams?: string[];
         };
         /** @description Eigenes Token hinterlegen (`user-token`). */
         UserTokenInput: {

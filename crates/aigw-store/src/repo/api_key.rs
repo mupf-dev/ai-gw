@@ -412,6 +412,83 @@ impl Store {
         ))
     }
 
+    /// Sucht einen Key über den SHA-256 seines Klartexts (AIGW-183, LiteLLM-Admin-API: Keys
+    /// werden dort als Klartext oder Hash angesprochen). Liefert auch gesperrte und
+    /// widerrufene Keys.
+    pub async fn find_api_key_by_hash(&self, hash: &KeyHash) -> Result<Option<ApiKey>, StoreError> {
+        let rows = self
+            .fetch_rows(
+                ResourceKind::ApiKey,
+                ApiKeySpec::REFS,
+                "WHERE t.key_hash = $1",
+                Some(Val::text(hash.to_hex())),
+            )
+            .await?;
+        rows.first()
+            .map(|r| api_key_from_row(r).map(|(k, _)| k))
+            .transpose()
+    }
+
+    /// Alle API-Keys samt Hash (AIGW-183: Tagesauswertung im LiteLLM-Format, die Keys über
+    /// ihren Hash ausweist).
+    pub async fn list_api_keys_with_hash(&self) -> Result<Vec<(ApiKey, KeyHash)>, StoreError> {
+        self.fetch_rows(
+            ResourceKind::ApiKey,
+            ApiKeySpec::REFS,
+            "ORDER BY t.name",
+            None,
+        )
+        .await?
+        .iter()
+        .map(api_key_from_row)
+        .collect()
+    }
+
+    /// Erzeugt für einen Key ein neues Geheimnis (AIGW-183, LiteLLM `/key/{key}/regenerate`):
+    /// Präfix und Hash werden in **derselben** Zeile ersetzt – der alte Klartext gilt sofort
+    /// nicht mehr, ID, Spezifikation, Budgetstand und Auswertung bleiben. Nur aktive oder
+    /// gesperrte Keys; der Klartext steht nur im Ergebnis.
+    pub async fn regenerate_api_key(
+        &self,
+        actor: &str,
+        name: &str,
+    ) -> Result<CreatedApiKey, StoreError> {
+        let before = self.get_api_key(name).await?;
+        if before.status.state == ApiKeyState::Revoked {
+            return Err(StoreError::Conflict(format!(
+                "API-Key {name:?} ist widerrufen – kein neues Geheimnis möglich"
+            )));
+        }
+        let generated = generate_api_key()?;
+        let mut tx = AdminTx::begin(self, actor).await?;
+        tx.update_row(
+            ResourceKind::ApiKey,
+            before.id,
+            &before.metadata,
+            vec![
+                ("prefix", Val::text(generated.prefix.clone())),
+                ("key_hash", Val::text(generated.hash.to_hex())),
+            ],
+        )
+        .await?;
+        let mut after = before.clone();
+        after.status.prefix = generated.prefix.clone();
+        tx.audit(
+            Action::Rotate,
+            ResourceKind::ApiKey,
+            Some(before.id),
+            name,
+            Some(&before),
+            Some(&after),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(CreatedApiKey {
+            key: self.get_api_key_by_id(before.id).await?,
+            secret: generated.secret,
+        })
+    }
+
     /// Vermerkt die letzte Nutzung (vom Log-Writer, ohne Versionserhöhung/Audit).
     pub async fn touch_api_keys(&self, ids: &[Id]) -> Result<(), StoreError> {
         let ts = now();

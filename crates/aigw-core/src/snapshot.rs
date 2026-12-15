@@ -72,6 +72,9 @@ pub struct KeyCtx {
     pub team: Option<Arc<Team>>,
     /// Organisation des Keys (F3: Pflicht; mit Team die Organisation des Teams).
     pub organization: Option<Arc<Organization>>,
+    /// Besitzender Nutzer, falls zugeordnet (AIGW-183: Modellfreigabe, Limits und Budget je
+    /// Nutzer über alle seine Keys).
+    pub user: Option<Arc<crate::resource::User>>,
     /// Ablauf (Kopie aus `key.spec`, muss pro Anfrage geprüft werden, da Snapshots altern).
     pub expires_at: Option<OffsetDateTime>,
 }
@@ -139,7 +142,8 @@ impl KeyCtx {
 
     /// Darf der Key die Modellgruppe `group` (kanonischer Name) nutzen?
     ///
-    /// Leere Freigabelisten bedeuten „alle“; Key- und Team-Liste müssen beide passen.
+    /// Leere Freigabelisten bedeuten „alle“; Key-, Team- und Nutzer-Liste (AIGW-183) müssen
+    /// alle passen.
     pub fn allows_model(&self, group: &ModelGroupCtx) -> bool {
         let matches = |list: &[String]| list.is_empty() || list.iter().any(|m| group.answers_to(m));
         matches(&self.key.spec.allowed_models)
@@ -147,6 +151,10 @@ impl KeyCtx {
                 .team
                 .as_ref()
                 .is_none_or(|t| matches(&t.spec.allowed_models))
+            && self
+                .user
+                .as_ref()
+                .is_none_or(|u| matches(&u.spec.allowed_models))
     }
 }
 

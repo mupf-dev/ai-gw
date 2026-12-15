@@ -223,6 +223,7 @@ fn snapshot(fake: SocketAddr) -> Snapshot {
         },
         team: None,
         organization: None,
+        user: None,
         expires_at: None,
     };
     snap.keys.insert(hash_key(KEY), Arc::new(key));

@@ -294,6 +294,7 @@ async fn start() -> Env {
         },
         team: None,
         organization: None,
+        user: None,
         expires_at: None,
     });
     snap.keys.insert(hash_key(KEY), key);

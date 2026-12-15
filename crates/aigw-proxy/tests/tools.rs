@@ -256,6 +256,7 @@ async fn env_with(
         },
         team: None,
         organization: None,
+        user: None,
         expires_at: None,
     });
     let mut snap = Snapshot {

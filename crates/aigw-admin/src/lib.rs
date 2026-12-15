@@ -27,6 +27,8 @@
 //! - `/admin/api/v1/analytics/{timeseries,summary,top}`, `/admin/api/v1/request-logs` –
 //!   Dashboards und Log-Explorer (siehe [`analytics`])
 //! - `GET /admin/…` – eingebettete Svelte-SPA (siehe [`ui`])
+//! - LiteLLM-kompatible Admin-API `/key/*`, `/user/*`, `/team/*` an der Wurzel der
+//!   Datenebene (`admin.litellm_api`, siehe [`litellm`], AIGW-183)
 //!
 //! Fehler kommen einheitlich als Problem Details (RFC 9457, [`problem::Problem`]).
 
@@ -42,6 +44,7 @@ pub mod credentials;
 pub mod deployments;
 pub mod gitops;
 pub mod guardrail_profiles;
+pub mod litellm;
 pub mod mcp;
 pub mod mcp_auth_policy;
 pub mod mcp_connections;

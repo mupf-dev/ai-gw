@@ -65,12 +65,6 @@ async fn exec(url: &str, sql: &str) {
 async fn scenario(store: &Store, url: &str) {
     // Bestand bis 0023.
     store.migrate_until(23).await.unwrap();
-    for u in ["anna", "bob"] {
-        store
-            .create(ACTOR, ObjectMeta::named(u), UserSpec::default())
-            .await
-            .unwrap();
-    }
     let spec: McpServerSpec = serde_json::from_value(json!({
         "url": "https://mcp.example.org/mcp",
         "auth": {"method": "static", "secret": {"name": "x"}}
@@ -86,6 +80,14 @@ async fn scenario(store: &Store, url: &str) {
         spec,
         "Bestand unverändert"
     );
+    // Nutzer erst nach der vollständigen Migration (die Spalten aus 0028 kennt der Stand 0023
+    // noch nicht, AIGW-183).
+    for u in ["anna", "bob"] {
+        store
+            .create(ACTOR, ObjectMeta::named(u), UserSpec::default())
+            .await
+            .unwrap();
+    }
 
     let ring = ring();
     let anna = store.get::<UserSpec>("anna").await.unwrap().id;

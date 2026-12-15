@@ -501,6 +501,7 @@ mod tests {
                 Arc::new(t)
             }),
             organization: None,
+            user: None,
             expires_at: None,
         }
     }

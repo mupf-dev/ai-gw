@@ -761,6 +761,7 @@ async fn resolve_user(
         email: c.email.clone(),
         display_name: c.name.clone(),
         roles: Vec::new(),
+        ..UserSpec::default()
     };
     let created = st
         .store

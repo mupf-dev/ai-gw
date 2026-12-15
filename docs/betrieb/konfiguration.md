@@ -193,6 +193,15 @@ anschließendem Snapshot-Aufbau. Wer ein Feld umbenennt, merkt es dort.
   `cost_headers` und Währung `USD` – `x-litellm-response-cost` (AIGW-179/180/181). Beide Schalter
   sind auch per Umgebungsvariable (`AIGW_SERVER__DATA__COST_HEADERS`,
   `AIGW_SERVER__DATA__LITELLM_COMPAT`) und als Startwert in der Admin-UI änderbar.
+- **LiteLLM-kompatible Admin-API** (AIGW-183, E58): `admin.litellm_api.enabled` (Standard
+  `false`) bietet `/key/*`, `/user/*`, `/team/*` und `/user/daily/activity` im LiteLLM-Format an der
+  Wurzel der Datenebene (Rolle `llm`) – für Clients, die sonst ein LiteLLM verwalten (z. B. den
+  Hub eines KI-Desktops). Anmeldung mit einem Admin-API-Key (schreiben: globale Rolle `admin`,
+  lesen: globale Leserolle), im Modus „nur YAML“ nur lesend. `admin.litellm_api.organization`
+  (Standard `litellm`) ist die Organisation darüber angelegter Keys und Teams. Nur per YAML bzw.
+  `AIGW_ADMIN__LITELLM_API__ENABLED`/`…__ORGANIZATION`, nicht als Startwert in der Admin-UI.
+  Budgets je Nutzer (`User.spec.budget`, `limits`, `allowedModels`) werden über alle Keys des
+  Nutzers durchgesetzt. Details: [rezept-maid.md §5](rezept-maid.md).
 - **Fähigkeiten der Modellgruppen** (`spec.modelInfo`, AIGW-179): `displayName`, `reasoning`,
   `reasoningEfforts` (`none|minimal|low|medium|high|xhigh|max`), `vision`, `tools`,
   `maxInputTokens`, `maxOutputTokens` – alles optional, pflegbar per YAML/GitOps und im Formular

@@ -80,9 +80,106 @@ gibt es in der Admin-UI unter **Modelle → Gruppe → Bearbeiten → Fähigkeit
 - **Realtime** (`/v1/realtime`, WebSocket – z. B. Telefon-Agent) bietet das Gateway nicht an;
   solche Verbindungen bleiben direkt beim Anbieter (AIGW-182). Ab 06.01.2027 gibt es bei OpenAI
   für `/v1/audio/speech` keine Modelle mehr – Vorlesen dann über einen anderen Anbieter.
-- **Keys und Budgets je Nutzer** verwaltet ein Hub bisher über die LiteLLM-Admin-API
-  (`/key/generate`, `/user/new` …). SymphonAI hat stattdessen `/admin/api/v1/api-keys`, `teams`,
-  `costs/*`; ein Adapter im Hub oder eine kompatible Admin-API ist offen (AIGW-183).
+- **Keys und Budgets je Nutzer** verwaltet ein Hub über die LiteLLM-kompatible Admin-API (§5,
+  AIGW-183; abschaltbar, Standard aus).
 - **Kosten bei Streams** stehen nicht in der Antwort, sondern im Request-Log
   (`GET /admin/api/v1/request-logs`) und in der Kostenanalyse.
 - **Server-Werkzeuge** wie die Websuche von Anthropic funktionieren nur mit Anthropic-Upstreams.
+
+## 5. Hub: Keys, Nutzer, Teams und Budgets (LiteLLM-kompatible Admin-API)
+
+AIGW-183 · Entscheidung E58 · Konzept: [08-admin-api.md §LiteLLM](../konzept/08-admin-api.md),
+[11-limits-und-budgets.md §6.7](../konzept/11-limits-und-budgets.md)
+
+Ein zentraler Hub eines KI-Desktops legt persönliche Schlüssel, Nutzer und Teams mit Budgets über
+die Admin-API von LiteLLM an und liest die Tagesauswertung. SymphonAI bietet dieselben Routen im
+selben Format an der Wurzel der **Datenebene** an – der Hub braucht nur die Gateway-URL und einen
+Admin-Schlüssel, keinen Umbau.
+
+### 5.1 Einschalten
+
+```yaml
+admin:
+  litellm_api:
+    enabled: true          # Standard false
+    organization: litellm  # Organisation für darüber angelegte Keys und Teams
+```
+
+bzw. `AIGW_ADMIN__LITELLM_API__ENABLED=true` (und `AIGW_ADMIN__LITELLM_API__ORGANIZATION`). Nur
+per YAML/Umgebung, nicht über die Admin-UI. Die Instanz braucht die Rolle `llm`
+(`server.roles`). Ist die Organisation nicht vorhanden, legt das Gateway sie beim ersten Schreiben
+an.
+
+**Admin-Schlüssel für den Hub** (an der Stelle des LiteLLM-Master-Keys):
+
+```sh
+# Admin-UI → Einstellungen → Admin-API-Keys, oder per Admin-API (Steuerebene):
+curl -sS -X POST "$AIGW_ADMIN/admin/api/v1/admin-api-keys" -H "authorization: Bearer $ADMIN_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"name": "hub-admin", "roles": [{"role": "admin"}]}'   # Klartext steht nur in der Antwort
+```
+
+- Rolle **`admin` (global)** = LiteLLM `proxy_admin`: Schlüssel, Nutzer und Teams verwalten,
+  Auswertung lesen.
+- Rolle **`viewer`/`auditor` (global)** = LiteLLM `proxy_admin_viewer`: nur lesen (`/key/info`,
+  `/user/info`, `/team/info`, `/user/daily/activity`); schreibende Aufrufe → `403`. Der Hub
+  erkennt das und schaltet persönliche Schlüssel ab.
+- Im Modus „nur YAML“ (`gitops.read_only_admin: true`) sind die schreibenden Routen gesperrt
+  (`403`).
+- Der Admin-Schlüssel ist kein virtueller Key: `GET /key/info` ohne `key` antwortet `404` (wie
+  beim LiteLLM-Master-Key).
+
+### 5.2 Routen und Abbildung
+
+| Route | in SymphonAI |
+|---|---|
+| `POST /key/generate` | `ApiKey` in der Organisation (bzw. der des Teams); `key_alias` → Metadaten `litellm.key_alias`, Klartext `sk-aigw-…` nur in der Antwort, `token` = SHA-256 (hex) |
+| `POST /key/update`, `GET /key/info` | Key per Klartext oder `token`; Budget, Team, Nutzer, Ablauf (`duration`), Modelle, Limits, Metadaten |
+| `POST /key/block`, `/key/unblock` | Zustand `suspended` bzw. `active` |
+| `POST /key/delete` | Key **widerrufen** (endgültig); Hash und Auswertung bleiben zuordenbar |
+| `POST /key/{key}/regenerate`, `/key/regenerate` | neues Geheimnis für **denselben** Key: alter Wert sofort ungültig, Budgetstand, Nutzer, Team und Auswertung bleiben (bei LiteLLM nur Enterprise – hier immer verfügbar) |
+| `POST /user/new`, `/user/update`, `GET /user/info` | `User` mit Budget, Limits, Modellen, Metadaten; `user_role` `proxy_admin`/`proxy_admin_viewer` → globale Rolle `admin`/`viewer`, `internal_user` → keine Rolle; `auto_create_key` (Standard true) legt einen Key an |
+| `POST /team/new`, `/team/update`, `GET /team/info` | `Team` in der Organisation; `team_alias` → Anzeigename |
+| `POST /team/member_add` | Mitgliedschaft im Nutzer (`spec.teams`); Rolle `admin` zusätzlich als `team-admin`; schon Mitglied → `400` |
+| `GET /user/daily/activity` | Tagesauswertung (UTC-Tage) aus den Rollups: `metrics`, `breakdown.models` (je Modellgruppe, mit `api_key_breakdown`), `breakdown.api_keys` (je Key-Hash mit `key_alias`, `team_id`); Filter `user_id`, `api_key`, `model`; Seiten über Tage |
+
+Feldabbildung für Keys, Nutzer und Teams:
+
+| LiteLLM | SymphonAI |
+|---|---|
+| `max_budget` + `budget_duration` | `budget` mit harter Grenze; `1d`/`7d`/`1mo` → Kalendertag, -woche, -monat in `billing.timezone`; `null` → ohne Zurücksetzen (`total`) |
+| `soft_budget` | Warnschwelle (`warnAtPercent`) bzw. ohne `max_budget` ein Budget ohne harte Grenze |
+| `tpm_limit`, `rpm_limit` | Limit `tokens` bzw. `requests` je Minute |
+| `max_parallel_requests` | Limit `concurrency` |
+| `models` | `allowedModels` (leer bzw. `all-proxy-models` = alle) |
+| `metadata` | Metadaten (Text; andere Werte als JSON-Text) |
+| `spend` (Key anlegen) | Startwert des Budgetstands im laufenden Zeitraum (Übernahme beim Ersetzen eines Keys) |
+
+Gemeldeter Verbrauch (`spend`): mit Budget der Stand im laufenden Zeitraum (wie LiteLLM, das
+`spend` mit `budget_duration` zurücksetzt), ohne Budget die Summe aller Kosten des Keys, Nutzers
+bzw. Teams.
+
+**Durchgesetzt** wird alles im Request-Pfad wie bei Keys aus der Admin-UI: Budget und Limits des
+Nutzers gelten über **alle** seine Keys (Budgetebene und Zählerebene `user`), zusätzlich zu Key,
+Team und Organisation; die Modellfreigabe des Nutzers schränkt jeden seiner Keys ein. Ein
+erschöpftes Nutzerbudget lehnt mit `429 budget_exceeded` („Budget erschöpft (Nutzer, …)“) ab.
+
+### 5.3 Abweichungen von LiteLLM
+
+- **Hinweise:** Nicht unterstützte Felder ignoriert das Gateway und meldet sie im Header
+  `x-aigw-notice: fields-dropped; source="litellm-admin"; items="…"`; angenäherte Werte als
+  `params-changed` (z. B. `budget_duration=30d→Kalendermonat`, `max_budget=0→gesperrt`, Beträge in
+  einer anderen Abrechnungswährung als USD: `currency=EUR`).
+- **Budgetzeiträume** sind Kalenderzeiträume in `billing.timezone`, nicht ab Anlage rollierend.
+  Andere Dauern als `1d`, `7d`, `1mo` (Näherungen `24h`, `1w`, `30d`) → `400` mit Hinweis.
+- **Beträge** gelten in der Abrechnungswährung (`billing.currency`); LiteLLM rechnet in USD.
+- **Eigene Schlüsselwerte** (`key` in `/key/generate`) → `400`; das Gateway erzeugt den Schlüssel.
+- **IDs**, die keine gültigen Ressourcennamen sind (z. B. mit `:` oder Großbuchstaben), werden zu
+  einem Namen mit Hash-Suffix; die Original-ID steht in den Metadaten (`litellm.id`) und kommt in
+  allen Antworten unverändert zurück.
+- **E-Mail-Adressen** sind eindeutig: eine Adresse eines anderen Nutzers → `409` „User with email
+  … already exists“ (wie LiteLLM).
+- **Tagesauswertung:** Modelle sind Modellgruppen, Seiten zählen Tage (nicht Einzelzeilen);
+  `providers` und `mcp_servers` bleiben leer.
+- **Nicht angeboten:** Organisationen der LiteLLM-API, Budgets je Modell (`model_max_budget`),
+  Guardrails, Tags und Aliasse je Key, Einladungs-Mails.

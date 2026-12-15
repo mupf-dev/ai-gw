@@ -358,13 +358,22 @@ pub(crate) fn unix_ms(t: SystemTime) -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// Budgets eines Keys: Key, Team, Organisation (in dieser Reihenfolge).
+/// Budgets eines Keys: Key, Nutzer (AIGW-183), Team, Organisation (in dieser Reihenfolge).
 pub(crate) fn budget_targets(k: &KeyCtx) -> Vec<BudgetTarget<'_>> {
-    let mut out = Vec::with_capacity(3);
+    let mut out = Vec::with_capacity(4);
     if let Some(b) = &k.key.spec.budget {
         out.push(BudgetTarget {
             level: BudgetLevel::ApiKey,
             target: k.key.id,
+            budget: b,
+        });
+    }
+    if let Some(u) = &k.user
+        && let Some(b) = &u.spec.budget
+    {
+        out.push(BudgetTarget {
+            level: BudgetLevel::User,
+            target: u.id,
             budget: b,
         });
     }
@@ -742,6 +751,7 @@ impl Denied {
     fn budget(e: &BudgetExceeded, now_ms: i64) -> Self {
         let level = match e.level {
             BudgetLevel::ApiKey => "API-Key",
+            BudgetLevel::User => "Nutzer",
             BudgetLevel::Team => "Team",
             BudgetLevel::Organization => "Organisation",
             BudgetLevel::Deployment => "Deployment",

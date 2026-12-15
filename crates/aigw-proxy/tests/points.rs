@@ -280,6 +280,7 @@ fn key(name: &str, allowed: &[&str], metadata: &[(&str, &str)]) -> (String, KeyC
         },
         team: None,
         organization: None,
+        user: None,
         expires_at: None,
     };
     (format!("sk-{name}"), ctx)

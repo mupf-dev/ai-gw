@@ -2118,6 +2118,40 @@ pub struct AdminConfig {
     /// Standard `true`). `false` = Nur-YAML-Modus für Startwerte: gespeicherte Overrides
     /// werden beim Start ignoriert, die Admin-API lehnt Änderungen ab (`403`).
     pub ui_startup_overrides: bool,
+    /// LiteLLM-kompatible Admin-API auf der Datenebene (AIGW-183, E58; Standard aus).
+    pub litellm_api: LiteLlmApiConfig,
+}
+
+/// LiteLLM-kompatible Admin-API (AIGW-183, E58): `/key/*`, `/user/*`, `/team/*` und
+/// `/user/daily/activity` an der Wurzel der **Datenebene** (dort erwarten LiteLLM-Clients sie
+/// neben `/v1`). Anmeldung wie die Admin-API (`Authorization: Bearer <Admin-API-Key>`);
+/// schreiben darf nur ein globaler `admin`, lesen auch `viewer`/`auditor`. Nur per YAML bzw.
+/// Umgebung (`AIGW_ADMIN__LITELLM_API__ENABLED=true`), nie per Admin-UI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LiteLlmApiConfig {
+    /// Endpunkte anbieten (Standard `false`; aus = `404` wie ohne die Routen).
+    pub enabled: bool,
+    /// Organisation für Keys und Teams, die über diese API angelegt werden (LiteLLM kennt
+    /// keine Pflicht-Organisation; Standard `litellm`, wird bei Bedarf angelegt).
+    pub organization: String,
+}
+
+impl Default for LiteLlmApiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            organization: "litellm".into(),
+        }
+    }
+}
+
+impl LiteLlmApiConfig {
+    /// Prüft die Werte (Name der Organisation).
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        crate::resource::validate_name(&self.organization)
+            .map_err(|e| format!("admin.litellm_api.organization: {e}"))
+    }
 }
 
 /// Einstellungen der Admin-UI (AIGW-77, `docs/konzept/04-ux-designsystem.md`).
@@ -2151,6 +2185,7 @@ impl Default for AdminConfig {
             auth: AdminAuthConfig::default(),
             ui: AdminUiConfig::default(),
             ui_startup_overrides: true,
+            litellm_api: LiteLlmApiConfig::default(),
         }
     }
 }

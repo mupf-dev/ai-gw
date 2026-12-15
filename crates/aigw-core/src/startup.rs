@@ -150,6 +150,8 @@ const SHOW: &[&str] = &[
     "snapshot.mode",
     "cache.semantic.backend",
     "tls.key_exchange",
+    // AIGW-183: Organisation der LiteLLM-kompatiblen Admin-API (Name, kein Geheimnis).
+    "admin.litellm_api.organization",
 ];
 
 /// URL-Felder: gezeigt ohne Zugangsdaten (`user:pass@`), Query und Fragment.

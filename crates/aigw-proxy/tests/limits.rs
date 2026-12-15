@@ -237,12 +237,15 @@ struct Fixture {
     key: ApiKeySpec,
     team: TeamSpec,
     org: OrganizationSpec,
+    /// Besitzender Nutzer „u“ (AIGW-183: Budget, Limits, Modelle je Nutzer).
+    user: r::UserSpec,
     group: ModelGroupSpec,
     prices: Vec<PriceSpec>,
 }
 
 struct Ids {
     key: r::Id,
+    user: r::Id,
     team: r::Id,
     org: r::Id,
     group: r::Id,
@@ -268,6 +271,7 @@ fn obj<S>(name: &str, spec: S) -> Object<S> {
 impl Fixture {
     fn build(self) -> (SnapshotHandle, Ids) {
         let org = Arc::new(obj("o", self.org));
+        let user = Arc::new(obj("u", self.user));
         let team = Arc::new(obj(
             "t",
             TeamSpec {
@@ -280,6 +284,7 @@ impl Fixture {
             metadata: ObjectMeta::named("k"),
             spec: ApiKeySpec {
                 team: Some("t".into()),
+                user: Some("u".into()),
                 ..self.key
             },
             status: ApiKeyStatus {
@@ -294,6 +299,7 @@ impl Fixture {
         });
         let ids = Ids {
             key: key.id,
+            user: user.id,
             team: team.id,
             org: org.id,
             group: group.group.id,
@@ -308,6 +314,7 @@ impl Fixture {
                 key,
                 team: Some(team),
                 organization: Some(org),
+                user: Some(user),
                 expires_at: None,
             }),
         );
@@ -457,13 +464,24 @@ async fn wait_counter(c: &LocalCounters, key: &str, want: u64) {
 #[tokio::test]
 async fn request_limits_apply_on_every_level() {
     let rpm = || vec![lim(LimitMetric::Requests, 2)];
-    let cases: [(&str, Fixture); 4] = [
+    let cases: [(&str, Fixture); 5] = [
         (
             "key",
             Fixture {
                 key: ApiKeySpec {
                     limits: rpm(),
                     ..ApiKeySpec::default()
+                },
+                ..Fixture::default()
+            },
+        ),
+        // AIGW-183: Limits je Nutzer (über alle seine Keys).
+        (
+            "user",
+            Fixture {
+                user: r::UserSpec {
+                    limits: rpm(),
+                    ..r::UserSpec::default()
                 },
                 ..Fixture::default()
             },
@@ -516,6 +534,7 @@ async fn request_limits_apply_on_every_level() {
         assert!((1..=120).contains(&retry), "{level}: Retry-After {retry}");
         let id = match level {
             "key" => format!("key:{}", ids.key),
+            "user" => format!("user:{}", ids.user),
             "team" => format!("team:{}", ids.team),
             "org" => format!("org:{}", ids.org),
             _ => format!("group:{}", ids.group),
@@ -977,6 +996,79 @@ async fn cost_and_budget_with_warnings_and_hard_limit() {
         i64::try_from(now.unix_timestamp_nanos() / 1_000_000).unwrap(),
     );
     assert_eq!(budgets.used(&key), Some(amount("0.03")));
+}
+
+/// AIGW-183: Budget und Modellfreigabe je Nutzer werden über seine Keys durchgesetzt.
+#[tokio::test]
+async fn user_budget_and_models_are_enforced() {
+    let now = time::OffsetDateTime::now_utc();
+    let user_budget = Budget {
+        amount: amount("0.02"),
+        period: BudgetPeriod::Month,
+        warn_at_percent: vec![50],
+        hard_limit: true,
+        enforcement: aigw_core::resource::BudgetEnforcement::Soft,
+    };
+    let (snap, ids) = Fixture {
+        user: r::UserSpec {
+            budget: Some(user_budget.clone()),
+            ..r::UserSpec::default()
+        },
+        prices: vec![price(now - time::Duration::hours(1), "1000")],
+        ..Fixture::default()
+    }
+    .build();
+    let events = Arc::new(Events::default());
+    let budgets = Arc::new(Budgets::new(Calendar::utc(), None).with_events(events.clone()));
+    let (addr, _) = gateway(
+        &snap,
+        single_route(TestProvider::new("d")),
+        Arc::new(LocalCounters::new()),
+        Some(budgets.clone()),
+    )
+    .await;
+    assert_eq!(chat(addr).await.status, StatusCode::OK); // 0,01 → Warnung 50 %
+    assert_eq!(chat(addr).await.status, StatusCode::OK); // 0,02 → erschöpft
+    let r = chat(addr).await;
+    assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
+    let v = r.json();
+    assert_eq!(v["error"]["code"], "budget_exceeded");
+    assert!(
+        v["error"]["message"].as_str().unwrap().contains("Nutzer"),
+        "{v}"
+    );
+    let events = events.0.lock().unwrap().clone();
+    assert_eq!(events[0].key.level, aigw_billing::BudgetLevel::User);
+    assert_eq!(events[0].key.target, ids.user);
+    let (key, _) = budgets.key(
+        &aigw_billing::BudgetTarget {
+            level: aigw_billing::BudgetLevel::User,
+            target: ids.user,
+            budget: &user_budget,
+        },
+        i64::try_from(now.unix_timestamp_nanos() / 1_000_000).unwrap(),
+    );
+    assert_eq!(budgets.used(&key), Some(amount("0.02")));
+
+    // Modellfreigabe des Nutzers: „m“ nicht freigegeben → abgelehnt.
+    let (snap, _) = Fixture {
+        user: r::UserSpec {
+            allowed_models: vec!["andere".into()],
+            ..r::UserSpec::default()
+        },
+        ..Fixture::default()
+    }
+    .build();
+    let (addr, _) = gateway(
+        &snap,
+        single_route(TestProvider::new("d")),
+        Arc::new(LocalCounters::new()),
+        None,
+    )
+    .await;
+    let r = chat(addr).await;
+    assert!(r.status.is_client_error(), "{}", r.status);
+    assert_ne!(r.status, StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]

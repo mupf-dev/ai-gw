@@ -7,6 +7,24 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **LiteLLM-kompatible Admin-API** (AIGW-183, E58, `admin.litellm_api.enabled`, Standard aus, nur
+  YAML/Umgebung): `/key/generate|update|delete|block|unblock|info`, `/key/{key}/regenerate` und
+  `/key/regenerate`, `/user/new|update|info`, `/user/daily/activity`,
+  `/team/new|update|info|member_add` im LiteLLM-Format an der Wurzel der Datenebene – ein
+  KI-Desktop-Hub verwaltet persönliche Schlüssel, Nutzer, Teams und Budgets ohne Änderung über
+  SymphonAI. Anmeldung mit Admin-API-Key (schreiben: globaler `admin`, lesen: globale Leserolle),
+  Fehler im LiteLLM-Format, Abweichungen als `x-aigw-notice` (`source="litellm-admin"`).
+  Organisation für darüber angelegte Keys und Teams: `admin.litellm_api.organization`.
+  Rezept: `docs/betrieb/rezept-maid.md` §5.
+- **Budgets, Limits und Modellfreigabe je Nutzer** (AIGW-183): `User.spec` mit `budget`,
+  `limits`, `allowedModels`, `metadata` und `teams` (Migration 0028), durchgesetzt über alle Keys
+  des Nutzers (Budgetebene und Zählerebene `user`, Webhooks mit `level: user`), pflegbar per
+  Admin-API, GitOps und LiteLLM-kompatibler Admin-API.
+- **Key neu erzeugen ohne neue Identität** (AIGW-183): `Store::regenerate_api_key` ersetzt das
+  Geheimnis eines Keys in derselben Zeile (Budgetstand und Auswertung bleiben, Audit `rotate`).
+
 ## [0.13.0] – 2026-12-14
 
 ### Hinzugefügt

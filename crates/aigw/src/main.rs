@@ -223,6 +223,8 @@ fn serve(
     config.mcp.validate_upstream()?;
     // AIGW-129/131: Lauf-Kontrolle.
     config.runs.validate()?;
+    // AIGW-183: LiteLLM-kompatible Admin-API.
+    config.admin.litellm_api.validate()?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -678,6 +680,27 @@ fn serve(
         );
         let data_router =
             aigw_proxy::roles::data_router_with(state, gateway, &config.server.roles, mcp_guard);
+        // AIGW-183 (E58): LiteLLM-kompatible Admin-API an der Wurzel der Datenebene (dort
+        // erwarten LiteLLM-Clients sie neben `/v1`); nur mit `admin.litellm_api.enabled` und
+        // Rolle `llm`.
+        let data_router = if config.admin.litellm_api.enabled && config.server.roles.llm() {
+            tracing::info!(
+                organization = %config.admin.litellm_api.organization,
+                "LiteLLM-kompatible Admin-API aktiv (/key, /user, /team)"
+            );
+            data_router.merge(aigw_admin::litellm::router(
+                aigw_admin::litellm::LiteLlmState {
+                    store: runtime_state.store.clone(),
+                    auth: std::sync::Arc::clone(&auth),
+                    calendar: std::sync::Arc::clone(&runtime_state.calendar),
+                    organization: config.admin.litellm_api.organization.clone(),
+                    currency: config.billing.currency.clone(),
+                    read_only: config.gitops.read_only_admin,
+                },
+            ))
+        } else {
+            data_router
+        };
         // SIGHUP: Exportdateien neu öffnen (externes logrotate, F31).
         let reopen_task = runtime_state.spawn_reopen_on_hup();
         // Snapshot-Zustand für GET /admin/api/v1/version (F15, AIGW-75).

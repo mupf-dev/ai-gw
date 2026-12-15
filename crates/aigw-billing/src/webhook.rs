@@ -66,6 +66,15 @@ fn names(
             ),
             None => (None, None, None),
         },
+        // AIGW-183: Nutzer (global, ohne Team/Organisation).
+        BudgetLevel::User => (
+            snap.users
+                .iter()
+                .find(|u| u.id == target)
+                .map(|u| u.metadata.name.clone()),
+            None,
+            None,
+        ),
         // AIGW-126: Name des Deployments (Modellgruppe steht im Deployment selbst).
         BudgetLevel::Deployment => (
             snap.model_groups
@@ -212,6 +221,7 @@ mod tests {
                 key,
                 team: Some(Arc::clone(&team)),
                 organization: Some(Arc::clone(&org)),
+                user: None,
                 expires_at: None,
             }),
         );

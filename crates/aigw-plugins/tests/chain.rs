@@ -344,6 +344,7 @@ fn key(name: &str, team: Option<&str>) -> Arc<KeyCtx> {
         },
         organization: team.as_ref().map(|_| org),
         team,
+        user: None,
         expires_at: None,
     })
 }

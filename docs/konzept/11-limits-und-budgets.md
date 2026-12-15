@@ -103,6 +103,7 @@ billing:
 | Ebene | Quelle | Zählerschlüssel |
 |---|---|---|
 | API-Key | `ApiKey.spec.limits` | `key:<id>:<metrik>[:<gruppe>]` |
+| Nutzer (AIGW-183, über alle Keys mit `spec.user`) | `User.spec.limits` | `user:<id>:<metrik>[:<gruppe>]` |
 | Team | `Team.spec.limits` | `team:<id>:<metrik>[:<gruppe>]` |
 | Organisation | `Organization.spec.limits` | `org:<id>:<metrik>[:<gruppe>]` |
 | Modellgruppe (global) | `ModelGroup.spec.limits` | `group:<id>:<metrik>` |
@@ -448,6 +449,25 @@ keine Anfrage ab**, sondern wirkt im Routing ([10-routing.md](10-routing.md) §3
 - **Lesen:** `GET /usage/budgets?level=deployment` (zusätzlich `modelGroup`,
   `switchAtPercent`; Leserecht auf den Katalog), Prognose über `/costs/budgets`.
 - **Metriken:** `aigw_deployment_budget_used`, `…_amount`, `…_used_ratio`.
+
+### 6.7 Budget, Limits und Modelle je Nutzer (AIGW-183)
+
+`User.spec` trägt seit Migration 0028 `budget`, `limits`, `allowedModels`, `metadata` und
+`teams` (Mitgliedschaft). Sie gelten für **alle** Keys, deren `spec.user` auf den Nutzer zeigt –
+zusätzlich zu Key, Team und Organisation:
+
+- **Budget:** Ebene `user` (`budget_usage.level = 'user'`, Ziel = Nutzer-ID), Prüfung, Reservierung
+  (`strict`/`soft`), Buchung, Warnungen und Webhooks wie bei den anderen Ebenen; Reihenfolge der
+  Prüfung Key → Nutzer → Team → Organisation. Ablehnung `429 budget_exceeded`
+  („Budget erschöpft (Nutzer, month) …“).
+- **Limits:** Zählerebene `user` (§3.1), auch `concurrency`.
+- **Modelle:** `KeyCtx::allows_model` verlangt, dass Key-, Team- **und** Nutzerliste passen
+  (leer = alle).
+- **Snapshot:** Der Key-Kontext trägt den Nutzer (`KeyCtx.user`); ändert sich ein Nutzer, bindet
+  der inkrementelle Snapshot (`apply_patch`) die Kontexte seiner Keys neu.
+- **Pflege:** Admin-API (`/admin/api/v1/users`), GitOps (`kind: User`) und die LiteLLM-kompatible
+  Admin-API (`/user/new`, `/user/update`, siehe [08-admin-api.md](08-admin-api.md) §LiteLLM).
+  Die Grenzprüfung Key ≤ Team ≤ Organisation (§6a) bezieht den Nutzer nicht ein.
 
 ## 6a. Grenzen Key ≤ Team ≤ Organisation (AIGW-67)
 

@@ -70,6 +70,8 @@ impl Metric {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Level {
     Key,
+    /// Nutzer (AIGW-183): über alle Keys des Nutzers.
+    User,
     Team,
     Organization,
     ModelGroup,
@@ -79,6 +81,7 @@ impl Level {
     const fn code(self) -> &'static str {
         match self {
             Self::Key => "key",
+            Self::User => "user",
             Self::Team => "team",
             Self::Organization => "org",
             Self::ModelGroup => "group",
@@ -88,6 +91,7 @@ impl Level {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::Key => "API-Key",
+            Self::User => "Nutzer",
             Self::Team => "Team",
             Self::Organization => "Organisation",
             Self::ModelGroup => "Modellgruppe",
@@ -223,8 +227,8 @@ fn push(
     }
 }
 
-/// Alle Limits für Key (samt Team und Organisation) und Modellgruppe, nach Metrik sortiert
-/// (Anfragen, Tokens, Eingabe, Ausgabe; innerhalb stabil: Key, Team, Org, Modellgruppe).
+/// Alle Limits für Key (samt Nutzer, Team und Organisation) und Modellgruppe, nach Metrik sortiert
+/// (Anfragen, Tokens, Eingabe, Ausgabe; innerhalb stabil: Key, Nutzer, Team, Org, Modellgruppe).
 pub(crate) fn plan(
     key: Option<&KeyCtx>,
     group: Option<&ModelGroupCtx>,
@@ -243,6 +247,9 @@ pub(crate) fn plan(
             p.0,
             p.1,
         );
+        if let Some(u) = &k.user {
+            push(out, Level::User, u.id, &u.spec.limits, group, p.0, p.1);
+        }
         if let Some(t) = &k.team {
             push(out, Level::Team, t.id, &t.spec.limits, group, p.0, p.1);
         }
@@ -320,8 +327,8 @@ fn push_slots(
     }
 }
 
-/// Alle Gleichzeitigkeits-Limits für Key (samt Team und Organisation) und Modellgruppe
-/// (Reihenfolge Key, Team, Org, Modellgruppe).
+/// Alle Gleichzeitigkeits-Limits für Key (samt Nutzer, Team und Organisation) und Modellgruppe
+/// (Reihenfolge Key, Nutzer, Team, Org, Modellgruppe).
 pub(crate) fn plan_slots(
     key: Option<&KeyCtx>,
     group: Option<&ModelGroupCtx>,
@@ -329,6 +336,9 @@ pub(crate) fn plan_slots(
 ) {
     if let Some(k) = key {
         push_slots(out, Level::Key, k.key.id, &k.key.spec.limits, group, true);
+        if let Some(u) = &k.user {
+            push_slots(out, Level::User, u.id, &u.spec.limits, group, true);
+        }
         if let Some(t) = &k.team {
             push_slots(out, Level::Team, t.id, &t.spec.limits, group, true);
         }

@@ -71,7 +71,7 @@ wieder Namen. Namen sind je Art global eindeutig (`a-z0-9-._`, max. 128 Zeichen)
 |---|---|
 | `Organization` | displayName, limits, budget, metadata |
 | `Team` | organization, displayName, allowedModels, limits, budget, metadata |
-| `User` | oidcIssuer + oidcSubject, email, displayName, roles (Rolle, optional auf Org/Team) |
+| `User` | oidcIssuer + oidcSubject, email, displayName, roles (Rolle, optional auf Org/Team); seit 0028 (AIGW-183) teams, allowedModels, limits, budget, metadata – gelten über alle Keys des Nutzers |
 | `ApiKey` | organization (Pflicht, F3), team?, user?, expiresAt?, allowedModels, limits, budget, metadata; Status (vom Server): prefix, state (`active`/`revoked`), lastUsedAt |
 | `ProviderCredential` | provider, data (Feld → `value` bzw. `valueFrom`); gelesen nur provider, Feldnamen, keyId; `valueFrom`-Verweise werden je Feld mitgespeichert (F54) |
 | `ModelGroup` | aliases, routing (`weighted`/`least-latency`/`least-busy`/`cost`), fallbacks (modelGroup + Auslöser), limits, settings |

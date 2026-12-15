@@ -205,6 +205,12 @@ impl Resource for UserSpec {
             ("email", Col::opt_text(self.email.clone())),
             ("display_name", Col::opt_text(self.display_name.clone())),
             ("roles", Col::json(&self.roles)?),
+            // AIGW-183 (Migration 0028): Teams, Modelle, Limits, Budget, Metadaten.
+            ("teams", Col::json(&self.teams)?),
+            ("allowed_models", Col::json(&self.allowed_models)?),
+            ("limits", Col::json(&self.limits)?),
+            ("budget", Col::opt_json(self.budget.as_ref())?),
+            ("metadata", Col::json(&self.metadata)?),
         ])
     }
 
@@ -215,6 +221,11 @@ impl Resource for UserSpec {
             email: row.opt_text("email")?,
             display_name: row.opt_text("display_name")?,
             roles: row.json("roles")?,
+            teams: row.json("teams")?,
+            allowed_models: row.json("allowed_models")?,
+            limits: row.json("limits")?,
+            budget: row.opt_json("budget")?,
+            metadata: row.json("metadata")?,
         })
     }
 
@@ -223,6 +234,19 @@ impl Resource for UserSpec {
             return Err(StoreError::Invalid(
                 "oidcIssuer und oidcSubject nur gemeinsam angeben".into(),
             ));
+        }
+        // AIGW-183: Teams und Budget.
+        if let Some(t) = self
+            .teams
+            .iter()
+            .find(|t| aigw_core::resource::validate_name(t).is_err())
+        {
+            return Err(StoreError::Invalid(format!(
+                "teams: ungültiger Teamname {t:?}"
+            )));
+        }
+        if let Some(b) = &self.budget {
+            aigw_core::validate::budget(b).map_err(StoreError::Invalid)?;
         }
         Ok(())
     }
