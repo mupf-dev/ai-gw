@@ -7,6 +7,8 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+## [0.15.0] – 2026-12-18
+
 ### Hinzugefügt
 
 - **Nutzerbudgets in der Admin-UI** (AIGW-189): Das Nutzerformular (Teams & Nutzer) pflegt
@@ -39,6 +41,10 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   Instanzen deshalb alle alten Instanzen stoppen, bevor die erste neue startet. Unter SQLite baut
   die Migration beide Rollup-Tabellen neu auf; bei großen Datenbanken dauert der erste Start
   entsprechend länger.
+
+### Sicherheit
+
+- wasmtime 50.0.4 → 50.0.5 (WASM-Plugins; RUSTSEC-2026-0691, -0692, -0693).
 
 ## [0.14.0] – 2026-12-15
 
@@ -1049,7 +1055,8 @@ Vorabständen):
 
 - GitOps-Manifeste: höchstens 1 024 YAML-Dokumente je Datei.
 
-[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/mupf-dev/ai-gw/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.15.0
 [0.14.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.14.0
 [0.13.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.13.0
 [0.12.0]: https://github.com/mupf-dev/ai-gw/releases/tag/v0.12.0
