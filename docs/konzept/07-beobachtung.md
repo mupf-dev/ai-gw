@@ -712,6 +712,8 @@ UI-Seite „Kosten“ (`/costs`). Der gestapelte Kostenverlauf nutzt unveränder
   - `method=average` (Standard): Kosten der letzten `lookbackDays` Tage (1–90, Standard 7; auch
     vor dem Periodenbeginn) aus den Rollups, je Ebene **eine** gruppierte Abfrage;
   - `method=linear`: Verbrauch / verstrichene Zeit seit Periodenbeginn.
+  - Nutzerbudgets (`level=user`, AIGW-189): die Rollups haben keine Nutzerspalte – Prognose
+    immer linear, kein Burn-down.
   - `projected` = Verbrauch + Rate × Restzeit bis Periodenende (fehlt bei `total`),
     `exceedsAt` = Zeitpunkt, an dem der Betrag erreicht wird, falls vor Periodenende.
 - Mit `level` und `target` (Name oder ID) zusätzlich `burnDown`: kumulierte Kosten laut Rollups

@@ -7,6 +7,16 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- **Nutzerbudgets in der Admin-UI** (AIGW-189): Das Nutzerformular (Teams & Nutzer) pflegt
+  erlaubte Modellgruppen, Teams, Limits und Budget über alle Keys des Nutzers. Die Nutzerliste
+  zeigt Modelle und Budget, das Nutzerpanel Limits, Budgetverbrauch und einen Link auf die Keys
+  des Nutzers (`/keys?user=`). „Limits & Budgets“ und die Budgetprognose unter „Kosten“ kennen
+  die Ebene Nutzer.
+- `GET /usage/budgets` und `GET /costs/budgets` mit `level=user` (Leserecht: globale
+  Leserolle). Die Prognose ist für Nutzer immer linear, es gibt keinen Burn-down.
+
 ## [0.14.0] – 2026-12-15
 
 ### Hinzugefügt

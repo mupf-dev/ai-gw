@@ -412,8 +412,9 @@ Ereignis aus (höchstens einmal statt mindestens einmal – siehe offene Fragen 
 
 ### 6.4 Admin-Lesezugriff
 
-`GET /admin/api/v1/usage/budgets[?level=organization|team|api-key|deployment]` (Berechtigung `Read`):
-alle Budgets (Organisationen, Teams, aktive Keys) mit laufendem Zeitraum (RFC 3339), Betrag,
+`GET /admin/api/v1/usage/budgets[?level=organization|team|api-key|deployment|user]` (Berechtigung `Read`;
+Nutzerbudgets nur mit globaler Leserolle wie die Nutzerliste, AIGW-189):
+alle Budgets (Organisationen, Teams, aktive Keys, Deployments, Nutzer) mit laufendem Zeitraum (RFC 3339), Betrag,
 Verbrauch, Rest, Prozent, Schwellen, `hardLimit`, `exhausted` sowie die Zeitzone. Quelle ist
 `budget_usage` (hinkt bis zu einem Abgleichintervall hinterher).
 

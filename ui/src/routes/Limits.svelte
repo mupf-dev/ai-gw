@@ -3,7 +3,7 @@
 <script lang="ts">
   // Limits & Budgets (AIGW-77): Budgetverbrauch aller Ebenen im laufenden Zeitraum (GET /usage/budgets) mit
   // Meter (80 %/95 %) und Hinweise zu ungenau wirkenden Limits (GET /usage/limit-warnings, F29).
-  // AIGW-150: je Zeile „Bearbeiten“ öffnet das Formular des Trägers (Organisation, Team, Key, Deployment) mit
+  // AIGW-150/189: je Zeile „Bearbeiten“ öffnet das Formular des Trägers (Organisation, Team, Nutzer, Key, Deployment) mit
   // dem Budget-Editor; ohne Schreibrecht bzw. im Nur-YAML-Modus (canWrite) gibt es den Einstieg nicht.
   import { ToggleGroup } from 'bits-ui';
   import { listPage } from '../lib/api/client';
@@ -12,7 +12,7 @@
   import BudgetMeters from '../lib/admin/BudgetMeters.svelte';
   import LimitWarnings from '../lib/admin/LimitWarnings.svelte';
   import { catalog } from '../lib/context.svelte';
-  import { canWrite, canWriteSomething } from '../lib/rbac.svelte';
+  import { canAdminWrite, canWrite, canWriteSomething } from '../lib/rbac.svelte';
   import { href } from '../lib/router.svelte';
   import { toast } from '../lib/toast.svelte';
   import Card from '../lib/ui/Card.svelte';
@@ -26,7 +26,7 @@
   let meters = $state<ReturnType<typeof BudgetMeters>>();
 
   let entityOpen = $state(false);
-  let entityKind = $state<'org' | 'team'>('org');
+  let entityKind = $state<'org' | 'team' | 'user'>('org');
   let keyOpen = $state(false);
   let depOpen = $state(false);
   let depGroup = $state('');
@@ -46,6 +46,8 @@
         return canWriteSomething();
       case 'deployment':
         return canWrite({ kind: 'catalog' });
+      case 'user':
+        return canAdminWrite();
     }
     return false;
   }
@@ -54,6 +56,9 @@
     editName = b.targetName;
     if (b.level === 'organization' || b.level === 'team') {
       entityKind = b.level === 'organization' ? 'org' : 'team';
+      entityOpen = true;
+    } else if (b.level === 'user') {
+      entityKind = 'user';
       entityOpen = true;
     } else if (b.level === 'api-key') {
       keyOpen = true;
@@ -72,7 +77,7 @@
 
 <PageHeader
   title="Limits & Budgets"
-  description="Budgets je Organisation, Team, Key und Deployment mit Verbrauch im laufenden Zeitraum – „Bearbeiten“ öffnet das Formular des Objekts. Ratenlimits werden am jeweiligen Objekt gepflegt (Detailseiten)."
+  description="Budgets je Organisation, Team, Key, Nutzer und Deployment mit Verbrauch im laufenden Zeitraum – „Bearbeiten“ öffnet das Formular des Objekts. Ratenlimits werden am jeweiligen Objekt gepflegt (Detailseiten)."
 />
 
 <div class="flex flex-col gap-4">
@@ -85,13 +90,14 @@
         <ToggleGroup.Item value="team" class={segmentItem} data-testid="budget-level-team">Teams</ToggleGroup.Item>
         <ToggleGroup.Item value="api-key" class={segmentItem} data-testid="budget-level-api-key">Keys</ToggleGroup.Item>
         <ToggleGroup.Item value="deployment" class={segmentItem} data-testid="budget-level-deployment">Deployments</ToggleGroup.Item>
+        <ToggleGroup.Item value="user" class={segmentItem} data-testid="budget-level-user">Nutzer</ToggleGroup.Item>
       </ToggleGroup.Root>
     {/snippet}
     {#key level}
       <BudgetMeters bind:this={meters} level={level || undefined} testid="budget-list" onedit={edit} {canEdit}>
         {#snippet empty()}
           <p class="px-4 pb-4 text-center text-sm text-fg-muted" data-testid="budget-empty-hint">
-            Budgets legst du am Objekt an: <a class="text-accent-text hover:underline" href={href('/teams')}>Organisationen &amp; Teams</a> (Bearbeiten → Budget),
+            Budgets legst du am Objekt an: <a class="text-accent-text hover:underline" href={href('/teams')}>Organisationen, Teams &amp; Nutzer</a> (Bearbeiten → Budget),
             <a class="text-accent-text hover:underline" href={href('/keys')}>Keys</a> und Deployments unter
             <a class="text-accent-text hover:underline" href={href('/models')}>Modelle</a> – oder per YAML/GitOps (<span class="font-mono">spec.budget</span>).
           </p>

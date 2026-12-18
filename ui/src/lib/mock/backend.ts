@@ -90,7 +90,12 @@ function seed(): Record<Kind, Map<string, Entry>> {
     ['dieter', 'Dieter Hahn', 'd.hahn@acme.example', [{ role: 'viewer' }]],
   ];
   for (const [name, displayName, email, roles] of users) {
-    put('users', { id: uuid(), metadata: m(name), spec: { displayName, email, oidcIssuer: 'https://idp.acme.example/realms/acme', oidcSubject: `sub-${name}`, roles } });
+    // AIGW-189: ben mit Nutzerbudget, Limit und Modellliste (über alle seine Keys).
+    const extra =
+      name === 'ben'
+        ? { teams: ['platform'], allowedModels: ['gpt-4o', 'claude-sonnet'], limits: [{ metric: 'requests' as const, limit: 300, window: 'minute' as const }], budget: { amount: '200', period: 'month' as const, warnAtPercent: [80], hardLimit: true } }
+        : {};
+    put('users', { id: uuid(), metadata: m(name), spec: { displayName, email, oidcIssuer: 'https://idp.acme.example/realms/acme', oidcSubject: `sub-${name}`, roles, ...extra } });
   }
   const PROVIDER: Record<string, S['ProviderKind']> = { azure: 'azure-openai' };
   const prov = (p: string): S['ProviderKind'] => PROVIDER[p] ?? (p as S['ProviderKind']);
@@ -715,6 +720,7 @@ function budgetList(level: string | null) {
   for (const o of all('organizations')) add('organization', o);
   for (const o of all('teams')) add('team', o);
   for (const o of all('api-keys')) if (o.status.state === 'active') add('api-key', o);
+  for (const o of all('users')) add('user', o);
   if (!level || level === 'deployment')
     for (const o of all('deployments'))
       if (o.spec.budget) {

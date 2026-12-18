@@ -2529,7 +2529,7 @@ export interface components {
          * @description Ebene eines Budgets.
          * @enum {string}
          */
-        BudgetLevelName: "organization" | "team" | "api-key" | "deployment";
+        BudgetLevelName: "organization" | "team" | "api-key" | "deployment" | "user";
         /** @description Budget-Übersicht. */
         BudgetList: {
             /** @description Zeitpunkt der Auswertung (RFC 3339). */

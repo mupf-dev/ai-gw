@@ -18421,7 +18421,8 @@
           "organization",
           "team",
           "api-key",
-          "deployment"
+          "deployment",
+          "user"
         ]
       },
       "BudgetList": {

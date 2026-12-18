@@ -3,17 +3,21 @@
 <script lang="ts">
   // Teams & Nutzer (AIGW-49, AIGW-77): Organisationen, Teams und Nutzer mit serverseitiger Pagination/Suche (D11).
   // Organisationen und Teams öffnen ihre Detailseite (D8: /organizations/{name}, /teams/{name}); Nutzer ein
-  // Seitenpanel mit Einladung (F90). Schreibaktionen je Rolle (rbac.svelte.ts), Formular in EntityFormDialog.
+  // Seitenpanel mit Teams, Modellen, Limits, Budgetverbrauch (AIGW-189) und Einladung (F90). Schreibaktionen je Rolle (rbac.svelte.ts), Formular in EntityFormDialog.
   import { DropdownMenu, Tabs } from 'bits-ui';
   import { untrack } from 'svelte';
   import { listPage } from '../lib/api/client';
   import { organizations, teams, users, type Organization, type Team, type User } from '../lib/api/resources';
   import AsyncState from '../lib/admin/AsyncState.svelte';
+  import BudgetMeters from '../lib/admin/BudgetMeters.svelte';
+  import LimitList from '../lib/admin/LimitList.svelte';
+  import { PERIOD } from '../lib/admin/limits';
   import ConfirmDialog from '../lib/admin/ConfirmDialog.svelte';
   import DetailSheet from '../lib/admin/DetailSheet.svelte';
   import { formErrorOf } from '../lib/admin/errors.svelte';
   import { Paged } from '../lib/admin/paged.svelte';
   import { catalog, loadCatalog } from '../lib/context.svelte';
+  import { amount } from '../lib/api/observe';
   import { ago } from '../lib/format';
   import { detailPath } from '../lib/nav';
   import { canAdminWrite, canWrite } from '../lib/rbac.svelte';
@@ -125,6 +129,8 @@
   const userColumns: Column<User>[] = [
     { id: 'name', label: 'Nutzer', cell: userName },
     { id: 'roles', label: 'Rollen', cell: userRoles },
+    { id: 'models', label: 'Modelle', cell: userModels, from: 'lg' },
+    { id: 'budget', label: 'Budget', cell: userBudget, from: 'md' },
     { id: 'oidc', label: 'OIDC', cell: userOidc, from: 'lg' },
     { id: 'actions', label: 'Aktionen', cell: userActions, srOnlyLabel: true, align: 'right', class: 'w-10' },
   ];
@@ -175,6 +181,14 @@
 {/snippet}
 {#snippet userRoles(u: User)}
   <span class="flex flex-wrap gap-1">{#each u.spec.roles ?? [] as r, i (i)}<Badge tone={r.role === 'admin' && !r.organization && !r.team ? 'accent' : 'neutral'}>{bindingLabel(r)}</Badge>{:else}<span class="text-sm text-fg-muted">nur über IdP-Gruppen</span>{/each}</span>
+{/snippet}
+{#snippet userModels(u: User)}
+  {#if !u.spec.allowedModels?.length}<Badge tone="outline">Alle Modelle</Badge>
+  {:else}<span class="flex flex-wrap gap-1">{#each u.spec.allowedModels.slice(0, 3) as m (m)}<Badge mono>{m}</Badge>{/each}{#if u.spec.allowedModels.length > 3}<Badge tone="outline">+{u.spec.allowedModels.length - 3}</Badge>{/if}</span>{/if}
+{/snippet}
+{#snippet userBudget(u: User)}
+  {#if u.spec.budget}<span class="num text-sm">{amount(u.spec.budget.amount)} <span class="text-fg-muted">je {PERIOD[u.spec.budget.period]}</span></span>
+  {:else}<span class="text-sm text-fg-muted">–</span>{/if}
 {/snippet}
 {#snippet userOidc(u: User)}
   {#if u.spec.oidcSubject}<Badge tone="success" dot>verknüpft</Badge>{:else}<Badge tone="neutral" dot>noch nicht angemeldet</Badge>{/if}
@@ -267,6 +281,25 @@
 
 <DetailSheet bind:open={sheetOpen} title={shown ? `Nutzer ${shown.metadata.name}` : ''} object={shown}>
   {#if shown}
+    {@const s = shown.spec}
+    <section class="flex flex-col gap-3" data-testid="user-settings">
+      <h3 class="text-sm font-medium text-fg">Zugriff über alle Keys des Nutzers</h3>
+      <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
+        <dt class="text-fg-muted">Teams</dt>
+        <dd class="flex flex-wrap gap-1">{#each s.teams ?? [] as t (t)}<a href={href(detailPath('team', t))}><Badge mono>{t}</Badge></a>{:else}<span class="text-fg-muted">keine</span>{/each}</dd>
+        <dt class="text-fg-muted">Modelle</dt>
+        <dd class="flex flex-wrap gap-1">{#each s.allowedModels ?? [] as m (m)}<a href={href(detailPath('model-group', m))}><Badge mono>{m}</Badge></a>{:else}<Badge tone="outline">Alle Modelle</Badge>{/each}</dd>
+      </dl>
+      <h3 class="text-sm font-medium text-fg">Limits</h3>
+      <LimitList limits={s.limits ?? []} />
+      <h3 class="text-sm font-medium text-fg">Budget</h3>
+      {#if s.budget}
+        <div class="-mx-4">{#key shown.metadata.updatedAt}<BudgetMeters level="user" name={shown.metadata.name} testid="user-budget" />{/key}</div>
+      {:else}
+        <p class="text-sm text-fg-muted">Kein Nutzerbudget (Budgets von Key, Team und Organisation gelten weiter).</p>
+      {/if}
+      <a class="text-sm text-accent-text hover:underline" href={href(`/keys?user=${encodeURIComponent(shown.metadata.name)}`)}>Keys des Nutzers</a>
+    </section>
     {#key shown.metadata.name}<InvitationPanel user={shown.metadata.name} linked={!!shown.spec.oidcSubject} />{/key}
   {/if}
   {#snippet footer()}

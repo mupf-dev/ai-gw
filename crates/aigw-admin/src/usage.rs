@@ -27,7 +27,7 @@ use aigw_core::config::CounterBackendKind;
 use aigw_core::resource::{
     Amount, ApiKeyState, Budget, BudgetPeriod, Id, OrganizationSpec, TeamSpec,
 };
-use aigw_core::resource::{DeploymentSpec, ModelGroupSpec};
+use aigw_core::resource::{DeploymentSpec, ModelGroupSpec, UserSpec};
 use aigw_core::validate::bounds::{LimitWarning, limit_warnings};
 use aigw_store::Store;
 use axum::extract::rejection::QueryRejection;
@@ -84,6 +84,8 @@ pub enum BudgetLevelName {
     ApiKey,
     /// Deployment (AIGW-126; Guthaben/Budget eines Anbieter-Deployments).
     Deployment,
+    /// Nutzer (AIGW-183/189; Budget über alle Keys des Nutzers).
+    User,
 }
 
 impl From<BudgetLevelName> for BudgetLevel {
@@ -93,6 +95,7 @@ impl From<BudgetLevelName> for BudgetLevel {
             BudgetLevelName::Team => Self::Team,
             BudgetLevelName::ApiKey => Self::ApiKey,
             BudgetLevelName::Deployment => Self::Deployment,
+            BudgetLevelName::User => Self::User,
         }
     }
 }
@@ -255,6 +258,15 @@ pub(crate) async fn collect_budgets(
                 && let Some(b) = k.spec.budget
             {
                 targets.push((BudgetLevelName::ApiKey, k.id, k.metadata.name, b));
+            }
+        }
+    }
+
+    // AIGW-189: Nutzerbudgets (Nutzer sind globale Objekte; Leserecht wie die Nutzerliste).
+    if want(BudgetLevelName::User) && read(&Target::Global) {
+        for u in store.list::<UserSpec>().await? {
+            if let Some(b) = u.spec.budget {
+                targets.push((BudgetLevelName::User, u.id, u.metadata.name, b));
             }
         }
     }

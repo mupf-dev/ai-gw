@@ -7,8 +7,8 @@
 <script lang="ts">
   // Organisation, Team oder Nutzer anlegen/bearbeiten (ETag/If-Match). Organisation/Team: Anzeigename, Modelle
   // (Team), Limits (Fenster gleitend/Kalender, F25), Payload-Modus und Reasoning mit geerbtem Wert (F30/F185).
-  // Nutzer: E-Mail, OIDC-Issuer und -Kennung vorab (F90), Rollen. Organisation/Team: Budget (AIGW-150, BudgetEditor;
-  // unbekannte Budgetfelder bleiben erhalten).
+  // Nutzer: E-Mail, OIDC-Issuer und -Kennung vorab (F90), Rollen, Teams, Modelle, Limits und Budget über alle Keys
+  // des Nutzers (AIGW-183/189). Budget per BudgetEditor (AIGW-150; unbekannte Budgetfelder bleiben erhalten).
   import { untrack } from 'svelte';
   import { listPage } from '../../lib/api/client';
   import { modelGroups, organizations, teams, users, NAME_HINT, NAME_RE, type ModelGroup, type Organization, type RoleBinding, type S, type Team, type User } from '../../lib/api/resources';
@@ -42,6 +42,7 @@
     displayName: '',
     organization: '',
     allowedModels: '',
+    teams: '',
     email: '',
     oidcIssuer: '',
     oidcSubject: '',
@@ -78,7 +79,7 @@
       loadedSpec = {};
       labels = {};
       f = { ...blank(), organization: kind === 'team' ? (writableOrgs()[0] ?? '') : '' };
-      if (kind !== 'user') {
+      {
         listPage<ModelGroup>(modelGroups.path, {}, 500)
           .then((p) => (groups = p.items.map((g) => g.metadata.name)))
           .catch(() => (groups = []));
@@ -101,6 +102,7 @@
         displayName: (s.displayName as string | null) ?? '',
         organization: (s.organization as string) ?? '',
         allowedModels: ((s.allowedModels as string[] | undefined) ?? []).join(', '),
+        teams: ((s.teams as string[] | undefined) ?? []).join(', '),
         email: (s.email as string | null) ?? '',
         oidcIssuer: (s.oidcIssuer as string | null) ?? '',
         oidcSubject: (s.oidcSubject as string | null) ?? '',
@@ -129,9 +131,13 @@
     if (kind === 'user' && f.roles.some((r) => (r.role === 'team-admin' && !r.team) || (r.role === 'org-admin' && !r.organization && !r.team))) {
       e.roles = 'Org-Admin braucht eine Organisation, Team-Admin ein Team.';
     }
-    const limits = kind === 'user' ? [] : fromRows(f.limits);
+    if (kind === 'user') {
+      const unknown = splitList(f.teams).filter((t) => !catalog.teams.some((x) => x.metadata.name === t));
+      if (unknown.length && catalog.teams.length) e.teams = `Unbekannte Teams: ${unknown.join(', ')}`;
+    }
+    const limits = fromRows(f.limits);
     if (limits === null) e.limits = 'Grenzen müssen ganze Zahlen ≥ 1 sein.';
-    const be = kind === 'user' ? {} : validateBudget(f.budget);
+    const be = validateBudget(f.budget);
     errors = e;
     budgetErrors = be;
     formError = null;
@@ -158,7 +164,18 @@
         if (editName) await teams.update(name, { metadata, spec }, etag);
         else await teams.create({ metadata, spec });
       } else {
-        const spec = { ...loadedSpec, displayName: opt(f.displayName), email: opt(f.email), oidcIssuer: opt(f.oidcIssuer), oidcSubject: opt(f.oidcSubject), roles: f.roles };
+        const spec = {
+          ...loadedSpec,
+          displayName: opt(f.displayName),
+          email: opt(f.email),
+          oidcIssuer: opt(f.oidcIssuer),
+          oidcSubject: opt(f.oidcSubject),
+          roles: f.roles,
+          teams: splitList(f.teams),
+          allowedModels: splitList(f.allowedModels),
+          limits: limits ?? [],
+          budget,
+        };
         if (editName) await users.update(name, { metadata, spec }, etag);
         else await users.create({ metadata, spec });
       }
@@ -248,6 +265,29 @@
       <legend class="mb-1 text-sm font-medium text-fg">Rollen <span class="text-xs font-normal text-fg-subtle">(zusätzlich zu Rollen aus IdP-Gruppen)</span></legend>
       <RoleEditor bind:value={f.roles} organizations={catalog.orgs.map((o) => o.metadata.name)} teams={catalog.teams.map((t) => t.metadata.name)} />
       {#if errors.roles}<p class="flex items-center gap-1 text-xs text-danger-fg"><Icon name="alert" size={12} />{errors.roles}</p>{/if}
+    </fieldset>
+  {/if}
+  {#if kind === 'user'}
+    <Field label="Teams" optional hint="Mitgliedschaft (nur Zuordnung, Rechte geben die Rollen); Namen mit Komma getrennt." error={errors.teams} class="sm:col-span-2">
+      {#snippet children({ id, describedby, invalid })}
+        <Input {id} bind:value={f.teams} aria-describedby={describedby} aria-invalid={invalid || undefined} autocomplete="off" list="entity-team-names" placeholder="platform, research" />
+        <datalist id="entity-team-names">{#each catalog.teams as t (t.metadata.name)}<option value={t.metadata.name}></option>{/each}</datalist>
+      {/snippet}
+    </Field>
+    <Field label="Erlaubte Modellgruppen" optional hint="Für alle Keys des Nutzers, zusätzlich zu den Listen von Key und Team; mit Komma getrennt, leer = alle." class="sm:col-span-2">
+      {#snippet children({ id, describedby })}
+        <Input {id} bind:value={f.allowedModels} aria-describedby={describedby} autocomplete="off" list="entity-model-names" placeholder="gpt-4o, claude-sonnet" />
+        <datalist id="entity-model-names">{#each groups as g (g)}<option value={g}></option>{/each}</datalist>
+      {/snippet}
+    </Field>
+    <fieldset class="flex flex-col gap-1.5 sm:col-span-2" data-testid="user-limits">
+      <legend class="mb-1 text-sm font-medium text-fg">Limits <span class="text-xs font-normal text-fg-subtle">(über alle Keys des Nutzers, zusätzlich zu Key-, Team- und Organisationslimits)</span></legend>
+      <LimitsEditor bind:value={f.limits} {groups} />
+      {#if errors.limits}<p class="flex items-center gap-1 text-xs text-danger-fg"><Icon name="alert" size={12} />{errors.limits}</p>{/if}
+    </fieldset>
+    <fieldset class="flex flex-col gap-1.5 sm:col-span-2" data-testid="entity-budget">
+      <legend class="mb-1 text-sm font-medium text-fg">Budget <span class="text-xs font-normal text-fg-subtle">(über alle Keys des Nutzers; gilt zusätzlich zu Key-, Team- und Organisationsbudgets)</span></legend>
+      <BudgetEditor bind:value={f.budget} errors={budgetErrors} />
     </fieldset>
   {/if}
 </FormDialog>

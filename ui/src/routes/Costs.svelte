@@ -170,7 +170,7 @@
     at_risk: { tone: 'danger', label: 'Überschreitung erwartet' },
     exhausted: { tone: 'danger', label: 'erschöpft' },
   };
-  const LEVEL: Record<string, string> = { organization: 'Organisation', team: 'Team', 'api-key': 'Key', deployment: 'Deployment' };
+  const LEVEL: Record<string, string> = { organization: 'Organisation', team: 'Team', 'api-key': 'Key', deployment: 'Deployment', user: 'Nutzer' };
   const PERIOD: Record<string, string> = { day: 'Tag', week: 'Woche', month: 'Monat', total: 'gesamt' };
   const n = (v: string | number | null | undefined) => (v == null ? 0 : Number(v));
   const deltaFrac = (pct: number | null | undefined) => (pct == null ? undefined : pct / 100);

@@ -38,6 +38,8 @@
   let editName = $state<string | null>(null);
   if (params.get('team')) ctx.teamId = params.get('team') ?? '';
   let status = $state(params.get('state') ?? '');
+  // AIGW-189: Keys eines Nutzers (Link aus dem Nutzerpanel, ?user=).
+  let userFilter = $state(params.get('user') ?? '');
   let secret = $state<string | null>(null);
   let secretTitle = $state('');
   let snippetModel = $state('gpt-4o');
@@ -47,7 +49,7 @@
   let actOpen = $state(false);
 
   // Serverseitige Filter (F42/F139): Status, Team, Organisation des Kontext-Umschalters.
-  const filters = (): Query => ({ state: status || undefined, team: ctx.teamId || undefined, organization: ctx.orgId || undefined });
+  const filters = (): Query => ({ state: status || undefined, user: userFilter || undefined, team: ctx.teamId || undefined, organization: ctx.orgId || undefined });
   const keys = new Paged<ApiKey>((q, limit, cursor) => listPage<ApiKey>(apiKeys.path, q, limit, cursor), filters, { q: params.get('q') ?? '' });
   // Kennzahlen je Zustand (höchstens 500 gezählt, darüber „500+“).
   const counts = new Loader(async () => {
@@ -63,6 +65,7 @@
     void ctx.teamId;
     void ctx.orgId;
     void status;
+    void userFilter;
     if (first) {
       first = false;
       return;
@@ -216,7 +219,7 @@
           {rows}
           {columns}
           server={keys}
-          filtered={!!status || !!ctx.teamId}
+          filtered={!!status || !!ctx.teamId || !!userFilter}
           key={(k) => k.metadata.name}
           caption="API-Keys"
           search={() => ''}
@@ -226,9 +229,16 @@
           resetFilters={() => {
             status = '';
             ctx.teamId = '';
+            userFilter = '';
           }}
         >
           {#snippet toolbar()}
+            {#if userFilter}
+              <span class="inline-flex items-center gap-1 rounded-md border border-line bg-surface-2 py-0.5 pr-1 pl-2 text-sm" data-testid="keys-user-filter">
+                Nutzer: <span class="font-mono">{userFilter}</span>
+                <button type="button" class="grid size-6 place-items-center rounded text-fg-muted hover:text-fg" aria-label="Nutzerfilter entfernen" onclick={() => (userFilter = '')}><Icon name="x" size={14} /></button>
+              </span>
+            {/if}
             <div class="w-40">
               <Select size="sm" label="Status" bind:value={status} items={STATE_FILTER} />
             </div>

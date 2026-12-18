@@ -41,7 +41,7 @@
     return { ...r, items: r.items.filter((b) => !name || b.targetName === name) };
   });
   const PERIOD: Record<string, string> = { day: 'Tag', week: 'Woche', month: 'Monat', total: 'gesamt' };
-  const LEVEL: Record<string, string> = { organization: 'Organisation', team: 'Team', 'api-key': 'Key', deployment: 'Deployment' };
+  const LEVEL: Record<string, string> = { organization: 'Organisation', team: 'Team', 'api-key': 'Key', deployment: 'Deployment', user: 'Nutzer' };
 </script>
 
 <div data-testid={testid}>
