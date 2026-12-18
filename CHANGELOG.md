@@ -15,7 +15,8 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   des Nutzers (`/keys?user=`). „Limits & Budgets“ und die Budgetprognose unter „Kosten“ kennen
   die Ebene Nutzer.
 - `GET /usage/budgets` und `GET /costs/budgets` mit `level=user` (Leserecht: globale
-  Leserolle). Die Prognose ist für Nutzer immer linear, es gibt keinen Burn-down.
+  Leserolle), mit Prognose (Durchschnitt oder linear) und Burn-down wie bei den anderen Ebenen
+  (AIGW-192).
 - **Nutzer als Auswertungsdimension** (AIGW-191, Migration 0029): `request_log.user_id` und
   `user_id` als weitere Schlüsselspalte der Rollups. Altdaten werden über die heutige Zuordnung
   der Keys nachgetragen.

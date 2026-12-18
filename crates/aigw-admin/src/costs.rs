@@ -876,28 +876,27 @@ pub(crate) async fn breakdown(
 // Handler: Budgets mit Prognose
 // ---------------------------------------------------------------------------------------------
 
-/// Rollup-Dimension einer Budgetebene; `None` für Nutzer (AIGW-189: die Rollups führen keine
-/// Nutzerspalte – Prognose dann linear aus dem Verbrauch, ohne Burn-down).
-fn rollup_dim(level: BudgetLevelName) -> Option<RollupDim> {
+fn rollup_dim(level: BudgetLevelName) -> RollupDim {
     match level {
-        BudgetLevelName::Organization => Some(RollupDim::Organization),
-        BudgetLevelName::Team => Some(RollupDim::Team),
-        BudgetLevelName::ApiKey => Some(RollupDim::ApiKey),
-        BudgetLevelName::Deployment => Some(RollupDim::Deployment),
-        BudgetLevelName::User => None,
+        BudgetLevelName::Organization => RollupDim::Organization,
+        BudgetLevelName::Team => RollupDim::Team,
+        BudgetLevelName::ApiKey => RollupDim::ApiKey,
+        BudgetLevelName::Deployment => RollupDim::Deployment,
+        // AIGW-192: wirksamer Nutzer (Rollup-Spalte seit Migration 0029, AIGW-191).
+        BudgetLevelName::User => RollupDim::User,
     }
 }
 
-fn level_filter(level: BudgetLevelName, ids: Vec<String>) -> Option<KeyFilter> {
+fn level_filter(level: BudgetLevelName, ids: Vec<String>) -> KeyFilter {
     let mut f = KeyFilter::default();
     match level {
         BudgetLevelName::Organization => f.organizations = Some(ids),
         BudgetLevelName::Team => f.teams = Some(ids),
         BudgetLevelName::ApiKey => f.api_keys = Some(ids),
         BudgetLevelName::Deployment => f.deployments = Some(ids),
-        BudgetLevelName::User => return None,
+        BudgetLevelName::User => f.users = Some(ids),
     }
-    Some(f)
+    f
 }
 
 /// Prognose aus Verbrauch, Kostenrate (Nano je ms) und Zeitraum.
@@ -976,9 +975,7 @@ async fn burn_down(
     now: i64,
     rate_per_ms: f64,
 ) -> Result<Vec<BurnPoint>, Problem> {
-    let Some(filter) = level_filter(b.level, vec![b.target_id.to_string()]) else {
-        return Ok(Vec::new());
-    };
+    let filter = level_filter(b.level, vec![b.target_id.to_string()]);
     let (edges, query_step) = burn_edges(&st.calendar, b.period, period_start, period_end);
     let upto = crate::analytics::ceil(now.min(period_end), MINUTE_MS);
     let rows = st
@@ -1067,10 +1064,8 @@ pub(crate) async fn budgets(
             BudgetLevelName::Team,
             BudgetLevelName::ApiKey,
             BudgetLevelName::Deployment,
+            BudgetLevelName::User,
         ] {
-            let Some(dim) = rollup_dim(level) else {
-                continue;
-            };
             let ids: Vec<String> = items
                 .iter()
                 .filter(|(b, _)| b.level == level)
@@ -1085,8 +1080,8 @@ pub(crate) async fn budgets(
                     from_ms: window_from,
                     to_ms: window_to,
                     step_ms: None,
-                    grouping: Grouping::Raw(dim),
-                    filter: level_filter(level, ids).unwrap_or_default(),
+                    grouping: Grouping::Raw(rollup_dim(level)),
+                    filter: level_filter(level, ids),
                     columns: vec!["cost"],
                 })
                 .await?;
@@ -1099,13 +1094,7 @@ pub(crate) async fn budgets(
 
     let mut out = Vec::with_capacity(items.len());
     for (b, range) in items {
-        // Ohne Rollup-Dimension (Nutzer) gibt es keinen Durchschnitt: linear rechnen.
-        let method_b = if rollup_dim(b.level).is_some() {
-            method
-        } else {
-            ForecastMethod::Linear
-        };
-        let rate = match method_b {
+        let rate = match method {
             ForecastMethod::Average => {
                 let c = recent
                     .get(&(b.level, b.target_id.to_string()))
@@ -1122,8 +1111,8 @@ pub(crate) async fn budgets(
             range.end_ms,
             now,
             rate,
-            method_b,
-            (method_b == ForecastMethod::Average).then_some(lookback),
+            method,
+            (method == ForecastMethod::Average).then_some(lookback),
         );
         let burn = match (&q.target, range.end_ms) {
             (Some(_), Some(end)) => burn_down(&st, &b, range.start_ms, end, now, rate).await?,

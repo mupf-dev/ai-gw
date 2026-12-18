@@ -753,6 +753,73 @@ async fn scenario(store: Store) {
             .all(|b| b.get("spent").is_some() != b.get("projected").is_some())
     );
 
+    // AIGW-192: Nutzerbudget – Durchschnitt und Burn-down über die Rollup-Spalte user_id.
+    let anna = env
+        .post(
+            "/users",
+            json!({"metadata": {"name": "anna"}, "spec": {
+                "budget": {"amount": "0.000001", "period": "month", "hardLimit": true}}}),
+        )
+        .await;
+    let anna_id = anna["id"].as_str().unwrap().to_owned();
+    store
+        .sync_budget_usage(
+            &[(
+                BudgetKey {
+                    level: BudgetLevel::User,
+                    target: anna_id.parse::<Id>().unwrap(),
+                    period: BudgetPeriod::Month,
+                    period_start_ms: month.start_ms,
+                },
+                300,
+            )],
+            &[],
+            now,
+        )
+        .await
+        .unwrap();
+    store
+        .write_request_batch(
+            &[],
+            &[],
+            &[(
+                RollupKey {
+                    bucket_start: recent,
+                    api_key_id: keys[0].id.clone(),
+                    team_id: team_ids["platform"].clone(),
+                    organization_id: acme.clone(),
+                    model_group: "gpt-4o".into(),
+                    deployment_id: d_mock.clone(),
+                    error_class: String::new(),
+                    user_id: anna_id.clone(),
+                },
+                RollupCounts {
+                    requests: 1,
+                    cost: 1400,
+                    ..RollupCounts::default()
+                },
+            )],
+        )
+        .await
+        .unwrap();
+    let v = env.ok(&a, "/costs/budgets?level=user").await;
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{v}");
+    assert_eq!(items[0]["budget"]["targetName"], "anna");
+    assert_eq!(items[0]["budget"]["used"], amount(300));
+    assert_eq!(items[0]["forecast"]["method"], "average");
+    // 1400 Nano in 7 Tagen = 200 je Tag (nur die Zeile mit user_id = anna).
+    assert_eq!(items[0]["forecast"]["dailyRate"], amount(200));
+    let v = env
+        .ok(&a, "/costs/budgets?level=user&target=anna&method=linear")
+        .await;
+    let burn = v["items"][0]["burnDown"].as_array().unwrap();
+    let spent: Vec<i64> = burn
+        .iter()
+        .filter_map(|b| b.get("spent").map(nanos))
+        .collect();
+    assert_eq!(spent.last().copied(), Some(1400), "{burn:?}");
+
     // Geltungsbereich: Team-Betrachter sieht nur das eigene Budget.
     let v = env.ok(&v_plat, "/costs/budgets").await;
     let names: Vec<&str> = v["items"]
