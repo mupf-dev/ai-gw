@@ -11,8 +11,8 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 
 - **Nutzerbudgets in der Admin-UI** (AIGW-189): Das Nutzerformular (Teams & Nutzer) pflegt
   erlaubte Modellgruppen, Teams, Limits und Budget über alle Keys des Nutzers. Die Nutzerliste
-  zeigt Modelle und Budget, das Nutzerpanel Limits, Budgetverbrauch und einen Link auf die Keys
-  des Nutzers (`/keys?user=`). „Limits & Budgets“ und die Budgetprognose unter „Kosten“ kennen
+  zeigt Modelle und Budget; Limits, Budgetverbrauch und die Keys des Nutzers (`/keys?user=`)
+  zeigt die Nutzer-Detailseite. „Limits & Budgets“ und die Budgetprognose unter „Kosten“ kennen
   die Ebene Nutzer.
 - `GET /usage/budgets` und `GET /costs/budgets` mit `level=user` (Leserecht: globale
   Leserolle), mit Prognose (Durchschnitt oder linear) und Burn-down wie bei den anderen Ebenen
@@ -20,6 +20,13 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
 - **Nutzer als Auswertungsdimension** (AIGW-191, Migration 0029): `request_log.user_id` und
   `user_id` als weitere Schlüsselspalte der Rollups. Altdaten werden über die heutige Zuordnung
   der Keys nachgetragen.
+- **Kosten und Nutzung je Nutzer** (AIGW-193): Dimension `user` für Zeitreihen, Top-Listen,
+  Kostentreiber und den Kosten-Export (Kostenstelle aus den Metadaten des Nutzers), Filter
+  `user` für alle Auswertungen und den Log-Explorer. Log-Einträge zeigen den wirksamen Nutzer.
+  In der UI: „Gruppieren nach → Nutzer“ unter Kosten, Feld „Nutzer“ und Spalte im Log-Explorer.
+- **Nutzer-Detailseite** (AIGW-194, `/users/{name}`): Übersicht mit Rollen, Teams, Modellen,
+  Limits, Budgetverbrauch, Keys des Nutzers und Einladung, dazu die Reiter Nutzung (Kosten,
+  Anfragen, Tokens des wirksamen Nutzers) und Audit. Sie ersetzt das Seitenpanel der Nutzerliste.
 
 ### Geändert
 

@@ -23,7 +23,7 @@
   import RequestDetail from './RequestDetail.svelte';
 
   const p = new URLSearchParams(route.search);
-  const TEXT = ['modelGroup', 'key', 'deployment', 'requestId', 'traceId', 'parentRequestId', 'clientRequestId', 'errorClass', 'runId', 'tag'] as const;
+  const TEXT = ['modelGroup', 'key', 'user', 'deployment', 'requestId', 'traceId', 'parentRequestId', 'clientRequestId', 'errorClass', 'runId', 'tag'] as const;
   let f = $state({
     status: p.get('status') ?? '',
     cache: p.get('cache') ?? '',
@@ -80,6 +80,7 @@
     { value: 'modelGroup', label: 'Modellgruppe' },
     { value: 'deployment', label: 'Deployment' },
     { value: 'key', label: 'Key' },
+    { value: 'user', label: 'Nutzer' },
     { value: 'errorClass', label: 'Fehlerklasse' },
     { value: 'runId', label: 'Lauf' },
     { value: 'tag', label: 'Tag' },
@@ -90,6 +91,7 @@
     { id: 'status', label: 'Status', cell: statusCell },
     { id: 'model', label: 'Modell', cell: modelCell },
     { id: 'key', label: 'Key', cell: keyCell, from: 'md' },
+    { id: 'user', label: 'Nutzer', cell: userCell, from: 'xl' },
     { id: 'tokens', label: 'Tokens', cell: tokensCell, align: 'right', from: 'sm' },
     { id: 'cost', label: 'Kosten', cell: costCell, align: 'right', from: 'lg' },
     { id: 'latency', label: 'Latenz', cell: latencyCell, align: 'right' },
@@ -112,6 +114,7 @@
   <span class="block text-xs text-fg-muted">{e.provider ? providerLabel(e.provider) : ''}{e.attemptCount > 1 ? ` · ${e.attemptCount} Versuche` : ''}{e.parentRequestId ? ' · Folgeanfrage' : ''}</span>
 {/snippet}
 {#snippet keyCell(e: RequestLogItem)}<span class="font-mono text-sm text-fg-muted">{e.apiKey ?? '–'}</span>{/snippet}
+{#snippet userCell(e: RequestLogItem)}<span class="text-sm text-fg-muted">{e.user ?? '–'}</span>{/snippet}
 {#snippet tokensCell(e: RequestLogItem)}<span class="num text-sm">{short(e.inputTokens)} → {short(e.outputTokens)}</span>{/snippet}
 {#snippet costCell(e: RequestLogItem)}<span class="num text-sm">{amount(e.cost)}</span>{/snippet}
 {#snippet latencyCell(e: RequestLogItem)}<span class="num text-sm">{ms(e.latencyMs)}</span>{/snippet}

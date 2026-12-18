@@ -55,6 +55,7 @@
     key: () => import('./routes/keys/KeyDetail.svelte'),
     team: () => import('./routes/teams/TeamDetail.svelte'),
     organization: () => import('./routes/teams/OrgDetail.svelte'),
+    user: () => import('./routes/teams/UserDetail.svelte'),
     'model-group': () => import('./routes/models/GroupDetail.svelte'),
     deployment: () => import('./routes/models/DeploymentDetail.svelte'),
     run: () => import('./routes/runs/RunDetail.svelte'),

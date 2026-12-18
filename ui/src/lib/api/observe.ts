@@ -30,6 +30,8 @@ export interface ScopeFilter {
   organization?: string;
   /** Fehlerklassen (F47). */
   errorClass?: string;
+  /** Wirksamer Nutzer (AIGW-193; Name oder ID). */
+  user?: string;
 }
 
 const clean = (q: Record<string, unknown>) => Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined && v !== null && v !== ''));
@@ -95,6 +97,8 @@ export interface RequestLogQuery extends Query {
   team?: string;
   key?: string;
   organization?: string;
+  /** Wirksamer Nutzer (AIGW-193; Name oder ID). */
+  user?: string;
   requestId?: string;
   clientRequestId?: string;
   stream?: boolean;

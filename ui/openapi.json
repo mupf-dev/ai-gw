@@ -525,6 +525,15 @@
             }
           },
           {
+            "name": "user",
+            "in": "query",
+            "description": "Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "errorClass",
             "in": "query",
             "description": "Fehlerklassen (F47, kommagetrennt, z. B. `timeout,rate_limit`).",
@@ -715,6 +724,15 @@
             }
           },
           {
+            "name": "user",
+            "in": "query",
+            "description": "Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "errorClass",
             "in": "query",
             "description": "Fehlerklassen (F47, kommagetrennt, z. B. `timeout,rate_limit`).",
@@ -890,6 +908,15 @@
             "name": "organization",
             "in": "query",
             "description": "Organisationen (Name oder ID).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "description": "Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).",
             "required": false,
             "schema": {
               "type": "string"
@@ -3150,6 +3177,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "description": "Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3409,6 +3445,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "description": "Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3557,6 +3602,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "description": "Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3678,6 +3732,15 @@
             "name": "organization",
             "in": "query",
             "description": "Organisationen (Name oder ID).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "description": "Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).",
             "required": false,
             "schema": {
               "type": "string"
@@ -11407,6 +11470,15 @@
             "name": "organization",
             "in": "query",
             "description": "Organisationen (Name oder ID).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "description": "Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).",
             "required": false,
             "schema": {
               "type": "string"
@@ -19652,7 +19724,8 @@
           "team",
           "key",
           "org",
-          "error_class"
+          "error_class",
+          "user"
         ]
       },
       "EffectiveConfig": {
@@ -25365,6 +25438,20 @@
           "usageEstimated": {
             "type": "boolean",
             "description": "Usage geschätzt."
+          },
+          "user": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name des wirksamen Nutzers."
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ID des wirksamen Nutzers (AIGW-193)."
           },
           "workload": {
             "oneOf": [

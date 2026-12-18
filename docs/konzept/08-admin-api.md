@@ -891,11 +891,11 @@ Aggregation und Messwerte in [07-beobachtung.md](07-beobachtung.md) §13.
 
 | Route | Parameter |
 |---|---|
-| `timeseries` | `metric` (Pflicht), `from`, `to`, `step` (`1m`/`5m`/`15m`/`1h`/`1d`; ohne Angabe höchstens 200 Punkte, 24 h → `15m`, F141), `groupBy` (`model_group`, `deployment`, `provider`, `team`, `key`, `org`, `error_class`), `limit` (Top-N 1–20, Standard 5) |
+| `timeseries` | `metric` (Pflicht), `from`, `to`, `step` (`1m`/`5m`/`15m`/`1h`/`1d`; ohne Angabe höchstens 200 Punkte, 24 h → `15m`, F141), `groupBy` (`model_group`, `deployment`, `provider`, `team`, `key`, `org`, `error_class`, `user`), `limit` (Top-N 1–20, Standard 5) |
 | `summary` | `from`, `to` |
 | `top` | `dimension` (Pflicht, auch `error_class`), `metric` (Standard `requests`), `from`, `to`, `limit` (1–100, Standard 10) |
-| alle drei | Filter `modelGroup`, `deployment`, `provider`, `team`, `key`, `organization` (kommagetrennt, Name oder ID), `errorClass` (F47, z. B. `timeout,rate_limit`) |
-| `request-logs` | `from`, `to`, `status` (`429`, `4xx`, `error`, `success`), `errorCode`, `errorClass` (F47), `modelGroup`, `deployment`, `provider`, `team`, `key`, `organization`, `requestId`, `clientRequestId`, `parentRequestId` (F191: Folgeanfragen, z. B. Embeddings des semantischen Caches), `traceId` (F100), `stream`, `cache` (`hit`, `miss`, `none`, `hit-exact`, `hit-semantic`, `bypass`, `cache-embedding`), `limit` (1–500, Standard 50), `cursor` |
+| alle drei | Filter `modelGroup`, `deployment`, `provider`, `team`, `key`, `organization`, `user` (kommagetrennt, Name oder ID; `user` = wirksamer Nutzer, AIGW-193), `errorClass` (F47, z. B. `timeout,rate_limit`) |
+| `request-logs` | `from`, `to`, `status` (`429`, `4xx`, `error`, `success`), `errorCode`, `errorClass` (F47), `modelGroup`, `deployment`, `provider`, `team`, `key`, `organization`, `user` (AIGW-193; Einträge tragen `userId`/`user`), `requestId`, `clientRequestId`, `parentRequestId` (F191: Folgeanfragen, z. B. Embeddings des semantischen Caches), `traceId` (F100), `stream`, `cache` (`hit`, `miss`, `none`, `hit-exact`, `hit-semantic`, `bypass`, `cache-embedding`), `limit` (1–500, Standard 50), `cursor` |
 
 - **Tagesschritte** (`1d`, F143) beginnen um Mitternacht in `billing.timezone` (Sommerzeit:
   23/25-Stunden-Tage); die Antwort nennt die Zone in `timezone`. Andere Schritte sind an der

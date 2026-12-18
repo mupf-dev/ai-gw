@@ -3053,7 +3053,7 @@ export interface components {
          * @description Dimension für Gruppierung und Ranglisten.
          * @enum {string}
          */
-        Dimension: "model_group" | "deployment" | "provider" | "team" | "key" | "org" | "error_class";
+        Dimension: "model_group" | "deployment" | "provider" | "team" | "key" | "org" | "error_class" | "user";
         /** @description Wirksame Startkonfiguration. */
         EffectiveConfig: {
             /** @description Felder (Blätter der Konfiguration). */
@@ -5252,6 +5252,10 @@ export interface components {
             ttftMs?: number | null;
             /** @description Usage geschätzt. */
             usageEstimated: boolean;
+            /** @description Name des wirksamen Nutzers. */
+            user?: string | null;
+            /** @description ID des wirksamen Nutzers (AIGW-193). */
+            userId?: string | null;
             workload?: components["schemas"]["WorkloadPrincipal"] | null;
         };
         /** @description Seite des Log-Explorers. */
@@ -6994,6 +6998,8 @@ export interface operations {
                 key?: string;
                 /** @description Organisationen (Name oder ID). */
                 organization?: string;
+                /** @description Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193). */
+                user?: string;
                 /** @description Fehlerklassen (F47, kommagetrennt, z. B. `timeout,rate_limit`). */
                 errorClass?: string;
             };
@@ -7077,6 +7083,8 @@ export interface operations {
                 key?: string;
                 /** @description Organisationen (Name oder ID). */
                 organization?: string;
+                /** @description Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193). */
+                user?: string;
                 /** @description Fehlerklassen (F47, kommagetrennt, z. B. `timeout,rate_limit`). */
                 errorClass?: string;
             };
@@ -7158,6 +7166,8 @@ export interface operations {
                 key?: string;
                 /** @description Organisationen (Name oder ID). */
                 organization?: string;
+                /** @description Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193). */
+                user?: string;
                 /** @description Fehlerklassen (F47, kommagetrennt, z. B. `timeout,rate_limit`). */
                 errorClass?: string;
             };
@@ -8598,6 +8608,8 @@ export interface operations {
                 key?: string;
                 /** @description Organisationen (Name oder ID). */
                 organization?: string;
+                /** @description Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193). */
+                user?: string;
             };
             header?: never;
             path?: never;
@@ -8724,6 +8736,8 @@ export interface operations {
                 key?: string;
                 /** @description Organisationen (Name oder ID). */
                 organization?: string;
+                /** @description Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193). */
+                user?: string;
             };
             header?: never;
             path?: never;
@@ -8798,6 +8812,8 @@ export interface operations {
                 key?: string;
                 /** @description Organisationen (Name oder ID). */
                 organization?: string;
+                /** @description Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193). */
+                user?: string;
             };
             header?: never;
             path?: never;
@@ -8867,6 +8883,8 @@ export interface operations {
                 key?: string;
                 /** @description Organisationen (Name oder ID). */
                 organization?: string;
+                /** @description Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193). */
+                user?: string;
                 /** @description Anzahl (1–500, Standard 50); absteigend nach Kosten. */
                 limit?: number;
             };
@@ -14078,6 +14096,8 @@ export interface operations {
                 key?: string;
                 /** @description Organisationen (Name oder ID). */
                 organization?: string;
+                /** @description Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193). */
+                user?: string;
                 /** @description Feine Fehlerklassen (F47, kommagetrennt, z. B. `timeout,rate_limit`). */
                 errorClass?: string;
                 /** @description Genau diese Request-ID. */

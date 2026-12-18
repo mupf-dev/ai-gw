@@ -997,6 +997,34 @@ async fn scenario(store: Store) {
         let w: Vec<String> = want.iter().map(|i: &usize| sorted[*i].clone()).collect();
         assert_eq!(list_ids(&v), w, "{q}");
     }
+    // AIGW-193: Filter und Name des wirksamen Nutzers.
+    let anna = env
+        .post(
+            "/users",
+            json!({"metadata": {"name": "log-anna"}, "spec": {}}),
+        )
+        .await;
+    let anna_id = anna["id"].as_str().unwrap().to_owned();
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    let log = RequestLogRow {
+        id: new_id().to_string(),
+        at: now,
+        endpoint: "openai-chat".into(),
+        user_id: Some(anna_id.clone()),
+        status: 200,
+        ..RequestLogRow::default()
+    };
+    store.write_request_batch(&[&log], &[], &[]).await.unwrap();
+    let v = env.ok(a, "/request-logs?user=log-anna").await;
+    assert_eq!(list_ids(&v), std::slice::from_ref(&log.id), "{v}");
+    assert_eq!(v["items"][0]["user"], "log-anna");
+    assert_eq!(v["items"][0]["userId"], anna_id.as_str());
     let v = env
         .ok(a, &format!("/request-logs?requestId={}", sorted[2]))
         .await;

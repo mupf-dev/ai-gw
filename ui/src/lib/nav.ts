@@ -104,11 +104,12 @@ export const NAV_FOOTER: Page[] = [PAGES.config, PAGES.settings];
  * Detailseiten (D8/F136): Pfad → Bereichsseite (Navigation, Titel, Anmeldung) und Art des Objekts.
  * Der Name steht URL-kodiert im letzten Segment.
  */
-export type DetailKind = 'key' | 'team' | 'organization' | 'model-group' | 'deployment' | 'run';
+export type DetailKind = 'key' | 'team' | 'organization' | 'user' | 'model-group' | 'deployment' | 'run';
 export const DETAIL_ROUTES: { re: RegExp; page: PageId; kind: DetailKind }[] = [
   { re: /^\/keys\/([^/]+)$/, page: 'keys', kind: 'key' },
   { re: /^\/teams\/([^/]+)$/, page: 'teams', kind: 'team' },
   { re: /^\/organizations\/([^/]+)$/, page: 'teams', kind: 'organization' },
+  { re: /^\/users\/([^/]+)$/, page: 'teams', kind: 'user' },
   { re: /^\/models\/([^/]+)$/, page: 'models', kind: 'model-group' },
   { re: /^\/deployments\/([^/]+)$/, page: 'models', kind: 'deployment' },
   { re: /^\/runs\/([^/]+)$/, page: 'runs', kind: 'run' },
@@ -116,7 +117,7 @@ export const DETAIL_ROUTES: { re: RegExp; page: PageId; kind: DetailKind }[] = [
 
 /** Pfad einer Detailseite. */
 export function detailPath(kind: DetailKind, name: string): string {
-  const base = { key: '/keys', team: '/teams', organization: '/organizations', 'model-group': '/models', deployment: '/deployments', run: '/runs' }[kind];
+  const base = { key: '/keys', team: '/teams', organization: '/organizations', user: '/users', 'model-group': '/models', deployment: '/deployments', run: '/runs' }[kind];
   return `${base}/${encodeURIComponent(name)}`;
 }
 

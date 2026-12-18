@@ -48,6 +48,7 @@
     { value: 'deployment', label: 'Deployment', param: 'deployment' },
     { value: 'provider', label: 'Anbieter', param: 'provider' },
     { value: 'key', label: 'API-Key', param: 'key' },
+    { value: 'user', label: 'Nutzer', param: 'user' },
   ];
   const RANGES = [
     { value: '24h', label: '24 Std.', hours: 24 },
@@ -56,7 +57,7 @@
     { value: '90d', label: '90 Tage', hours: 2160 },
   ] as const;
   type RangeId = (typeof RANGES)[number]['value'];
-  const FILTER_KEYS: (keyof ScopeFilter)[] = ['organization', 'team', 'modelGroup', 'deployment', 'provider', 'key'];
+  const FILTER_KEYS: (keyof ScopeFilter)[] = ['organization', 'team', 'modelGroup', 'deployment', 'provider', 'key', 'user'];
   const FILTER_LABEL: Partial<Record<keyof ScopeFilter, string>> = {
     organization: 'Organisation',
     team: 'Team',
@@ -64,6 +65,7 @@
     deployment: 'Deployment',
     provider: 'Anbieter',
     key: 'API-Key',
+    user: 'Nutzer',
   };
 
   // Zustand aus der URL (teilbar, Drilldown per Link).
@@ -122,7 +124,7 @@
     const param = DIMS.find((x) => x.value === d)!.param;
     filters = { ...filters, [param]: item.name ?? item.key };
     // Nächste sinnvolle Ebene: Team → Key, Organisation → Team, Modellgruppe → Deployment, sonst Modellgruppe.
-    const next: Partial<Record<CostDim, CostDim>> = { org: 'team', team: 'key', model_group: 'deployment', provider: 'deployment', deployment: 'key', key: 'model_group' };
+    const next: Partial<Record<CostDim, CostDim>> = { org: 'team', team: 'key', model_group: 'deployment', provider: 'deployment', deployment: 'key', key: 'model_group', user: 'key' };
     groupBy = next[d] ?? 'model_group';
   }
   function unfilter(k: keyof ScopeFilter) {
@@ -130,13 +132,13 @@
     delete f[k];
     filters = f;
   }
-  // Log-Explorer kennt Modellgruppe, Deployment und Key als Filter.
+  // Log-Explorer kennt Modellgruppe, Deployment, Key und Nutzer als Filter.
   function logsLink(d: CostDim, item: CostDriver): string | null {
-    const p = d === 'model_group' ? 'modelGroup' : d === 'deployment' ? 'deployment' : d === 'key' ? 'key' : null;
+    const p = d === 'model_group' ? 'modelGroup' : d === 'deployment' ? 'deployment' : d === 'key' ? 'key' : d === 'user' ? 'user' : null;
     return p && item.key ? href(`/logs?${p}=${encodeURIComponent(item.name ?? item.key)}`) : null;
   }
   const groupName = (d: CostDim, key: string, name?: string | null) =>
-    key === '__other__' ? 'Übrige' : key === '' ? (d === 'team' ? 'ohne Team' : d === 'key' ? 'ohne Key' : '–') : d === 'provider' ? providerLabel(key) : (name ?? key);
+    key === '__other__' ? 'Übrige' : key === '' ? (d === 'team' ? 'ohne Team' : d === 'key' ? 'ohne Key' : d === 'user' ? 'ohne Nutzer' : '–') : d === 'provider' ? providerLabel(key) : (name ?? key);
 
   // Export
   let expDim = $state<CostDim>('team');

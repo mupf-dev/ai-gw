@@ -607,6 +607,8 @@ function mockGroups(dim: string): { key: string; name?: string; share: number }[
         ? all('organizations').map((o) => o.metadata.name)
         : dim === 'key'
           ? all('api-keys').map((o) => o.metadata.name)
+          : dim === 'user'
+            ? all('users').map((o) => o.metadata.name)
           : dim === 'deployment'
             ? all('deployments').map((o) => o.metadata.name)
             : dim === 'provider'

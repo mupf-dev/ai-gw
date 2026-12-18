@@ -820,6 +820,46 @@ async fn scenario(store: Store) {
         .collect();
     assert_eq!(spent.last().copied(), Some(1400), "{burn:?}");
 
+    // AIGW-193: Aufschlüsselung, Filter und Export nach Nutzer.
+    let r2 = format!("from={}&to={}", ts(recent), ts(recent + MIN));
+    let v = env
+        .ok(&a, &format!("/costs/breakdown?dimension=user&{r2}"))
+        .await;
+    let items = v["items"].as_array().unwrap();
+    let anna_row = items.iter().find(|i| i["name"] == "anna").expect("anna");
+    assert_eq!(anna_row["key"], anna_id.as_str());
+    assert_eq!(anna_row["cost"]["amount"], amount(1400));
+    assert!(
+        items
+            .iter()
+            .any(|i| i["key"] == "" && i["cost"]["amount"] == amount(700)),
+        "{v}"
+    );
+    let v = env
+        .ok(
+            &a,
+            &format!("/costs/breakdown?dimension=team&user=anna&{r2}"),
+        )
+        .await;
+    assert_eq!(v["total"]["amount"], amount(1400), "{v}");
+    let (s, _) = env
+        .get(
+            &a,
+            &format!("/costs/breakdown?dimension=team&user=niemand&{r2}"),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    let (s, _, _, csv) = raw(
+        env.addr,
+        &a,
+        Method::GET,
+        &format!("/costs/export?dimension=user&granularity=total&{r2}"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(csv.contains(",user,") && csv.contains(",anna,"), "{csv}");
+
     // Geltungsbereich: Team-Betrachter sieht nur das eigene Budget.
     let v = env.ok(&v_plat, "/costs/budgets").await;
     let names: Vec<&str> = v["items"]

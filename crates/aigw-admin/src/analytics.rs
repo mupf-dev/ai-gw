@@ -34,7 +34,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use aigw_billing::Calendar;
-use aigw_core::resource::{Amount, BudgetPeriod, DeploymentSpec, OrganizationSpec, TeamSpec};
+use aigw_core::resource::{
+    Amount, BudgetPeriod, DeploymentSpec, OrganizationSpec, TeamSpec, UserSpec,
+};
 use aigw_store::Store;
 use aigw_store::analytics::{
     CacheFilter, Grouping, KeyFilter, LogQuery, RollupDim, RollupQuery, StatusFilter, Visibility,
@@ -276,6 +278,8 @@ pub enum Dimension {
     Org,
     /// Fehlerklasse (F47: `timeout`, `rate_limit` …; `""` = erfolgreich).
     ErrorClass,
+    /// Wirksamer Nutzer (AIGW-193; delegierter Nutzer, sonst Besitzer des Keys).
+    User,
 }
 
 impl Dimension {
@@ -287,6 +291,7 @@ impl Dimension {
             Self::Key => RollupDim::ApiKey,
             Self::Org => RollupDim::Organization,
             Self::ErrorClass => RollupDim::ErrorClass,
+            Self::User => RollupDim::User,
         }
     }
 }
@@ -335,6 +340,7 @@ pub(crate) struct Filters {
     pub(crate) key: Option<String>,
     pub(crate) organization: Option<String>,
     pub(crate) error_class: Option<String>,
+    pub(crate) user: Option<String>,
 }
 
 /// Parameter der Zeitreihe.
@@ -366,6 +372,8 @@ pub(crate) struct TimeseriesQuery {
     key: Option<String>,
     /// Organisationen (Name oder ID).
     organization: Option<String>,
+    /// Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).
+    user: Option<String>,
     /// Fehlerklassen (F47, kommagetrennt, z. B. `timeout,rate_limit`).
     error_class: Option<String>,
 }
@@ -391,6 +399,8 @@ pub(crate) struct SummaryQuery {
     key: Option<String>,
     /// Organisationen (Name oder ID).
     organization: Option<String>,
+    /// Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).
+    user: Option<String>,
     /// Fehlerklassen (F47, kommagetrennt, z. B. `timeout,rate_limit`).
     error_class: Option<String>,
 }
@@ -422,6 +432,8 @@ pub(crate) struct TopQuery {
     key: Option<String>,
     /// Organisationen (Name oder ID).
     organization: Option<String>,
+    /// Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).
+    user: Option<String>,
     /// Fehlerklassen (F47, kommagetrennt, z. B. `timeout,rate_limit`).
     error_class: Option<String>,
 }
@@ -451,6 +463,8 @@ pub(crate) struct LogListQuery {
     key: Option<String>,
     /// Organisationen (Name oder ID).
     organization: Option<String>,
+    /// Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).
+    user: Option<String>,
     /// Feine Fehlerklassen (F47, kommagetrennt, z. B. `timeout,rate_limit`).
     error_class: Option<String>,
     /// Genau diese Request-ID.
@@ -661,6 +675,12 @@ pub struct RequestLogItem {
     /// Organisations-Name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub organization: Option<String>,
+    /// ID des wirksamen Nutzers (AIGW-193).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
+    /// Name des wirksamen Nutzers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
     /// Angefordertes Modell.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_requested: Option<String>,
@@ -828,10 +848,12 @@ pub(crate) struct DeploymentInfo {
 pub(crate) struct Directory {
     pub(crate) orgs: HashMap<String, String>,
     pub(crate) teams: HashMap<String, TeamInfo>,
+    /// Nutzer: ID → Name (AIGW-193).
+    pub(crate) users: HashMap<String, String>,
     pub(crate) keys: HashMap<String, KeyInfo>,
     pub(crate) deployments: HashMap<String, DeploymentInfo>,
-    /// Labels und Metadaten von Organisationen, Teams und Keys je ID (Chargeback-Export,
-    /// AIGW-117).
+    /// Labels und Metadaten von Organisationen, Teams, Nutzern und Keys je ID
+    /// (Chargeback-Export, AIGW-117/193).
     pub(crate) attrs: HashMap<String, Attrs>,
 }
 
@@ -873,6 +895,11 @@ impl Directory {
                 },
             );
         }
+        let mut users = HashMap::new();
+        for u in store.list::<UserSpec>().await? {
+            attr(u.id.to_string(), &u.metadata.labels, &u.spec.metadata);
+            users.insert(u.id.to_string(), u.metadata.name);
+        }
         let mut keys = HashMap::new();
         for k in store.list_api_keys().await? {
             attr(k.id.to_string(), &k.metadata.labels, &k.spec.metadata);
@@ -902,6 +929,7 @@ impl Directory {
         Ok(Self {
             orgs,
             teams,
+            users,
             keys,
             deployments,
             attrs,
@@ -945,6 +973,7 @@ impl Directory {
             Dimension::Key => self.keys.get(key).map(|k| k.name.clone()),
             Dimension::Org => self.orgs.get(key).cloned(),
             Dimension::ErrorClass => None,
+            Dimension::User => self.users.get(key).cloned(),
         }
     }
 
@@ -1091,6 +1120,15 @@ pub(crate) fn resolve_filters(
         })?),
         None => None,
     };
+    let users = match split(f.user.as_deref()) {
+        Some(v) => Some(resolve(&v, "Nutzer", |n| {
+            dir.users
+                .iter()
+                .find(|(_, u)| u.as_str() == n)
+                .map(|(id, _)| id.as_str())
+        })?),
+        None => None,
+    };
     let providers = split(f.provider.as_deref());
     let provider_deployments = providers.as_ref().map(|ps| {
         dir.deployments
@@ -1153,8 +1191,7 @@ pub(crate) fn resolve_filters(
             model_groups: split(f.model_group.as_deref()),
             deployments: intersect(deployments, provider_deployments),
             error_classes: split(f.error_class.as_deref()),
-            // AIGW-193: Filter nach Nutzer folgt mit der Dimension in Kosten/Nutzung.
-            users: None,
+            users,
             visible,
         },
         providers,
@@ -1377,6 +1414,7 @@ pub(crate) async fn timeseries(
         key: q.key,
         organization: q.organization,
         error_class: q.error_class,
+        user: q.user,
     };
     let ctx = context(&st.store, &p, &filters).await?;
     let filter = &ctx.resolved.keys;
@@ -1581,6 +1619,7 @@ pub(crate) async fn summary(
         key: q.key,
         organization: q.organization,
         error_class: q.error_class,
+        user: q.user,
     };
     let ctx = context(&st.store, &p, &filters).await?;
     let filter = &ctx.resolved.keys;
@@ -1632,6 +1671,7 @@ pub(crate) async fn top(
         key: q.key,
         organization: q.organization,
         error_class: q.error_class,
+        user: q.user,
     };
     let ctx = context(&st.store, &p, &filters).await?;
     let g = group_totals(
@@ -1709,6 +1749,7 @@ pub(crate) fn item(
         organization: name(row.organization_id.as_ref(), &|id| {
             dir.orgs.get(id).cloned()
         }),
+        user: name(row.user_id.as_ref(), &|id| dir.users.get(id).cloned()),
         deployment: name(row.deployment_id.as_ref(), &|id| {
             dir.deployments.get(id).map(|d| d.name.clone())
         }),
@@ -1721,6 +1762,7 @@ pub(crate) fn item(
         api_key_id: row.api_key_id,
         team_id: row.team_id,
         organization_id: row.organization_id,
+        user_id: row.user_id,
         model_requested: row.model_requested,
         model_group: row.model_group,
         deployment_id: row.deployment_id,
@@ -1845,6 +1887,7 @@ pub(crate) async fn list_request_logs(
         key: q.key,
         organization: q.organization,
         error_class: q.error_class,
+        user: q.user,
     };
     let ctx = context(&st.store, &p, &filters).await?;
     let mut keys = ctx.resolved.keys;

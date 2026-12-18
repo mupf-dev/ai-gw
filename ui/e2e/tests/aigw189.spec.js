@@ -24,7 +24,7 @@ const ORG = `e189-org-${RUN}`;
 const TEAM = `e189-team-${RUN}`;
 const USER = `e189-user-${RUN}`;
 
-test('Mock: Nutzerliste, Panel und Budgetebene Nutzer', async ({ page }) => {
+test('Mock: Nutzerliste, Detailseite und Budgetebene Nutzer', async ({ page }) => {
   await goto(page, '/teams?tab=user');
   const row = page
     .getByTestId('users-table')
@@ -32,13 +32,16 @@ test('Mock: Nutzerliste, Panel und Budgetebene Nutzer', async ({ page }) => {
     .filter({ hasText: 'Ben Kaya' });
   await expect(row).toContainText('200');
   await row.click();
+  // AIGW-194: Detailseite statt Seitenpanel.
+  await expect(page.getByTestId('user-detail')).toBeVisible();
   const s = page.getByTestId('user-settings');
   await expect(s).toContainText('platform');
   await expect(s).toContainText('gpt-4o');
-  await expect(s.getByTestId('limit-list')).toContainText('300');
-  await expect(
-    s.getByTestId('user-budget').getByTestId('budget-row'),
-  ).toHaveCount(1);
+  await expect(page.getByTestId('limit-list')).toContainText('300');
+  await expect(page.getByTestId('user-budget').getByTestId('budget-row')).toHaveCount(1);
+  await expect(page.getByTestId('invitation')).toBeVisible();
+  await page.getByRole('tab', { name: 'Nutzung' }).click();
+  await expect(page.getByRole('link', { name: 'Anfragen im Log-Explorer' })).toHaveAttribute('href', /logs\?user=ben/);
 
   await goto(page, '/limits');
   await page.getByTestId('budget-level-user').click();
@@ -119,4 +122,12 @@ test.describe('gegen aigw serve', () => {
     ).toContainText('90');
     clean(page);
   });
+});
+
+// AIGW-193: Nutzer als Aufschlüsselung in Kosten (Mock).
+test('Mock: Kosten nach Nutzer gruppieren', async ({ page }) => {
+  await goto(page, '/costs?groupBy=user');
+  await expect(page.getByRole('combobox', { name: 'Gruppieren nach' })).toContainText('Nutzer');
+  await expect(page.getByText('ben').first()).toBeVisible();
+  clean(page);
 });

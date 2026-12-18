@@ -132,6 +132,8 @@ pub(crate) struct CostSummaryQuery {
     key: Option<String>,
     /// Organisationen (Name oder ID).
     organization: Option<String>,
+    /// Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).
+    user: Option<String>,
 }
 
 /// Parameter der Kostentreiber.
@@ -159,6 +161,8 @@ pub(crate) struct CostBreakdownQuery {
     key: Option<String>,
     /// Organisationen (Name oder ID).
     organization: Option<String>,
+    /// Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).
+    user: Option<String>,
 }
 
 /// Verfahren der Budget-Prognose.
@@ -238,6 +242,8 @@ pub(crate) struct CostExportQuery {
     key: Option<String>,
     /// Organisationen (Name oder ID).
     organization: Option<String>,
+    /// Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).
+    user: Option<String>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -702,6 +708,7 @@ pub(crate) async fn summary(
         key: q.key,
         organization: q.organization,
         error_class: None,
+        user: q.user,
     };
     let ctx = context_of(&st, &p, &filters).await?;
     let filter = &ctx.resolved.keys;
@@ -799,6 +806,7 @@ pub(crate) async fn breakdown(
         key: q.key,
         organization: q.organization,
         error_class: None,
+        user: q.user,
     };
     let ctx = context_of(&st, &p, &filters).await?;
     let filter = &ctx.resolved.keys;
@@ -1233,6 +1241,14 @@ impl Exporter {
                     attrs,
                 )
             }
+            // AIGW-193: Nutzer sind global – ohne Organisation/Team, Kostenstelle aus den
+            // Metadaten des Nutzers.
+            Dimension::User => (
+                String::new(),
+                String::new(),
+                cc(Some(key)).unwrap_or_default(),
+                attrs,
+            ),
             _ => (String::new(), String::new(), String::new(), None),
         }
     }
@@ -1388,6 +1404,7 @@ fn attr_columns(dir: &Directory, dim: Dimension, scope: &Scope) -> (Vec<String>,
         Dimension::Org => dir.orgs.keys().collect(),
         Dimension::Team => dir.teams.keys().collect(),
         Dimension::Key => dir.keys.keys().collect(),
+        Dimension::User => dir.users.keys().collect(),
         _ => Vec::new(),
     };
     let visible = |id: &str| match scope {
@@ -1458,6 +1475,7 @@ pub(crate) async fn export(
         key: q.key,
         organization: q.organization,
         error_class: None,
+        user: q.user,
     };
     let ctx = context_of(&st, &p, &filters).await?;
     let scope = scope_of(&p, &ctx.dir);
@@ -1554,6 +1572,8 @@ pub(crate) struct CostTagsQuery {
     key: Option<String>,
     /// Organisationen (Name oder ID).
     organization: Option<String>,
+    /// Nutzer (Namen oder IDs, kommagetrennt; wirksamer Nutzer, AIGW-193).
+    user: Option<String>,
     /// Anzahl (1–500, Standard 50); absteigend nach Kosten.
     limit: Option<u32>,
 }
@@ -1617,6 +1637,7 @@ pub(crate) async fn tags(
         key: q.key,
         organization: q.organization,
         error_class: None,
+        user: q.user,
     };
     let ctx = context_of(&st, &p, &filters).await?;
     let rows = st

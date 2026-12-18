@@ -2,18 +2,15 @@
 <!-- SPDX-License-Identifier: FSL-1.1-ALv2 -->
 <script lang="ts">
   // Teams & Nutzer (AIGW-49, AIGW-77): Organisationen, Teams und Nutzer mit serverseitiger Pagination/Suche (D11).
-  // Organisationen und Teams öffnen ihre Detailseite (D8: /organizations/{name}, /teams/{name}); Nutzer ein
-  // Seitenpanel mit Teams, Modellen, Limits, Budgetverbrauch (AIGW-189) und Einladung (F90). Schreibaktionen je Rolle (rbac.svelte.ts), Formular in EntityFormDialog.
+  // Organisationen, Teams und Nutzer öffnen ihre Detailseite (D8: /organizations/{name}, /teams/{name},
+  // AIGW-194: /users/{name} mit Teams, Modellen, Limits, Budget, Keys, Nutzung und Einladung). Schreibaktionen je Rolle (rbac.svelte.ts), Formular in EntityFormDialog.
   import { DropdownMenu, Tabs } from 'bits-ui';
   import { untrack } from 'svelte';
   import { listPage } from '../lib/api/client';
   import { organizations, teams, users, type Organization, type Team, type User } from '../lib/api/resources';
   import AsyncState from '../lib/admin/AsyncState.svelte';
-  import BudgetMeters from '../lib/admin/BudgetMeters.svelte';
-  import LimitList from '../lib/admin/LimitList.svelte';
   import { PERIOD } from '../lib/admin/limits';
   import ConfirmDialog from '../lib/admin/ConfirmDialog.svelte';
-  import DetailSheet from '../lib/admin/DetailSheet.svelte';
   import { formErrorOf } from '../lib/admin/errors.svelte';
   import { Paged } from '../lib/admin/paged.svelte';
   import { catalog, loadCatalog } from '../lib/context.svelte';
@@ -34,7 +31,6 @@
   import Select from '../lib/ui/Select.svelte';
   import { btn, cx, menuItem, menuSeparator, popover, tabsList, tabsTrigger } from '../lib/ui/styles';
   import EntityFormDialog, { type Kind } from './teams/EntityFormDialog.svelte';
-  import InvitationPanel from './teams/InvitationPanel.svelte';
 
   const TABS: { value: Kind; label: string }[] = [
     { value: 'org', label: 'Organisationen' },
@@ -101,18 +97,12 @@
     del = { kind: k, name };
     delOpen = true;
   }
-  let shown = $state<User | null>(null);
-  let sheetOpen = $state(false);
-  function showUser(u: User) {
-    shown = u;
-    sheetOpen = true;
-  }
 
   // ------------------------------------------------------------ Rechte
   const writableOrgs = () => catalog.orgs.map((o) => o.metadata.name).filter((o) => canWrite({ kind: 'team', organization: o, team: '\u0000neu' }));
   const canEditOrg = (o: Organization) => canWrite({ kind: 'organization', organization: o.metadata.name });
   const canEditTeam = (t: Team) => canWrite({ kind: 'team', organization: t.spec.organization, team: t.metadata.name });
-  const open = (k: Kind, name: string) => navigate(detailPath(k === 'org' ? 'organization' : 'team', name));
+  const open = (k: Kind, name: string) => navigate(detailPath(k === 'org' ? 'organization' : k, name));
 
   const orgColumns: Column<Organization>[] = [
     { id: 'name', label: 'Organisation', cell: orgName },
@@ -146,9 +136,7 @@
     <DropdownMenu.Trigger class={btn('ghost', 'icon-sm')} aria-label="Aktionen für {name}"><Icon name="more" /></DropdownMenu.Trigger>
     <DropdownMenu.Portal>
       <DropdownMenu.Content class={cx(popover, 'w-44')} align="end" sideOffset={4}>
-        {#if k !== 'user'}
-          <DropdownMenu.Item class={menuItem} onSelect={() => open(k, name)}><Icon name="eye" size={14} /> Details</DropdownMenu.Item>
-        {/if}
+        <DropdownMenu.Item class={menuItem} onSelect={() => open(k, name)}><Icon name="eye" size={14} /> Details</DropdownMenu.Item>
         {#if editable}
           <DropdownMenu.Item class={menuItem} onSelect={() => openForm(k, name)}><Icon name="pencil" size={14} /> Bearbeiten</DropdownMenu.Item>
         {/if}
@@ -176,7 +164,7 @@
 {/snippet}
 {#snippet teamActions(t: Team)}{@render rowMenu('team', t.metadata.name, canEditTeam(t))}{/snippet}
 {#snippet userName(u: User)}
-  <span class="block font-medium text-fg">{u.spec.displayName || u.metadata.name}</span>
+  <a class="block font-medium text-fg hover:text-accent-text" href={href(detailPath('user', u.metadata.name))}>{u.spec.displayName || u.metadata.name}</a>
   <span class="block text-xs text-fg-muted">{u.spec.email ?? u.metadata.name}</span>
 {/snippet}
 {#snippet userRoles(u: User)}
@@ -257,7 +245,7 @@
         {@const ul = userList}
         <AsyncState loader={ul}>
           {#snippet children(rows)}
-            <DataTable {rows} columns={userColumns} server={ul} key={(u) => u.metadata.name} caption="Nutzer" search={() => ''} searchPlaceholder="Name …" testid="users-table" onrowclick={showUser}>
+            <DataTable {rows} columns={userColumns} server={ul} key={(u) => u.metadata.name} caption="Nutzer" search={() => ''} searchPlaceholder="Name …" testid="users-table" onrowclick={(u) => open('user', u.metadata.name)}>
               {#snippet empty()}<EmptyState icon="user" title="Noch keine Nutzer" text="Nutzer entstehen beim ersten OIDC-Login (provision_users) oder werden vorab mit OIDC-Kennung angelegt und eingeladen." />{/snippet}
             </DataTable>
           {/snippet}
@@ -279,39 +267,3 @@
   {/if}
 </ConfirmDialog>
 
-<DetailSheet bind:open={sheetOpen} title={shown ? `Nutzer ${shown.metadata.name}` : ''} object={shown}>
-  {#if shown}
-    {@const s = shown.spec}
-    <section class="flex flex-col gap-3" data-testid="user-settings">
-      <h3 class="text-sm font-medium text-fg">Zugriff über alle Keys des Nutzers</h3>
-      <dl class="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 text-sm">
-        <dt class="text-fg-muted">Teams</dt>
-        <dd class="flex flex-wrap gap-1">{#each s.teams ?? [] as t (t)}<a href={href(detailPath('team', t))}><Badge mono>{t}</Badge></a>{:else}<span class="text-fg-muted">keine</span>{/each}</dd>
-        <dt class="text-fg-muted">Modelle</dt>
-        <dd class="flex flex-wrap gap-1">{#each s.allowedModels ?? [] as m (m)}<a href={href(detailPath('model-group', m))}><Badge mono>{m}</Badge></a>{:else}<Badge tone="outline">Alle Modelle</Badge>{/each}</dd>
-      </dl>
-      <h3 class="text-sm font-medium text-fg">Limits</h3>
-      <LimitList limits={s.limits ?? []} />
-      <h3 class="text-sm font-medium text-fg">Budget</h3>
-      {#if s.budget}
-        <div class="-mx-4">{#key shown.metadata.updatedAt}<BudgetMeters level="user" name={shown.metadata.name} testid="user-budget" />{/key}</div>
-      {:else}
-        <p class="text-sm text-fg-muted">Kein Nutzerbudget (Budgets von Key, Team und Organisation gelten weiter).</p>
-      {/if}
-      <a class="text-sm text-accent-text hover:underline" href={href(`/keys?user=${encodeURIComponent(shown.metadata.name)}`)}>Keys des Nutzers</a>
-    </section>
-    {#key shown.metadata.name}<InvitationPanel user={shown.metadata.name} linked={!!shown.spec.oidcSubject} />{/key}
-  {/if}
-  {#snippet footer()}
-    {#if shown && canAdminWrite()}
-      {@const u = shown}
-      <Button
-        icon="pencil"
-        onclick={() => {
-          sheetOpen = false;
-          openForm('user', u.metadata.name);
-        }}>Bearbeiten</Button
-      >
-    {/if}
-  {/snippet}
-</DetailSheet>
