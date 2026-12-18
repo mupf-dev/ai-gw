@@ -374,6 +374,9 @@ pub struct RequestRecord {
     pub team_id: Option<Id>,
     /// Organisation des Teams.
     pub organization_id: Option<Id>,
+    /// Wirksamer Nutzer (AIGW-191): delegierter Nutzer des Workload-Tokens, wenn einem
+    /// angelegten Nutzer zuordenbar, sonst Besitzer des Keys.
+    pub user_id: Option<Id>,
     /// Client-Adresse.
     pub client_ip: Option<IpAddr>,
     /// Workload-/Agent-Identität, falls mit Access-Token statt Key angemeldet (AIGW-115).
@@ -571,6 +574,7 @@ impl RequestRecord {
             api_key_id: None,
             team_id: None,
             organization_id: None,
+            user_id: None,
             client_ip: None,
             workload: None,
             run_id: None,

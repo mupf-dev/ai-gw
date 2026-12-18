@@ -43,6 +43,8 @@ pub enum RollupDim {
     Deployment,
     /// `error_class` (F47; `''` = kein Fehler).
     ErrorClass,
+    /// `user_id` (AIGW-191: wirksamer Nutzer der Anfrage).
+    User,
 }
 
 impl RollupDim {
@@ -54,6 +56,7 @@ impl RollupDim {
             Self::ModelGroup => "model_group",
             Self::Deployment => "deployment_id",
             Self::ErrorClass => "error_class",
+            Self::User => "user_id",
         }
     }
 
@@ -102,6 +105,8 @@ pub struct KeyFilter {
     pub deployments: Option<Vec<String>>,
     /// Fehlerklassen (F47; in Rollups `''` = kein Fehler).
     pub error_classes: Option<Vec<String>>,
+    /// Nutzer-IDs (AIGW-191, wirksamer Nutzer).
+    pub users: Option<Vec<String>>,
     /// Geltungsbereich eingeschränkter Rollen (`None` = alles sichtbar).
     pub visible: Option<Visibility>,
 }
@@ -121,7 +126,7 @@ pub struct Visibility {
 }
 
 impl KeyFilter {
-    fn lists(&self) -> [(RollupDim, Option<&Vec<String>>); 6] {
+    fn lists(&self) -> [(RollupDim, Option<&Vec<String>>); 7] {
         [
             (RollupDim::ApiKey, self.api_keys.as_ref()),
             (RollupDim::Team, self.teams.as_ref()),
@@ -129,6 +134,7 @@ impl KeyFilter {
             (RollupDim::ModelGroup, self.model_groups.as_ref()),
             (RollupDim::Deployment, self.deployments.as_ref()),
             (RollupDim::ErrorClass, self.error_classes.as_ref()),
+            (RollupDim::User, self.users.as_ref()),
         ]
     }
 

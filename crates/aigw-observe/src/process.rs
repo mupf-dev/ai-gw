@@ -104,6 +104,7 @@ impl Processor {
             api_key_id: r.api_key_id.map(|i| i.to_string()),
             team_id: r.team_id.map(|i| i.to_string()),
             organization_id: r.organization_id.map(|i| i.to_string()),
+            user_id: r.user_id.map(|i| i.to_string()),
             model_requested: r.model_alias.clone(),
             model_group: r.model_group.clone(),
             deployment_id: r.deployment_id.map(|i| i.to_string()),
@@ -178,6 +179,7 @@ impl Processor {
             model_group: log.model_group.clone().unwrap_or_default(),
             deployment_id: log.deployment_id.clone().unwrap_or_default(),
             error_class: log.error_class.clone().unwrap_or_default(),
+            user_id: log.user_id.clone().unwrap_or_default(),
         };
         let mut c = RollupCounts {
             requests: 1,

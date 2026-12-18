@@ -1153,6 +1153,8 @@ pub(crate) fn resolve_filters(
             model_groups: split(f.model_group.as_deref()),
             deployments: intersect(deployments, provider_deployments),
             error_classes: split(f.error_class.as_deref()),
+            // AIGW-193: Filter nach Nutzer folgt mit der Dimension in Kosten/Nutzung.
+            users: None,
             visible,
         },
         providers,

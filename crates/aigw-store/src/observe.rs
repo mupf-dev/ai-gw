@@ -95,6 +95,9 @@ pub struct RequestLogRow {
     pub team_id: Option<String>,
     /// Organisations-ID.
     pub organization_id: Option<String>,
+    /// Nutzer-ID des wirksamen Nutzers (AIGW-191: delegierter Nutzer, sonst Besitzer des Keys).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
     /// Angefordertes Modell (Alias).
     pub model_requested: Option<String>,
     /// Modellgruppe.
@@ -270,6 +273,9 @@ pub struct RollupKey {
     /// Fehlerklasse (F47) oder `''` (kein Fehler).
     #[serde(default)]
     pub error_class: String,
+    /// Nutzer-ID (AIGW-191, wirksamer Nutzer) oder `''`.
+    #[serde(default)]
+    pub user_id: String,
 }
 
 /// Additive Zähler eines Minuten-Rollups.
@@ -398,7 +404,7 @@ impl RollupCounts {
     }
 }
 
-pub(crate) const REQUEST_LOG_COLUMNS: [&str; 36] = [
+pub(crate) const REQUEST_LOG_COLUMNS: [&str; 37] = [
     "id",
     "at",
     "endpoint",
@@ -435,9 +441,10 @@ pub(crate) const REQUEST_LOG_COLUMNS: [&str; 36] = [
     "workload",
     "run_id",
     "mcp_auth",
+    "user_id",
 ];
 
-pub(crate) const ROLLUP_KEY_COLUMNS: [&str; 7] = [
+pub(crate) const ROLLUP_KEY_COLUMNS: [&str; 8] = [
     "bucket_start",
     "api_key_id",
     "team_id",
@@ -445,6 +452,7 @@ pub(crate) const ROLLUP_KEY_COLUMNS: [&str; 7] = [
     "model_group",
     "deployment_id",
     "error_class",
+    "user_id",
 ];
 
 pub(crate) const ROLLUP_SCALAR_COLUMNS: [&str; 22] = [
@@ -504,7 +512,7 @@ fn insert_sql(backend: Backend, table: &str, cols: &[&str], rows: usize) -> Stri
 
 impl RequestLogRow {
     /// Werte in Spaltenreihenfolge von [`REQUEST_LOG_COLUMNS`].
-    fn vals(&self) -> Result<[Val; 36], StoreError> {
+    fn vals(&self) -> Result<[Val; 37], StoreError> {
         let id = |s: Option<&str>, what: &str| Val::uuid_text(s, what);
         Ok([
             id(Some(&self.id), "request_log.id")?,
@@ -563,6 +571,7 @@ impl RequestLogRow {
                     .map(serde_json::to_value)
                     .transpose()?,
             ),
+            id(self.user_id.as_deref(), "request_log.user_id")?,
         ])
     }
 }
@@ -863,6 +872,7 @@ async fn upsert_rollups(
             q.args
                 .push(Val::dim_text(&k.deployment_id, "deployment_id")?);
             q.args.push(Val::text(k.error_class.clone()));
+            q.args.push(Val::dim_text(&k.user_id, "user_id")?);
             q.args.extend(
                 c.scalars()
                     .into_iter()
@@ -929,6 +939,7 @@ pub(crate) fn request_log_from_row(row: &DbRow) -> Result<RequestLogRow, StoreEr
         api_key_id: row.opt_uuid_text("api_key_id")?,
         team_id: row.opt_uuid_text("team_id")?,
         organization_id: row.opt_uuid_text("organization_id")?,
+        user_id: row.opt_uuid_text("user_id")?,
         model_requested: row.opt_text("model_requested")?,
         model_group: row.opt_text("model_group")?,
         deployment_id: row.opt_uuid_text("deployment_id")?,
@@ -984,6 +995,7 @@ fn rollup_from_row(row: &DbRow) -> Result<(RollupKey, RollupCounts), StoreError>
         model_group: row.dim("model_group")?,
         deployment_id: row.dim("deployment_id")?,
         error_class: row.dim("error_class")?,
+        user_id: row.dim("user_id")?,
     };
     Ok((key, rollup_counts_from_row(row)?))
 }

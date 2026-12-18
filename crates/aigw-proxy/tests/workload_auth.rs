@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use aigw_core::observe::{RequestObserver, RequestRecord};
 use aigw_core::resource::{
     ApiKey, ApiKeySpec, ApiKeyState, ApiKeyStatus, LimitMetric, LimitSpec, LimitWindow,
-    ModelGroupSpec, Object, ObjectMeta, OrganizationSpec, new_id,
+    ModelGroupSpec, Object, ObjectMeta, OrganizationSpec, UserSpec, new_id,
 };
 use aigw_core::snapshot::{KeyCtx, ModelGroupCtx, Snapshot, SnapshotHandle};
 use aigw_core::workload::{
@@ -34,6 +34,8 @@ const AGENT: &str = "11112222-bbbb-3333-cccc-4444dddd5555";
 const LIMITED_AGENT: &str = "22223333-bbbb-3333-cccc-4444dddd5555";
 const UNKNOWN_AGENT: &str = "99998888-bbbb-3333-cccc-4444dddd5555";
 const AUD: &str = "api://ai-gw";
+/// Client-App eines Hubs, der delegierte Nutzertokens schickt (AIGW-191).
+const HUB_APP: &str = "33334444-dddd-5555-eeee-6666ffff7777";
 const SECRET: &str = "sk-aigw-agentkey";
 
 #[derive(Debug, Default)]
@@ -85,6 +87,9 @@ struct Env {
     issuer: TestIssuer,
     records: Arc<Capture>,
     agent_key_id: String,
+    /// Nutzer-IDs (AIGW-191): anna (über OIDC zugeordnet), owner (Besitzer des Hub-Keys).
+    anna: String,
+    owner: String,
 }
 
 async fn start() -> Env {
@@ -140,6 +145,46 @@ async fn start() -> Env {
     );
     snap.keys.insert(hash_key(SECRET), agent);
     snap.keys.insert(hash_key("sk-aigw-limited"), limited);
+    // AIGW-191: Hub-Key mit Besitzer `owner`; delegierte Tokens von anna (mit eigenem Limit
+    // 1 Anfrage/Minute) zählen auf anna, unbekannte Nutzer auf den Besitzer.
+    let anna = Arc::new(obj(
+        "anna",
+        UserSpec {
+            oidc_issuer: Some(format!("https://login.microsoftonline.com/{TID}/v2.0")),
+            oidc_subject: Some("oid-anna".into()),
+            limits: vec![LimitSpec {
+                metric: LimitMetric::Requests,
+                limit: 1,
+                window: LimitWindow::Minute,
+                model_group: None,
+            }],
+            ..UserSpec::default()
+        },
+    ));
+    let owner = Arc::new(obj("owner", UserSpec::default()));
+    let hub = key(
+        "hub-key",
+        ApiKeySpec {
+            organization: "o".into(),
+            user: Some("owner".into()),
+            workload_identities: vec![identity(HUB_APP)],
+            ..ApiKeySpec::default()
+        },
+    );
+    let hub = Arc::new(KeyCtx {
+        user: Some(Arc::clone(&owner)),
+        ..(*hub).clone()
+    });
+    snap.keys.insert(hash_key("sk-aigw-hub"), hub);
+    snap.user_oidc.insert(
+        (
+            format!("https://login.microsoftonline.com/{TID}/v2.0"),
+            "oid-anna".into(),
+        ),
+        "anna".into(),
+    );
+    let (anna_id, owner_id) = (anna.id.to_string(), owner.id.to_string());
+    snap.users = vec![anna, owner];
     snap.rebuild_workload_index();
     let snapshot = SnapshotHandle::new(snap);
 
@@ -161,6 +206,8 @@ async fn start() -> Env {
         issuer,
         records,
         agent_key_id,
+        anna: anna_id,
+        owner: owner_id,
     }
 }
 
@@ -199,6 +246,17 @@ impl Env {
             json!({"model": model, "messages": [{"role": "user", "content": "hi"}]}),
         )
         .await
+    }
+
+    /// Delegiertes Entra-Token (v2) eines Nutzers über die Hub-App.
+    fn user_token(&self, oid: &str) -> String {
+        let now = aigw_jwt::now_unix();
+        self.issuer.sign(&json!({
+            "aud": AUD, "iss": format!("https://login.microsoftonline.com/{TID}/v2.0"),
+            "iat": now, "nbf": now, "exp": now + 3600,
+            "azp": HUB_APP, "idtyp": "user", "oid": oid, "tid": TID,
+            "scp": "access_as_user", "sub": format!("sub-{oid}"), "ver": "2.0",
+        }))
     }
 
     fn last(&self) -> RequestRecord {
@@ -290,4 +348,40 @@ async fn unknown_or_invalid_tokens_are_rejected() {
     for r in env.records.0.lock().unwrap().iter() {
         assert!(!format!("{r:?}").contains(&forged));
     }
+}
+
+/// AIGW-191 (Entscheidung AIGW-190): Ein delegierter Nutzer, der einem angelegten Nutzer
+/// zugeordnet ist, ist der wirksame Nutzer – im Request-Log und für Nutzerlimits; sonst zählt
+/// der Besitzer des Keys.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delegated_user_is_effective_user() {
+    let env = start().await;
+    let anna = env.user_token("oid-anna");
+    let (status, body) = env.chat(&anna, "mock").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rec = env.last();
+    assert_eq!(rec.user_id.map(|i| i.to_string()), Some(env.anna.clone()));
+    assert_eq!(rec.workload.unwrap().kind, WorkloadTokenKind::Delegated);
+    // Annas Nutzerlimit (1/Minute) greift über den geteilten Hub-Key.
+    assert_eq!(
+        env.chat(&anna, "mock").await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+
+    // Unbekannter Nutzer: Besitzer des Keys, ohne Annas Limit.
+    let bob = env.user_token("oid-bob");
+    for _ in 0..2 {
+        let (status, body) = env.chat(&bob, "mock").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            env.last().user_id.map(|i| i.to_string()),
+            Some(env.owner.clone())
+        );
+    }
+    // API-Key-Anmeldung: Besitzer des Keys.
+    assert_eq!(env.chat("sk-aigw-hub", "mock").await.0, StatusCode::OK);
+    assert_eq!(
+        env.last().user_id.map(|i| i.to_string()),
+        Some(env.owner.clone())
+    );
 }

@@ -272,6 +272,24 @@ impl Snapshot {
             .map(String::as_str)
     }
 
+    /// Angelegter Nutzer eines delegierten Workload-Tokens (`idtyp=user` bzw. Agent im Auftrag
+    /// eines Nutzers): `oidcIssuer` = `user_issuer` des Ausstellers, `oidcSubject` =
+    /// Nutzer-Claim (Konzept 20 §6.1; AIGW-191 auch für Budget, Limits und Auswertung).
+    pub fn delegated_user(
+        &self,
+        p: &crate::workload::WorkloadPrincipal,
+    ) -> Option<&Arc<crate::resource::User>> {
+        use crate::workload::WorkloadTokenKind as K;
+        if !matches!(p.kind, K::Delegated | K::AgentUser) {
+            return None;
+        }
+        let name = self.user_by_oidc(p.user_issuer.as_deref()?, p.user.as_deref()?)?;
+        self.users
+            .binary_search_by(|u| u.metadata.name.as_str().cmp(name))
+            .ok()
+            .and_then(|i| self.users.get(i))
+    }
+
     /// Schlägt den Key einer Workload-/Agent-Identität nach (AIGW-115).
     pub fn workload_key(&self, id: &crate::workload::WorkloadKey) -> Option<&Arc<KeyCtx>> {
         self.keys.get(self.workloads.get(id)?)

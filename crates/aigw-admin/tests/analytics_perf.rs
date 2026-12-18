@@ -216,6 +216,7 @@ async fn run(label: &str, store: Store) {
                     model_group: groups[d % groups.len()].to_owned(),
                     deployment_id: deployments[d].clone(),
                     error_class: String::new(),
+                    user_id: String::new(),
                 },
                 c,
             ));

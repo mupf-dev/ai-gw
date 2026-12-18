@@ -365,6 +365,7 @@ async fn scenario(store: Store) {
                     model_group: k.group.to_owned(),
                     deployment_id: k.deployment.clone(),
                     error_class: String::new(),
+                    user_id: String::new(),
                 };
                 let c = counts(k.weight, m, scale);
                 data.entry(rk.clone()).or_default().merge(&c);
@@ -677,6 +678,7 @@ async fn scenario(store: Store) {
         model_group: "gpt-4o".into(),
         deployment_id: d_mock.clone(),
         error_class: String::new(),
+        user_id: String::new(),
     };
     store
         .write_request_batch(

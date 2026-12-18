@@ -512,6 +512,7 @@ async fn scenario(store: Store) {
         model_group: group.to_owned(),
         deployment_id: String::new(),
         error_class: String::new(),
+        user_id: String::new(),
     };
     store
         .write_request_batch(

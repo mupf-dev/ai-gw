@@ -16,6 +16,21 @@ inkompatibel ändern; solche Änderungen stehen hier unter „Geändert“ bzw. 
   die Ebene Nutzer.
 - `GET /usage/budgets` und `GET /costs/budgets` mit `level=user` (Leserecht: globale
   Leserolle). Die Prognose ist für Nutzer immer linear, es gibt keinen Burn-down.
+- **Nutzer als Auswertungsdimension** (AIGW-191, Migration 0029): `request_log.user_id` und
+  `user_id` als weitere Schlüsselspalte der Rollups. Altdaten werden über die heutige Zuordnung
+  der Keys nachgetragen.
+
+### Geändert
+
+- **Wirksamer Nutzer** (AIGW-191): Meldet sich ein Workload mit einem delegierten Token an und ist
+  der Nutzer angelegt (`oidcIssuer`/`oidcSubject`), gelten Nutzerbudget, -limits und
+  -modellfreigabe dieses Nutzers statt des Key-Besitzers, und die Anfrage wird ihm zugerechnet.
+  Ohne Zuordnung bleibt es beim Besitzer des Keys.
+- **Rollout mit Unterbrechung** (Migration 0029): Der Primärschlüssel der Rollup-Tabellen ändert
+  sich. Instanzen mit älterer Version können danach keine Rollups mehr schreiben. Bei mehreren
+  Instanzen deshalb alle alten Instanzen stoppen, bevor die erste neue startet. Unter SQLite baut
+  die Migration beide Rollup-Tabellen neu auf; bei großen Datenbanken dauert der erste Start
+  entsprechend länger.
 
 ## [0.14.0] – 2026-12-15
 

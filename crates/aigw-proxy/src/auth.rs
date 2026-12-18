@@ -129,9 +129,15 @@ impl AuthContext {
         self.key.as_ref()?.organization.as_ref().map(|o| o.id)
     }
 
-    /// Besitzender Nutzer (Name; der Snapshot führt Nutzer noch nicht nach ID).
+    /// Besitzender Nutzer des Keys (Name; der Snapshot führt Nutzer noch nicht nach ID).
     pub fn user(&self) -> Option<&str> {
         self.key.as_ref()?.key.spec.user.as_deref()
+    }
+
+    /// ID des wirksamen Nutzers (AIGW-191): bei delegierten Workload-Tokens der zugeordnete
+    /// Nutzer, sonst der Besitzer des Keys – dieselbe Zuordnung wie Nutzerbudget und -limits.
+    pub fn user_id(&self) -> Option<Id> {
+        self.key.as_ref()?.user.as_ref().map(|u| u.id)
     }
 
     /// Prüft, ob der Key das angefragte Modell (Name oder Alias) nutzen darf, und liefert die
@@ -312,6 +318,16 @@ impl SnapshotAuthenticator {
         if !ctx.is_valid_at(now) {
             return Err(unauthorized("zugeordneter Key abgelaufen"));
         }
+        // AIGW-191 (Entscheidung AIGW-190): Ein delegierter Nutzer, der einem angelegten Nutzer
+        // zugeordnet ist, ist der wirksame Nutzer – für Nutzerbudget, -limits, -modelle und die
+        // Auswertung. Ohne Treffer bleibt es beim Besitzer des Keys.
+        let ctx = match snap.delegated_user(&principal) {
+            Some(u) if ctx.user.as_ref().is_none_or(|o| o.id != u.id) => Arc::new(KeyCtx {
+                user: Some(Arc::clone(u)),
+                ..(*ctx).clone()
+            }),
+            _ => ctx,
+        };
         Ok(AuthContext {
             key_id: Some(ctx.key.id.to_string()),
             key: Some(ctx),

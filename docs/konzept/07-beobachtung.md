@@ -101,8 +101,12 @@ nicht – es bekommt fertige Zeilen und Rollup-Deltas.
 ## 4. Minuten-Rollups
 
 Schlüssel: (`bucket_start` = Minutenbeginn, `api_key_id`, `team_id`, `organization_id`,
-`model_group`, `deployment_id`, `error_class`), fehlende Werte als `''` (`error_class` `''` =
-kein Fehler; seit Migration 0004, F47). Bucket nach `started_at`. Fehlerklassen vervielfachen
+`model_group`, `deployment_id`, `error_class`, `user_id`), fehlende Werte als `''` (`error_class` `''` =
+kein Fehler; seit Migration 0004, F47). `user_id` (seit Migration 0029, AIGW-191) ist der
+**wirksame Nutzer**: der delegierte Nutzer eines Workload-Tokens, wenn er einem angelegten Nutzer
+zugeordnet ist (`oidcIssuer` = `user_issuer`, `oidcSubject` = Nutzer-Claim), sonst der Besitzer des
+Keys; dieselbe Zuordnung gilt für Nutzerbudget, -limits und -modelle. Altdaten vor 0029 wurden über
+die damalige Zuordnung `api_key.user_id` nachgetragen. Auch `request_log.user_id` trägt ihn. Bucket nach `started_at`. Fehlerklassen vervielfachen
 die Zeilen nur für fehlgeschlagene Anfragen.
 
 **Abschaltbar (F33):** `observe.rollups: false` – der Writer berechnet und schreibt keine
@@ -113,7 +117,8 @@ Der Writer aggregiert je Batch im Speicher und schreibt je Schlüssel **ein** De
 
 ```sql
 INSERT INTO usage_rollup (bucket_start, …, requests, …, lat_inf) VALUES (…), (…)
-ON CONFLICT (bucket_start, api_key_id, team_id, organization_id, model_group, deployment_id)
+ON CONFLICT (bucket_start, api_key_id, team_id, organization_id, model_group, deployment_id,
+             error_class, user_id)
 DO UPDATE SET requests = usage_rollup.requests + excluded.requests, …
 ```
 

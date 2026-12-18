@@ -642,6 +642,7 @@ async fn run(store: Store) {
                 model_group: "gpt-4o".into(),
                 deployment_id: String::new(),
                 error_class: String::new(),
+                user_id: String::new(),
             },
             counts.clone(),
         ),

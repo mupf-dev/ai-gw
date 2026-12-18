@@ -303,6 +303,11 @@ const SQLITE_MIGRATIONS: &[(i64, &str, &str)] = &[
         "user_budget",
         include_str!("../migrations/sqlite/0028_user_budget.sql"),
     ),
+    (
+        29,
+        "rollup_user",
+        include_str!("../migrations/sqlite/0029_rollup_user.sql"),
+    ),
 ];
 
 /// Migrationssatz für Postgres (`migrations/postgres/`), gleiche Versionen wie SQLite.
@@ -446,6 +451,11 @@ const POSTGRES_MIGRATIONS: &[(i64, &str, &str)] = &[
         28,
         "user_budget",
         include_str!("../migrations/postgres/0028_user_budget.sql"),
+    ),
+    (
+        29,
+        "rollup_user",
+        include_str!("../migrations/postgres/0029_rollup_user.sql"),
     ),
 ];
 

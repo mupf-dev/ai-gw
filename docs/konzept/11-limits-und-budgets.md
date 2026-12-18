@@ -455,7 +455,11 @@ keine Anfrage ab**, sondern wirkt im Routing ([10-routing.md](10-routing.md) §3
 
 `User.spec` trägt seit Migration 0028 `budget`, `limits`, `allowedModels`, `metadata` und
 `teams` (Mitgliedschaft). Sie gelten für **alle** Keys, deren `spec.user` auf den Nutzer zeigt –
-zusätzlich zu Key, Team und Organisation:
+zusätzlich zu Key, Team und Organisation. Seit AIGW-191 (Entscheidung AIGW-190) gilt das für den
+**wirksamen Nutzer**: Meldet sich ein Workload mit einem delegierten Token an (`idtyp=user` bzw.
+Agent im Auftrag eines Nutzers) und ist dieser Nutzer angelegt (`oidcIssuer`/`oidcSubject`),
+zählen Budget, Limits und Modellfreigabe dieses Nutzers statt des Key-Besitzers (geteilte Hub-
+oder Agenten-Keys). Ohne Zuordnung bleibt es beim Besitzer des Keys:
 
 - **Budget:** Ebene `user` (`budget_usage.level = 'user'`, Ziel = Nutzer-ID), Prüfung, Reservierung
   (`strict`/`soft`), Buchung, Warnungen und Webhooks wie bei den anderen Ebenen; Reihenfolge der

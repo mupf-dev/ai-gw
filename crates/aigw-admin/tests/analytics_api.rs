@@ -381,6 +381,7 @@ async fn scenario(store: Store) {
                     model_group: k.group.to_owned(),
                     deployment_id: k.deployment.clone(),
                     error_class: String::new(),
+                    user_id: String::new(),
                 };
                 let c = counts(k, m);
                 data.entry(rk.clone()).or_default().merge(&c);
